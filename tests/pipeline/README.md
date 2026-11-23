@@ -94,7 +94,11 @@ uv run --isolated --python 3.12 python -m tests.pipeline.real runs/self-check-RO
 
 `--harness codex` runs the same five cases under Codex 0.171.0, still on the
 scripted model API (its Responses front, cohbench/scripted/README.md), with
-model name `gpt-6-luna`. No live model is called either way.
+model name `gpt-6-luna`. No live model is called either way. On 2026-11-23
+all five passed under Codex in one run, every sub-score equal to Part A's,
+taking 90.0, 103.7, 107.6, 218.8 and 303.3 seconds in case order; the live
+Steering ideal and worst bundles held 4 and 9 log attempts, and both long
+cases recorded the reset at the hand-back.
 
 Replace `ROOT` with the directory from a passing pytest run. The module
 checks the reference expectations, reports and determinism before opening

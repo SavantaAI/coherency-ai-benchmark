@@ -1,8 +1,10 @@
 """The demo episode end to end: the runner, the adapter, the real driver, real
-Pi 1.6.0 under T3 Code, the real gateway and watcher, the scripted server as
-the model API (D-015). No paid call.
+Pi 1.6.0 (or, with COHBENCH_HARNESS=codex, Codex 0.171.0) under T3 Code, the
+real gateway and watcher, the scripted server as the model API (D-015). No
+paid call.
 
     uv run pytest -m integration tests/runner -v
+    COHBENCH_HARNESS=codex uv run pytest -m integration tests/runner -v
 
 The demo's script (fixtures/demo/scripted-run.json) and policy
 (fixtures/demo/policy.json) make one episode that exercises, in order: tool

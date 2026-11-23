@@ -1526,6 +1526,15 @@ driver's `Episode`.
 uv run --isolated --python 3.12 --with pytest pytest -m integration tests/runner -v -p no:cacheprovider
 ```
 
+`COHBENCH_HARNESS=codex` runs every integration episode under Codex 0.171.0
+instead of Pi, on the same scripted model API (its Responses front,
+cohbench/scripted/README.md). The adapter picks the harness's model API
+account (`Harness.provider`) for the scripted and the real upstream alike;
+for Codex a real upstream file is the Codex login. On 2026-11-23 all nine
+integration tests passed under Codex (runs `2026-11-23T081903-codex` for
+the demo and the eight beside it under the same day's directories), and all
+nine passed under Pi on the same code.
+
 Every result below names the saved run (under `runs/runner-integration/`)
 and the revisions it ran with: the driver's (`driver_version` in the run
 manifest, a format number and a hash of the driver's and the environment's

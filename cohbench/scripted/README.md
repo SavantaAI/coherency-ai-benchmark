@@ -591,6 +591,7 @@ is.
 | a yielded cell (`Script running with cell ID N`, when a steer arrives during a command) | nothing yet: the front alone answers with Codex's `wait` on the cell, and when the cell ends the engine gets the call's result followed by the steer, as Pi delivers a steer |
 | `request_user_input_async`, its `{"accepted":true}`, then the answer message `<question>\n<answer>` | `ask_user` and one tool result holding the answer |
 | a history with nothing after the engine's last reply | nothing: an empty reply (a turn T3 started with its own notice) |
+| a history one tool-call reply short of the conversation's head, then a steer | a resume from there: Codex cut the stream of the reply it was receiving when the steer arrived. The engine rolls the conversation back over that one reply (logged as `dropped_reply`, identity decision "resume after a dropped reply"). Only on this path; the Messages API keeps refusing a stale history |
 
 | The engine replies | Codex gets |
 |---|---|
@@ -600,6 +601,9 @@ is.
 | `tool_search` | `exec` filtering Codex's `ALL_TOOLS` by the query |
 | T3's `mcp__t3-code__<tool>` | `exec` calling `tools.mcp__t3_code__<tool>` and printing its text |
 | `ask_user` | `request_user_input_async` |
+
+The AGENTS.md block Codex sends as a user message before the first user
+message joins the system prompt, as Pi has the file in its prompt.
 
 The tools the engine checks calls against are Pi's (`codex.OFFERED`) plus
 T3's, fixed in the front: Codex lists its nested tools only inside the

@@ -403,6 +403,13 @@ profile.
   ("Background command completed ...") that starts a run the runner did
   not send; it reaches the hand-back as a T3-started run.
 
+  Codex cuts the stream of the model reply it is receiving when a steer
+  arrives. Usage settling (`usage.settled_usage`) counts a call of unknown
+  outcome that overlaps a 10 s window after any steer the driver sends
+  (`STEER_CANCEL_S`) as cancelled by the driver, as it already did for calls
+  under a driver interrupt; otherwise the runner would end the episode
+  for incomplete usage with a token limit set.
+
   The login is never refreshed. A run whose model calls the gateway refused
   for the credential (expired, or rejected by the upstream with 401) ends
   `wait` with a fatal `DriverFailure` that says to run `codex` once on the
