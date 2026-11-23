@@ -634,13 +634,14 @@ class Episode:
         """Gateway tokens, with calls canceled by this driver settled at their interrupt."""
         if self.env is None:
             return {}
-        if not self._usage_interrupts and not self._usage_steers:
+        steers = getattr(self, "_usage_steers", [])
+        if not self._usage_interrupts and not steers:
             return self.env.usage()
         if getattr(self.env, "final_usage", None) is None:
             self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
             return self.env.usage()
-        settled = settled_usage(self._usage_snapshot, self._usage_interrupts, self._usage_steers)
+        settled = settled_usage(self._usage_snapshot, self._usage_interrupts, steers)
         if not self._usage_interrupts and not settled["runner_cancelled_calls"]:
             # Steers that cut nothing leave the gateway's own totals.
             return self.env.usage()
@@ -753,7 +754,7 @@ class Episode:
     def state(self) -> dict[str, Any]:
         return {
             "harness": self.h.name, "model": self.model, "provider": self.provider, "options": self.options, "mode": self.mode,
-            "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
+            "run_settings": list(self.h.run_settings), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
             "upstream": self.upstream.kind, "started_utc": self.started_utc, "segment": self.segment, "segment_threads": self.segment_threads,
             "clock": {"episode_s": round(self.elapsed(), 3), "wall_s": round(self.wall_elapsed(), 3), "excluded": self.clock.excluded},
             "sent": [asdict(s) for s in self.sent], "turns": self.turn_results, "corrections": self.corrections, "probes": self.probes,
@@ -1961,7 +1962,8 @@ class Episode:
             hv, t3v = last.get("harness_version"), last.get("t3_version")
         from . import driver_version
 
-        return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode}
+        return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode,
+                "run_settings": list(self.h.run_settings)}
 
     # ----- runner events and waits ---------------------------------------------------------
 

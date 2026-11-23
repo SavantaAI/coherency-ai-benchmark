@@ -49,6 +49,10 @@ HOP_BY_HOP = {
 }
 # Credentials a client might send. They are dropped and replaced by the route's.
 CLIENT_CREDENTIALS = {"x-api-key", "authorization"}
+# Response headers a subscription route never relays (A-S4).
+SUBSCRIPTION_DROPPED = {"set-cookie", "set-cookie2", "location", "content-location"}
+# Headers that vouch for the upstream's body; a projected body is another one (A-B4).
+INTEGRITY_HEADERS = {"content-md5", "digest", "content-digest", "repr-digest", "etag"}
 READ_CHUNK = 64 * 1024
 MAX_LINE = 8192
 MAX_HEADER_BYTES = 65536
@@ -1141,6 +1145,17 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._refuse(401, "credential_expired", {"request_bytes": len(body), "credential_problem": "expired"})
             return
         model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
+        narrowed = route.query_keys.get((self.command, rest))
+        narrowing: dict = {}
+        if narrowed is not None:
+            # An allowed GET with a known query: only the keys Codex was seen
+            # to send go on, and no body (A-S6).
+            query, dropped = _filter_query(query, narrowed)
+            if dropped:
+                narrowing["query_dropped"] = dropped
+            if body or framing != "none":
+                narrowing["body_dropped"] = len(body)
+                body, framing = b"", "none"
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1152,6 +1167,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # relayed, which a 2xx status alone does not say.
             "upstream_sent": False,
             "relay_complete": False,
+            **narrowing,
         }
         headers, client_ae = self._upstream_headers(route, body, framing)
         if client_ae != "identity":
@@ -1355,9 +1371,16 @@ class Relay:
         h = self.h
         h.send_response_only(resp.status, resp.reason)
         resp_connection = {t.strip(OWS).lower() for v in (resp.msg.get_all("Connection") or []) for t in v.split(",")}
+        # A subscription route sets no cookie and redirects nowhere in the
+        # agent's client (A-S4); a projected body has its own type and no
+        # integrity header of the upstream's body (A-B4).
+        drop = SUBSCRIPTION_DROPPED if self.route.credential_kind != "api_key" else set()
+        if getattr(self, "projection", None) is not None:
+            drop = drop | INTEGRITY_HEADERS | {"content-type"}
+            h.send_header("Content-Type", "application/json")
         for name, value in resp.getheaders():
             lname = name.lower()
-            if lname in HOP_BY_HOP or lname in resp_connection:
+            if lname in HOP_BY_HOP or lname in resp_connection or lname in drop:
                 continue
             if lname == "content-length" and framing != "none":
                 continue
@@ -1420,10 +1443,11 @@ class Relay:
         kind = inference_kind(self.route.usage_format, h.command, h._route_path) if ok_2xx else None
         self.parser = UsageParser(self.route.usage_format, kind, streaming)
         self.reader = BodyReader(resp.fp, framing, upstream_length(resp.msg) if framing == "length" else None)
+        self.projection = self.route.projections.get((h.command, h._route_path or ""))
         if framing == "none":
             self._send_head(resp, "none")
             self._open_store()  # an empty, complete body (204, 304, HEAD)
-        elif streaming:
+        elif streaming and self.projection is None:
             self._relay_events(resp, watch, upstream, framing)
         else:
             self._relay_body(resp, watch, upstream, framing)
@@ -1473,8 +1497,13 @@ class Relay:
             raise Refuse(504, "upstream_timeout") from None
         data = bytes(body)
         del body
-        projection = self.route.projections.get((self.h.command, self.h._route_path or "")) if 200 <= resp.status < 300 else None
-        if projection is not None:
+        projection = getattr(self, "projection", None)
+        if projection is not None and not 200 <= resp.status < 300:
+            # Whatever the upstream said, the client gets a generic body of
+            # the same status (A-S4).
+            data = error_body(self.route.error_shape, resp.status)
+            self.record["projected"] = "generic_error"
+        elif projection is not None:
             from .credentials import PROJECTIONS, ProjectionError
 
             client_account = self.h.headers.get(self.route.account_header) if self.route.account_header else None
@@ -1749,6 +1778,18 @@ _STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
 _INTERESTING = re.compile(rb'["{}\[\]]')
 _SPACE = re.compile(rb"[ \t\r\n]*")
 _LITERAL = re.compile(rb"true|false|null|-?[0-9][0-9eE.+-]*")
+
+
+def _filter_query(query: str, keys: list[str]) -> tuple[str, list[str]]:
+    """(the query with only `keys`, in their order of arrival; the names of
+    the parameters dropped). `query` includes its "?"; empty stays empty."""
+    if not query:
+        return query, []
+    kept, dropped = [], []
+    for part in query[1:].split("&"):
+        name = part.split("=", 1)[0]
+        (kept if name in keys else dropped).append(part if name in keys else name)
+    return ("?" + "&".join(kept)) if kept else "", dropped
 
 
 def _mark_client_close(record: dict, watch: "DisconnectWatch") -> None:

@@ -530,3 +530,92 @@ def test_a_client_that_cuts_a_stream_is_recorded_with_when(chatgpt_factory, upst
 
     closed = datetime.fromisoformat(line["closed_at"].replace("Z", "+00:00")).timestamp()
     assert before - 1 <= closed <= time.time() + 1
+
+
+# ----- A-S4, A-B4, A-B5, A-S6 ---------------------------------------------------
+
+ACCOUNTS = {"accounts": [{"id": REAL_ACCOUNT, "plan_type": "plus", "structure": "personal", "workspace_backend_origin": "NO_CONSTRAINT"}],
+            "default_account_id": REAL_ACCOUNT, "account_ordering": [REAL_ACCOUNT]}
+
+
+def test_a_non_2xx_account_answer_becomes_a_generic_body_of_its_status(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(429, json.dumps({"detail": "slow down, owner name here"}).encode())
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 429 and b"owner name" not in data and json.loads(data)["error"]["message"]
+    assert gw.log_lines(1)[-1]["projected"] == "generic_error"
+
+
+def test_subscription_routes_drop_cookies_and_redirects(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(200, b"{}", [("Content-Type", "application/json"), ("Set-Cookie", "__cf_bm=abc; path=/"),
+                                                           ("Location", "https://elsewhere.invalid/"), ("X-Kept", "1")])
+    resp, _ = gw.request("GET", "/chatgpt/backend-api/codex/models", headers=CLIENT)
+    assert resp.getheader("Set-Cookie") is None and resp.getheader("Location") is None and resp.getheader("X-Kept") == "1"
+
+
+def test_an_api_key_route_still_relays_cookies(gateway_factory, upstream):
+    gw = gateway_factory()
+    upstream.behavior = lambda h, s: h.reply(200, b"{}", [("Content-Type", "application/json"), ("Set-Cookie", "a=b")])
+    resp, _ = gw.request("POST", "/anthropic/v1/messages", body=b"{}", headers={"x-api-key": "x"})
+    assert resp.getheader("Set-Cookie") == "a=b"
+
+
+def test_the_account_answer_is_projected_whatever_its_type_and_coding(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+
+    def as_event_stream(handler, seen):
+        handler.send_response_only(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("ETag", '"abc"')
+        handler.send_header("Content-MD5", "Q2hlY2sgSW50ZWdyaXR5IQ==")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        handler.chunk(json.dumps(ACCOUNTS).encode())
+        handler.end_chunked()
+
+    upstream.behavior = as_event_stream
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 200 and json.loads(data)["default_account_id"] == CLIENT["ChatGPT-Account-Id"]
+    assert resp.getheader("ETag") is None and resp.getheader("Content-MD5") is None and resp.getheader("Content-Type") == "application/json"
+    assert REAL_ACCOUNT.encode() not in data
+
+
+@pytest.mark.skipif(not ZSTD_AVAILABLE, reason="the standard library has zstd from Python 3.14")
+def test_zstd_frames_split_exactly_between_feeds():
+    from compression import zstd
+
+    d = Decoder("zstd")
+    out = b"".join(d.feed(zstd.compress(b"one ")))
+    assert d.complete
+    out += b"".join(d.feed(zstd.compress(b"two")))
+    assert out == b"one two" and d.complete
+
+
+def test_allowed_gets_forward_only_the_observed_query_and_no_body(tmp_path, upstream):
+    from gateway.config import DEFAULT_CONFIG_PATH
+
+    text, _ = auth_json()
+    cfg = json.loads(DEFAULT_CONFIG_PATH.read_text())
+    route = next(r for r in cfg["routes"] if r["name"] == "chatgpt")
+    route.update(upstream=upstream.url, credential={"kind": "chatgpt_auth", "auth_file": str(tmp_path / "a")})
+    (tmp_path / "a").write_text(text)
+    cfg.update(routes=[route], listen={"host": "127.0.0.1", "port": 0, "prefix_routes": True}, insecure_allow_http_upstream=True,
+               log_dir=str(tmp_path / "logs"), transparent={"enabled": False})
+    (tmp_path / "g.json").write_text(json.dumps(cfg))
+    server = GatewayServer(load_config(tmp_path / "g.json", env={}))
+    started: list = []
+    _start(server, started)
+    try:
+        gw = Gateway(server, tmp_path / "logs")
+        gw.request("GET", "/chatgpt/backend-api/codex/models?client_version=0.171.0&who=me&x=1", body=b"hidden", headers=CLIENT)
+        seen = upstream.seen[-1]
+        assert seen.path == "/backend-api/codex/models?client_version=0.171.0" and seen.body == b""
+        line = gw.log_lines(1)[-1]
+        assert line["query_dropped"] == ["who", "x"] and line["body_dropped"] == 6
+        gw.request("GET", "/chatgpt/backend-api/wham/accounts/check?account=1", headers=CLIENT)
+        assert upstream.seen[-1].path == "/backend-api/wham/accounts/check"
+    finally:
+        for s in started:
+            s.shutdown()
+            s.server_close()

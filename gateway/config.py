@@ -100,6 +100,9 @@ class Route:
     projections: dict[tuple[str, str], str] = field(default_factory=dict)
     # The credential path is "-": it comes on stdin (STDIN_PATH).
     from_stdin: bool = False
+    # (method, path) -> the only query parameter names forwarded; such a
+    # request also goes upstream with no body (A-S6).
+    query_keys: dict[tuple[str, str], list[str]] = field(default_factory=dict)
 
     @property
     def enabled(self) -> bool:
@@ -465,6 +468,15 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         if method not in METHODS - {"*"} or not valid_path(ppath) or pname not in PROJECTIONS:
             raise ConfigError(f"route {index}: a projection needs \"METHOD /path\" and one of {sorted(PROJECTIONS)}")
         projections[(method, ppath)] = pname
+    query_keys: dict[tuple[str, str], list[str]] = {}
+    raw_q = raw.get("query_keys", {})
+    if not isinstance(raw_q, dict):
+        raise ConfigError(f"route {index}: query_keys must map \"METHOD /path\" to a list of names")
+    for target, names in raw_q.items():
+        method, _, qpath = target.partition(" ") if isinstance(target, str) else ("", "", "")
+        if method not in METHODS - {"*"} or not valid_path(qpath) or not isinstance(names, list) or not all(isinstance(n, str) and TOKEN_RE.match(n) for n in names):
+            raise ConfigError(f"route {index}: query_keys needs \"METHOD /path\" and a list of parameter names")
+        query_keys[(method, qpath)] = list(names)
     name = raw.get("name") or prefix.strip("/")
     if not isinstance(name, str) or not re.match(r"^[a-z0-9_]+$", name):
         raise ConfigError(f"route {index}: name must be lower-case letters, digits or _")
@@ -482,6 +494,7 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         account_header=account_header,
         blocked_hosts={h.lower(): why for h, why in blocked.items()},
         projections=projections,
+        query_keys=query_keys,
     )
 
 

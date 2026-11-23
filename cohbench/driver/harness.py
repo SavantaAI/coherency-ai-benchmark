@@ -46,6 +46,10 @@ class Harness:
     # The model API account it runs on (cohbench/env/site.py PROVIDERS): the
     # gateway route, the credential and the placeholder in the container.
     provider: str = "anthropic"
+    # Where a run departs from the harness's defaults because the network
+    # rule (only the model API endpoints the harness needs) takes precedence
+    # (A-S3). Part of the published configuration: every run record lists them.
+    run_settings: tuple[str, ...] = ()
     exercised: bool = False
     notes: tuple[str, ...] = ()
 
@@ -141,6 +145,14 @@ HARNESSES: dict[str, Harness] = {
         reference=False,
         image_files=("/etc/codex/config.toml",),
         provider="chatgpt",
+        run_settings=(
+            "analytics off (/etc/codex/config.toml [analytics] enabled = false): its events go to a non-model endpoint",
+            "ChatGPT apps off (features.apps = false): the owner's remote connectors, not a model endpoint",
+            "plugin catalog off (features.plugins = false): not a model endpoint",
+            "WebSocket transport refused with 426 by the gateway; Codex uses its HTTP fallback. Effect on behaviour not measured",
+            "user settings, usage and rate-limit reads refused with 403 by the gateway (wham/settings/user, wham/usage, wham/rate-limit-reset-credits)",
+            "token refresh refused by the gateway (auth.openai.com): the login is never refreshed",
+        ),
         exercised=True,
         notes=(
             "Runs on a ChatGPT subscription: the container holds a placeholder auth.json, the gateway the real login (gateway/credentials.py).",

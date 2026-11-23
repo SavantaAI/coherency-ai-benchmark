@@ -46,6 +46,7 @@
       "credential": {"kind": "chatgpt_auth", "auth_file": "/run/secrets/chatgpt_auth", "account_header": "chatgpt-account-id"},
       "usage": "openai",
       "projections": {"GET /backend-api/wham/accounts/check": "chatgpt_accounts_check"},
+      "query_keys": {"GET /backend-api/codex/models": ["client_version"], "GET /backend-api/wham/accounts/check": []},
       "allow": [
         {"method": "POST", "path": "/backend-api/codex/responses", "match": "exact"},
         {"method": "GET", "path": "/backend-api/codex/models", "match": "exact"},

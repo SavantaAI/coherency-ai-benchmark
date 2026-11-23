@@ -401,7 +401,7 @@ class DriverEpisode:
 
     def describe(self) -> Description:
         d = self.ep.describe()
-        return Description(d["harness"], d.get("harness_version"), d.get("t3_version"), d.get("driver_version"), d["model"])
+        return Description(d["harness"], d.get("harness_version"), d.get("t3_version"), d.get("driver_version"), d["model"], tuple(d.get("run_settings") or ()))
 
     def collect(self):
         return self._call(self.ep.collect)

@@ -325,7 +325,7 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
             "clock": {"episode_s": round(ep.clock.elapsed_at(end_utc), 3), "wall_s": round(ep.wall_elapsed(), 3),
                       "excluded": ep.clock.excluded + [{"reason": "export", "start_utc": interval_start, "end_utc": None}]},
             "harness": ep.h.name, "harness_exercised": ep.h.exercised, "model": ep.model, "provider": ep.provider, "options": ep.options,
-            "harness_default_model": ep.harness_default_model, "settings_written": ep.settings_written, "diagnostic_question_tool": ep.diagnostic_question_tool,
+            "harness_default_model": ep.harness_default_model, "settings_written": ep.settings_written, "run_settings": list(ep.h.run_settings), "diagnostic_question_tool": ep.diagnostic_question_tool,
             "mode": ep.mode, "coached": env.instruction_record, "workspace": env.workspace_record, "upstream": ep.upstream.kind,
             "images": env.record()["images"], "image_ids": {}, "docker_names": dict(env.names), "segments": [],
             "sent": ep.state()["sent"], "turns": ep.turn_results, "corrections": ep.corrections, "probes": ep.probes, "handoffs": ep.handoffs,

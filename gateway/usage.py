@@ -122,6 +122,9 @@ class Decoder:
             yield data
             return
         if self._kind == "zstd":
+            if self._z.eof:
+                # The last feed ended exactly at a frame's end: this is the next frame (A-B5).
+                self._z = _zstd.ZstdDecompressor()
             yield from self._zstd_pieces(data)
             self.complete = self._z.eof
             return
