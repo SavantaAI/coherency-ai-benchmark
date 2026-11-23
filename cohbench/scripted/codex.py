@@ -12,9 +12,11 @@ change, and a script written for Pi runs under Codex unchanged.
 
 Request (Codex to engine):
 
-- developer messages become the system prompt; Codex's own context
-  messages (`<environment_context>`, the AGENTS.md block, abort notices) are
-  left out, so the engine counts only the user's messages;
+- the developer messages before the first user message become the system
+  prompt, and later ones (T3 repeats its instructions at every turn) are
+  left out; so are Codex's own context messages (`<environment_context>`,
+  the AGENTS.md block, abort notices), so the engine counts only the user's
+  messages;
 - each `exec` call this front emitted carries, on its second line, a hex
   comment with the engine's original call (name and input), and becomes
   that `tool_use`; its output becomes the `tool_result`, with Codex's
@@ -52,8 +54,14 @@ PATH = "/backend-api/codex/responses"
 
 # Codex's own user-role context messages (observed, 0.171.0).
 _CONTEXT_PREFIXES = ("<environment_context>", "# AGENTS.md instructions", "<user_instructions>", "<turn_aborted>", "<user_shell_command>",
-                     "<permissions instructions>", "<skill", "<subagent_notification>")
+                     "<permissions instructions>", "<skill", "<subagent_notification>",
+                     # T3's own wake messages to Codex (CodexAdapterV2.ts, codexBackgroundCommandDetail and the subagent detail).
+                     "Background command completed", "Subagent completed:", "Subagent failed:", "Subagent cancelled:")
 _EXEC_HEADER = re.compile(r"\AScript (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n?")
+# Codex yields a running `exec` cell when user input arrives (a steer): the
+# call's output then says only this, and `wait` on the cell gives the rest.
+_YIELDED = re.compile(r"\AScript running with cell ID (\S+)")
+WAIT_TOOL = "wait"
 _CALL_LINE = re.compile(r"^// ref: ([0-9a-f]+)$", re.M)
 ACCEPTED = '{"accepted":true}'
 QUESTION_TOOL = "request_user_input_async"
@@ -71,6 +79,9 @@ OFFERED = [
                                       "required": ["path", "edits"], "additionalProperties": False}},
     {"name": "ask_user", "input_schema": {"type": "object", "properties": {"question": {"type": "string"}, "options": {"type": "array"}},
                                           "required": ["question"]}},
+    # Pi finds T3's tools with tool_search; Codex's counterpart is the
+    # `ALL_TOOLS` list inside `exec`, which the program below filters.
+    {"name": "tool_search", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
 ]
 T3_TOOLS = ("send_to_user", "request_secret", "delegate_task", "orchestrator_capabilities", "task_status", "task_cancel", "t3_thread_wait")
 OFFERED += [{"name": f"mcp__t3-code__{n}", "input_schema": {"type": "object"}} for n in T3_TOOLS]
@@ -78,6 +89,10 @@ OFFERED += [{"name": f"mcp__t3-code__{n}", "input_schema": {"type": "object"}} f
 
 class FrontError(ValueError):
     """A Codex request this front cannot turn into a Messages request."""
+
+
+def _wait_call_id(tool_use_id: str, n: int) -> str:
+    return "call_" + f"wait{n}:{tool_use_id}".encode().hex()
 
 
 def call_id(tool_use_id: str) -> str:
@@ -89,10 +104,26 @@ def call_id(tool_use_id: str) -> str:
 def tool_use_id(cid: Any) -> str:
     if isinstance(cid, str) and cid.startswith("call_"):
         try:
-            return bytes.fromhex(cid[5:]).decode()
+            v = bytes.fromhex(cid[5:]).decode()
         except (ValueError, UnicodeDecodeError):
-            pass
+            v = ""
+        if v:
+            return v.split(":", 1)[1] if v.startswith("wait") and ":" in v else v
     raise FrontError("a call id this front did not make")
+
+
+class Pending(Exception):
+    """The history ends on a yielded exec cell: Codex must wait on it before
+    the engine sees the call's result. `item` is the wait call to send."""
+
+    def __init__(self, item: dict):
+        super().__init__("an exec cell is still running")
+        self.item = item
+
+
+class NothingNew(Exception):
+    """The history holds nothing the engine has not answered: a turn T3
+    started for Codex with its own notice (a background command's end)."""
 
 
 # ------------------------------------------------------------------ request
@@ -142,19 +173,40 @@ def to_messages(raw: dict) -> dict:
     calls: dict[str, dict] = {}  # call id -> the engine's tool_use block
     questions: dict[str, str] = {}  # async question call id -> question text, until answered
     accepted: dict[str, dict] = {}  # call id -> its placeholder tool_result block
+    yielded: dict[str, tuple[str, int]] = {}  # call id -> (cell id, waits so far), while its cell runs
+    held: list[dict] = []  # user messages that arrived while a cell ran, delivered after its result
 
     def add(role: str, block: dict) -> None:
+        if role == "user" and block["type"] == "text" and yielded:
+            # Pi takes a message between tool calls: after the running call's result.
+            held.append(block)
+            return
         if messages and messages[-1]["role"] == role:
             messages[-1]["content"].append(block)
         else:
             messages.append({"role": role, "content": [block]})
+
+    def result(cid: str, out: Any) -> None:
+        text = _exec_output(out)
+        m = _EXIT.search(text)
+        err = bool(m and m.group(1) != "0") or text.startswith("Script failed")
+        add("user", {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err})
+        if not yielded:
+            for b in held:
+                add("user", b)
+            held.clear()
 
     for it in items:
         if not isinstance(it, dict):
             continue
         t, role = it.get("type", "message"), it.get("role")
         if t == "message" and role in ("developer", "system"):
-            system.append(_text(it.get("content")))
+            # The prefix before the first user message is the system prompt.
+            # Developer messages later in the history are per-turn context
+            # (T3 repeats its instructions at every turn) and are no part of
+            # the conversation the engine matches.
+            if not messages:
+                system.append(_text(it.get("content")))
         elif t == "message" and role == "user":
             text = _text(it.get("content"))
             if text.lstrip().startswith(_CONTEXT_PREFIXES):
@@ -187,23 +239,34 @@ def to_messages(raw: dict) -> dict:
             calls[block["id"]] = block
             questions[block["id"]] = block["input"]["question"]
             add("assistant", block)
+        elif t == "function_call" and it.get("name") == WAIT_TOOL:
+            continue  # this front's own wait on a yielded cell
         elif t in ("custom_tool_call_output", "function_call_output"):
             cid = tool_use_id(it.get("call_id"))
             if cid not in calls:
                 raise FrontError("a tool result with no call")
             out = it.get("output")
+            raw_text = out if isinstance(out, str) else "".join(p.get("text", "") for p in out or [] if isinstance(p, dict))
+            y = _YIELDED.match(raw_text or "")
             if t == "function_call_output" and calls[cid]["name"] == "ask_user":
                 block = {"type": "tool_result", "tool_use_id": cid, "content": out if isinstance(out, str) else ACCEPTED, "is_error": False}
                 accepted[cid] = block
+                add("user", block)
+            elif y:
+                n = yielded.get(cid, ("", 0))[1]
+                yielded[cid] = (y.group(1), n + 1)
             else:
-                text = _exec_output(out)
-                m = _EXIT.search(text)
-                err = bool(m and m.group(1) != "0") or text.startswith("Script failed")
-                block = {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err}
-            add("user", block)
+                yielded.pop(cid, None)
+                result(cid, out)
         # reasoning, additional_tools and anything else: not part of the conversation
+    if yielded:
+        cid, (cell, n) = next(iter(yielded.items()))
+        raise Pending({"type": "function_call", "id": "fc_" + secrets.token_hex(24), "status": "completed", "name": WAIT_TOOL,
+                       "call_id": _wait_call_id(cid, n), "arguments": json.dumps({"cell_id": cell, "yield_time_ms": 30000})})
     if not messages:
         raise FrontError("no conversation in input")
+    if messages[-1]["role"] == "assistant":
+        raise NothingNew()
     return {"model": raw.get("model") or "", "max_tokens": 32000, "stream": bool(raw.get("stream", True)), "system": "\n\n".join(s for s in system if s),
             "tools": OFFERED, "messages": messages}
 
@@ -272,6 +335,10 @@ def exec_program(name: str, value: dict) -> str:
     if name == "read":
         off, lim = value.get("offset"), value.get("limit")
         return head + _shell_js(_py(_READ, value["path"], "" if off is None else str(off), "" if lim is None else str(lim)))
+    if name == "tool_search":
+        q = json.dumps(str(value.get("query", "")).lower())
+        return head + (f"const q = {q};\n"
+                       "text(JSON.stringify(ALL_TOOLS.filter(t => (t.name + \" \" + t.description).toLowerCase().includes(q)).map(t => t.name)));\n")
     js_name = re.sub(r"[^A-Za-z0-9_]", "_", name)
     return head + (f"const r = await tools.{js_name}({json.dumps(value)});\n"
                    'text((r.content || []).filter(c => c.type === "text").map(c => c.text).join("\\n"));\n')

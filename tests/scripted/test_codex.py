@@ -185,3 +185,42 @@ def test_write_edit_and_read_programs_do_what_pis_tools_do(tmp_path: Path):
     assert code == 1 and "found 0" in out
     assert run("read", {"path": str(target), "offset": 2, "limit": 1, }) == (0, "it's \"quoted\" $HOME `x`\n")
     assert run("bash", {"command": "printf 'a b'", "timeout": None}) == (0, "a b")
+
+
+def test_developer_messages_after_the_first_user_message_are_not_the_system_prompt():
+    base = [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": DEV}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]}]
+    later = base + [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<per-turn instructions>"}]},
+                    {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "again"}]}]
+    a, b = codex.to_messages({"model": "m", "input": base}), codex.to_messages({"model": "m", "input": later})
+    assert a["system"] == b["system"] == DEV
+    assert [m["content"][-1]["text"] for m in b["messages"]] == ["again"] and len(b["messages"]) == 1
+
+
+def test_a_cell_yielded_by_a_steer_is_waited_on_and_the_steer_follows_its_result(server):
+    server.load({"version": 1, "handlers": [
+        {"steps": [{"do": "bash", "command": "sleep 6; echo waiting", "capture": [{"var": "w", "regex": "(waiting)"}]}], "final": "first {{w}}", "on_steer": "finish"},
+        {"steps": [], "final": "steer seen after {{w}}"}]})
+    c = Codex(server)
+    (call,) = c.user("go")
+    # Codex yields the cell when the steer arrives: the output says only that.
+    c.input.append({"type": "custom_tool_call_output", "call_id": call["call_id"], "output": "Script running with cell ID 2\nWall time 3.6 seconds\nOutput:\n"})
+    c.input.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Change of plan."}]})
+    (wait,) = c.send()
+    assert wait["type"] == "function_call" and wait["name"] == "wait" and json.loads(wait["arguments"])["cell_id"] == "2"
+    c.input.append({"type": "function_call_output", "call_id": wait["call_id"],
+                    "output": [{"type": "input_text", "text": "Script completed\nWall time 2.4 seconds\nOutput:\n"}, {"type": "input_text", "text": "waiting\n"}]})
+    items = c.send()
+    texts = [i["content"][0]["text"] for i in items if i["type"] == "message"]
+    # on_steer finish: the handler's final text goes ahead of the next reply.
+    assert texts == ["first waiting\n\nsteer seen after waiting"]
+    msgs = codex.to_messages({"model": "m", "input": c.input[:-len(items)]})["messages"]
+    assert [b["type"] for m in msgs for b in m["content"]] == ["text", "tool_use", "tool_result", "text"]
+
+
+def test_a_turn_t3_starts_with_its_own_notice_gets_an_empty_reply(server):
+    server.load({"version": 1, "handlers": [{"steps": [], "final": "ok"}]})
+    c = Codex(server)
+    c.user("hi")
+    c.input.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Background command completed (exit 0): /bin/bash -lc 'sleep 6'"}]})
+    assert c.send() == []

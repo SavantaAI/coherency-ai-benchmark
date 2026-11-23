@@ -43,6 +43,9 @@ class Harness:
     # Files this project puts in the harness image besides the shared ones
     # (docker/<harness>), checked for telling words like them.
     image_files: tuple[str, ...] = ()
+    # The model API account it runs on (cohbench/env/site.py PROVIDERS): the
+    # gateway route, the credential and the placeholder in the container.
+    provider: str = "anthropic"
     exercised: bool = False
     notes: tuple[str, ...] = ()
 
@@ -137,6 +140,7 @@ HARNESSES: dict[str, Harness] = {
         send_to_user_tools=("t3-code.send_to_user", "t3-code-direct.send_to_user"),
         reference=False,
         image_files=("/etc/codex/config.toml",),
+        provider="chatgpt",
         exercised=True,
         notes=(
             "Runs on a ChatGPT subscription: the container holds a placeholder auth.json, the gateway the real login (gateway/credentials.py).",

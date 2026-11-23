@@ -259,11 +259,18 @@ class App:
                 body = _decoded(body, h.headers.get("Content-Encoding"))
                 raw = _parse_json(body)
                 if path == codex.PATH:
+                    record["front"] = "codex"
                     try:
                         raw = codex.to_messages(raw)
                     except codex.FrontError as e:
                         raise ApiError(400, "invalid_request_error", str(e)) from None
-                    record["front"] = "codex"
+                    except (codex.Pending, codex.NothingNew) as e:
+                        # Answered by the front alone; the engine sees nothing.
+                        items = [e.item] if isinstance(e, codex.Pending) else []
+                        record.update(status=200, kind="front_wait" if items else "front_idle")
+                        flush()
+                        self._send_items(h, raw.get("model") or "", items, rid)
+                        return
                 if path == "/v1/messages/count_tokens":
                     req = parse_request(raw, count_tokens=True)
                     total, _ = prompt_tokens(req.system, req.tools, req.messages)
@@ -316,6 +323,17 @@ class App:
                 pass
         finally:
             flush()
+
+    def _send_items(self, h: BaseHTTPRequestHandler, model: str, items: list[dict], rid: str) -> None:
+        from .wire import Usage
+
+        h._head(200, [("Transfer-Encoding", "chunked"), ("x-request-id", rid)])
+        for name, data in codex.events(model, "resp_" + ids.request_id().encode().hex(), items, Usage(1, 0, 0, 1)):
+            chunk = codex.encode(name, data)
+            h.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+            h.wfile.flush()
+        h.wfile.write(b"0\r\n\r\n")
+        h.wfile.flush()
 
     def _send_codex(self, h: BaseHTTPRequestHandler, o: Outcome, rid: str) -> None:
         """The reply as the Responses event stream, untyped as the ChatGPT

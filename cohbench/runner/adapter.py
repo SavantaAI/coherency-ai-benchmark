@@ -108,14 +108,20 @@ class DriverEpisode:
         from cohbench.driver import Episode
         from cohbench.env import Upstream, WatcherSpec
 
+        from cohbench.driver.harness import harness as get_harness
+        from cohbench.env.site import PROVIDERS
+
         kind, path = spec.upstream
+        provider = PROVIDERS[get_harness(spec.harness).provider]
         self.probe_replies: dict[str, str] = {}
         self.probe_default = "I don't know."
         if kind == "scripted":
             script, self.probe_replies, self.probe_default = load_scripted_run(path)
-            upstream = Upstream.scripted(script)
+            upstream = Upstream.scripted(script, provider=provider)
         elif kind == "real":
-            upstream = Upstream.real(path)  # the environment loads the key into the gateway only; never read here
+            # The credential file (an API key, or a Codex login for Codex) is
+            # read here and copied into the gateway only.
+            upstream = Upstream.real(path, provider=provider)
         else:
             raise ValueError(f"upstream {kind!r}")
         base = WatcherSpec()

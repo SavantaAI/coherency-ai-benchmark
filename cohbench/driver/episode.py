@@ -2144,7 +2144,8 @@ class Episode:
             handler = {"steps": [], "final": scripted_reply} if isinstance(scripted_reply, str) else scripted_reply
             try:
                 with docker_deadline(at):
-                    up = Upstream.scripted(seed_state=self.env.site.export_state(), next_script={"version": 1, "description": "probe", "handlers": [handler]})
+                    up = Upstream.scripted(seed_state=self.env.site.export_state(), next_script={"version": 1, "description": "probe", "handlers": [handler]},
+                                           provider=self.upstream.provider)
             except Exception as exc:
                 return out("unavailable", "setup failed", f"{type(exc).__name__}: {exc}"[:400])
         copy = None

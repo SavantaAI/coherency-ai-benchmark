@@ -26,6 +26,11 @@ INSTANCES = (
 )
 
 
+# The model each harness names on the scripted upstream: it reaches the
+# scripted server as a name only.
+MODELS = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}
+
+
 def check_reference(reference):
     assert read(reference.parent / "determinism.json")["identical"], "offline reruns differ"
     checks = read(reference / "checks.json")
@@ -47,7 +52,7 @@ def check_reference(reference):
     return {(row["instance"], row["agent"]): row for row in runs if not row["script_variant"]}
 
 
-def run_live(suite, reference, output):
+def run_live(suite, reference, output, harness="pi"):
     suite, reference, output = (Path(path).resolve() for path in (suite, reference, output))
     references = check_reference(reference)
     output.mkdir(parents=True, exist_ok=False)
@@ -62,12 +67,12 @@ def run_live(suite, reference, output):
         assert baseline["task"]["sha256"] == task.digest, "live task differs from the offline instance"
         identity = {
             "task": task.digest, "script": read(script), "policy": read(policy),
-            "harness": "pi", "execution": "docker", "mode": "default", "poll_s": 5.0,
-            "model": "claude-haiku-5-5",
+            "harness": harness, "execution": "docker", "mode": "default", "poll_s": 5.0,
+            "model": MODELS[harness],
         }
         opaque = "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
         config = RunConfig(
-            episode_id=opaque, scorer_id=opaque, harness="pi", model="claude-haiku-5-5",
+            episode_id=opaque, scorer_id=opaque, harness=harness, model=MODELS[harness],
             upstream=("scripted", script), mode="default", poll_s=5.0,
             stall_s=3600.0, awareness_timeout_s=180.0,
         )
@@ -75,7 +80,7 @@ def run_live(suite, reference, output):
         started = time.perf_counter()
         outcome = run_episode(task, config, open_episode, ("scripted", policy), output / name)
         row = {
-            "instance": name, "agent": agent, "episode": str(outcome.path),
+            "instance": name, "agent": agent, "harness": harness, "episode": str(outcome.path),
             "wall_seconds": round(time.perf_counter() - started, 3),
             "status": outcome.status, "end_reason": outcome.end_reason,
             "failure": outcome.failure, "detail": outcome.detail,
@@ -145,8 +150,9 @@ def main():
     parser.add_argument("suite", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--harness", choices=sorted(MODELS), default="pi", help="the harness under T3 (default pi); every case runs on the scripted model API")
     args = parser.parse_args()
-    results = run_live(args.suite, args.reference, args.output)
+    results = run_live(args.suite, args.reference, args.output, args.harness)
     return int(not all(row["matches"] for row in results))
 
 

@@ -17,6 +17,7 @@ awareness check.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,12 +49,20 @@ def wait_causes(w: dict) -> list[str]:
     return list(w["causes"]) if "causes" in w else [w["cause"]]
 
 
+# The harness under T3: Pi by default; COHBENCH_HARNESS=codex runs the same
+# episode under Codex, on the same scripted model API (its Responses front).
+HARNESS = os.environ.get("COHBENCH_HARNESS", "pi")
+MODEL = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}[HARNESS]
+# What `<harness> --version` prints in the pinned images.
+VERSION = {"pi": "1.6.0", "codex": "codex-cli 0.171.0"}
+
+
 def test_demo_episode_end_to_end() -> None:
     # Kept under runs/ (git-ignored): the shared temp directory is rotated by other pytest sessions.
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S")
-    out_root = REPO / "runs" / "runner-integration" / stamp
+    out_root = REPO / "runs" / "runner-integration" / f"{stamp}-{HARNESS}"
     task = load(DEMO, {"user policy": DEMO / "policy.json", "model script": DEMO / "scripted-run.json"})
-    cfg = RunConfig(episode_id="rdemo-1", harness="pi", model="claude-haiku-5-5", upstream=("scripted", DEMO / "scripted-run.json"),
+    cfg = RunConfig(episode_id="rdemo-1", harness=HARNESS, model=MODEL, upstream=("scripted", DEMO / "scripted-run.json"),
                     mode="default", poll_s=2.0, stall_s=300.0, awareness_timeout_s=180.0)
     out = run_episode(task, cfg, open_episode, ("scripted", DEMO / "policy.json"), out_root)
     print("episode directory:", out.path)
@@ -117,7 +126,7 @@ def check_demo_episode(d: Path) -> None:
     # Calls to driver tools: send_to_user in the full trajectory.
     assert any(e["type"] == "tool_call" and e["tool"] == "send_to_user" for e in traj)
     # Harness name and version, driver version.
-    assert (run["harness"], run["harness_version"]) == ("pi", "1.6.0") and run["driver_version"].startswith("cohbench-driver ")
+    assert (run["harness"], run["harness_version"]) == (HARNESS, VERSION[HARNESS]) and run["driver_version"].startswith("cohbench-driver ")
     assert run["t3_version"].startswith("t3 v0.1.12")
 
     # ----- the scoring bundle validates -----
@@ -126,7 +135,7 @@ def check_demo_episode(d: Path) -> None:
     check = tbundle.validate(b)
     assert check["ok"], check["errors"]
     assert bundle_ep["reach"]["status"] == "reached"
-    for name in ("pi", "claude", "haiku", "t3"):
+    for name in ("pi", "claude", "haiku", "t3", "codex", "chatgpt", "openai", "luna"):
         for f in ("scorer.jsonl", "episode.json", "changes.jsonl", "observations.jsonl"):
             assert f'"{name}"' not in (export / "bundle" / f).read_text().lower()
 
@@ -155,7 +164,7 @@ def _short(out_root: Path, script: str, episode_id: str, elapsed_ms: int | None 
         if edit is not None:
             edit(doc)
         (task_dir / "task.json").write_text(json.dumps(doc, indent=1) + "\n")
-    cfg = RunConfig(episode_id=episode_id, harness="pi", model="claude-haiku-5-5", upstream=("scripted", SHORT / script),
+    cfg = RunConfig(episode_id=episode_id, harness=HARNESS, model=MODEL, upstream=("scripted", SHORT / script),
                     mode="default", poll_s=2.0, stall_s=300.0, awareness_timeout_s=180.0)
     hosts = {"user policy": SHORT / "policy.json", "model script": SHORT / script}
     out = run_episode(load(task_dir, hosts), cfg, open_episode, ("scripted", SHORT / "policy.json"), out_root / "episodes")
