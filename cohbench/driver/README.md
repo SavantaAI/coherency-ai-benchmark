@@ -426,18 +426,27 @@ profile.
   counts a call of unknown outcome as cancelled by the driver only when the
   gateway's record shows its connection open at a steer the driver sent and
   then closed by the client (`closed_by: client`, `closed_at` after the
-  steer) before the response ended. No time window decides it, and a call
-  that started after the steer is never settled this way. Otherwise the
+  steer) before the response ended, and the call belongs to the steered
+  conversation (A2-B2): a steer names the main thread's harness thread ids
+  (T3's `nativeThreadId`), the gateway records the thread id Codex sends
+  (`conversation`), and they must match; a call naming no conversation is
+  settled only if it was the single call open at the steer. No time window
+  decides it, and a call that started after the steer is never settled this
+  way. Otherwise the
   runner would end the episode for incomplete usage with a token limit set.
 
   The login is never refreshed. `Episode.open` refuses a login whose access
-  token will not outlast the episode's time budget plus 30 minutes
-  (`check_credential_lifetime`; 6 hours plus 30 minutes with no budget).
-  One gateway record with a `credential_problem` (expired, rejected or a
-  refresh attempt) during a turn ends `wait` with a fatal `DriverFailure`
-  that says to run `codex` once on the host, whatever the request was and
-  with no stored body needed; every later call raises again. On an API key
-  route a 401 stays an ordinary refusal, as before.
+  token will not outlast the episode's time budget plus 30 minutes, or
+  whose expiry cannot be read (`check_credential_lifetime`; 6 hours plus 30
+  minutes with no budget; a lifetime exactly equal to that is too little).
+  At every hand-back and at `export`, whatever the status of any run, the
+  driver reads the gateway's records since its last look
+  (`_check_credential`, A2-B1); one with a `credential_problem` (expired,
+  rejected or a refresh attempt) is a fatal `DriverFailure` that says to
+  run `codex` once on the host, whatever the request was and with no stored
+  body needed; every later call raises again. The flag is read from the
+  record before any body, and a body that cannot be decoded hides nothing
+  (A2-B5). On an API key route a 401 stays an ordinary refusal, as before.
 
   Run settings. Where the specification's network rule (only the model API
   endpoints the harness needs) and "at its defaults" collide, the network
