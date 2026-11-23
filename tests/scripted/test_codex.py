@@ -128,14 +128,17 @@ def test_the_accounts_and_models_calls(server):
     assert status == 404
 
 
-def test_an_async_question_and_its_answer_message_are_one_tool_result():
+@pytest.mark.parametrize("reply", ["blue", "Red or blue?\nblue"])
+def test_an_async_question_and_the_next_user_message_are_one_tool_result(reply):
+    """The reply is an ordinary user message (round 3, B-3); a reply in the
+    `<question>\n<answer>` shape loses its question line."""
     calls = codex.output_items([{"type": "tool_use", "id": "toolu_01abc", "name": "ask_user", "input": {"question": "Red or blue?", "options": ["red", "blue"]}}])
     (fc,) = calls
     assert fc["type"] == "function_call" and fc["name"] == "request_user_input_async" and json.loads(fc["arguments"]) == {"questions": [{"title": "Red or blue?", "options": ["red", "blue"]}]}
     raw = {"model": "m", "input": [
         {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Pick a color."}]}, fc,
         {"type": "function_call_output", "call_id": fc["call_id"], "output": '{"accepted":true}'},
-        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Red or blue?\nblue"}]}]}
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": reply}]}]}
     msgs = codex.to_messages(raw)["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
     assert msgs[2]["content"] == [{"type": "tool_result", "tool_use_id": "toolu_01abc", "content": "blue", "is_error": False}]
@@ -159,7 +162,7 @@ def test_an_ask_user_step_completes_only_when_the_answer_arrives(server):
     assert c.send() == []
     log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
     assert log[-1]["kind"] == "front_awaiting" and len(server.app.episode.nodes) == nodes
-    items = c.user("Red or blue?\nblue")
+    items = c.user("blue")  # an ordinary user message (round 3, B-3)
     assert [i["content"][0]["text"] for i in items if i["type"] == "message"] == ["You chose blue."]
     state = server.app.episode.state()
     assert state["errors"] == [] and state["vars"]["color"] == "blue"

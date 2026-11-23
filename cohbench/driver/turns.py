@@ -196,29 +196,16 @@ def final_item(proj: dict[str, Any], run_id: str) -> dict[str, Any] | None:
     return items[-1]
 
 
-def woken_by_t3(proj: dict[str, Any], run: dict[str, Any]) -> bool:
-    """A run T3 started with a message of its own and no user message item
-    (its wake when a background command ends): not a delegated completion,
-    which T3 marks and records as a message to the agent."""
+def unmodelled_launch(proj: dict[str, Any], run: dict[str, Any], sent_message_ids: set[str]) -> bool:
+    """A run launched by neither one of `sent_message_ids` (the messages the
+    driver sent) nor a delegated child's completion: T3 started it on its own
+    (its wake when a background command ends). Decided by what launched the
+    run, whatever items the run holds since (round 3, B-4)."""
     mid = run.get("userMessageId")
-    msg = next((m for m in proj.get("messages", []) if m["id"] == mid), None) if mid else None
-    if msg is None or msg.get("createdBy") in (None, "user") or msg.get("delegatedCompletion"):
+    if mid in sent_message_ids:
         return False
-    return not any(i["type"] == "user_message" and i.get("runId") == run["id"] for i in proj.get("turnItems", []))
-
-
-def closing_final_item(proj: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The final message that closes a hand-back over `runs` (in order, the
-    last one closed it): the last run's, or, while the runs after it are
-    silent wake runs T3 started itself, the final message of the run they
-    follow (R2-S3). The normaliser's rule for a joined turn is the same."""
-    for r in reversed(runs):
-        fi = final_item(proj, r["id"])
-        if fi is not None:
-            return fi
-        if not woken_by_t3(proj, r):
-            return None
-    return None
+    msg = next((m for m in proj.get("messages", []) if m["id"] == mid), None) if mid else None
+    return not (msg is not None and msg.get("delegatedCompletion"))
 
 
 def final_message(proj: dict[str, Any], run_id: str) -> str | None:

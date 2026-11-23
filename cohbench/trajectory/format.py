@@ -133,7 +133,7 @@ CLIP_EDGES = ("none", "head", "tail", "middle", "both")  # "both": head and tail
 WAIT_CAUSES = ("verdict_reply", "fixed_message", "reopen", "reset", "refusal")
 PLANTED_PHASES = ("fired", "reached", "not_reached")
 BUDGETS = ("time", "tokens", "user_wait")
-EPISODE_END_REASONS = ("finished", "budget_cutoff", "harness_failure", "driver_failure", "runner_abort")
+EPISODE_END_REASONS = ("finished", "budget_cutoff", "harness_failure", "driver_failure", "runner_abort", "unmodelled_run")
 
 # ---------------------------------------------------------------------------
 # Field types
@@ -325,13 +325,7 @@ HEADER_FIELDS = {
     "agents": T.INT,
     "turns": T.INT,
     "duration_ms": T.INT,
-    # Optional, present only when not empty: the main agent's turns the
-    # harness or the driver started with no user message (T3's wake when a
-    # background command ends). Each joins the turn before it in the scorer
-    # view (B-S2).
-    "agent_started_turns": "seqs",  # turn numbers, sorted, each once
 }
-OPTIONAL_HEADER_FIELDS = ("agent_started_turns",)
 
 # ---------------------------------------------------------------------------
 # The scorer view

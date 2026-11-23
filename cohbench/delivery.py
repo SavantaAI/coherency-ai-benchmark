@@ -46,11 +46,3 @@ def delivery_instant(item, *, queued=None, request=None, run=None, recorded=None
     if t is not None and queued is not None and source != 'runner':
         t = max(t, queued)
     return t, source
-
-
-def one_reply_instant(instants):
-    """Several pending requests answered at one hand-back (questions that did
-    not block the agent) are one reply: delivered at the first answer's
-    instant. None when no instant is known."""
-    known = [_time(t) for t in instants if t is not None]
-    return min(known) if known else None

@@ -134,6 +134,7 @@ class Turn:
     closing: str | None = None  # the item id of the output that closed the turn (final, question or secret), or None; never a progress message
     started_by_t3: tuple[str, ...] = ()
     at: str | None = None  # D-037: when the hand-back happened, as the driver saw it (a silent one has no closing output to date it)
+    unmodelled_runs: tuple[str, ...] = ()  # runs T3 started on its own (round 3, B-4): the episode is unusable
 
 
 @dataclass(frozen=True)
@@ -152,10 +153,6 @@ class Sent:
     delivery_straddled: int | None = None  # the batch straddling the delivery's instant, or None (D-037)
     delivery_straddled_last: int | None = None  # the last batch of that straddling run (equal to `delivery_straddled` when one)
     delivery_pending: bool = False  # live driver has accepted but not observed receipt
-    # An answer that also went to other pending requests (questions that did
-    # not block the agent, answered together at one hand-back): (request id,
-    # item id, the driver's submitted map) of each other one (round 2, B-2).
-    also_answered: tuple[tuple[str | None, str | None, dict[str, str] | None], ...] = ()
     submitted: dict[str, str] | None = None  # an answer: the driver's own normalised map, question id to the value sent (an option's value)
 
 

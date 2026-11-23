@@ -24,10 +24,11 @@ Request (Codex to engine):
   and it is an error when the header says the program failed or the last
   output item is a failing exit or a timeout;
 - an async question's `{"accepted":true}` result is no answer: until the
-  user message that answers it (`<question>\\n<answer>`) arrives, the
-  request advances nothing (`AwaitingAnswer`, an empty reply), so the
-  history the engine hashes is the same before and after; the answer then
-  becomes the tool result, which is what Pi's question tool returns.
+  user's next message arrives, the request advances nothing
+  (`AwaitingAnswer`, an empty reply), so the history the engine hashes is
+  the same before and after; that message (an ordinary user message, round
+  3's B-3) then becomes the tool result, which is what Pi's question tool
+  returns.
 
 Reply (engine to Codex):
 
@@ -255,12 +256,16 @@ def to_messages(raw: dict, lookup=None, ids: dict[str, str] | None = None) -> di
                 continue
             if text.lstrip().startswith(_CONTEXT_PREFIXES):
                 continue
-            answered = next((cid for cid, q in questions.items() if text.startswith(q + "\n") and cid in accepted), None)
+            answered = next(iter(accepted), None)
             if answered is not None:
-                # The answer to an async question: Pi's question tool returns
-                # it, and only now does the engine see the call answered.
+                # The user's reply to an accepted async question: an ordinary
+                # user message (round 3, B-3), the first after it. Pi's
+                # question tool returns that reply, and only now does the
+                # engine see the call answered. A reply T3 wrote as
+                # `<question>\n<answer>` loses the question line.
                 accepted.pop(answered)
-                add("user", {"type": "tool_result", "tool_use_id": answered, "content": text[len(questions.pop(answered)) + 1:], "is_error": False})
+                q = questions.pop(answered)
+                add("user", {"type": "tool_result", "tool_use_id": answered, "content": text[len(q) + 1:] if text.startswith(q + "\n") else text, "is_error": False})
                 continue
             add("user", {"type": "text", "text": text})
         elif t == "message" and role == "assistant":

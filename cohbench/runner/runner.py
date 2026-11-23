@@ -958,6 +958,12 @@ class Runner:
             catch_up = False
             self.log.write("wait_result", state=turn.state, run=turn.run_id, outputs=len(turn.outputs), closing=turn.closing, detail=turn.detail,
                            started_by_t3=list(turn.started_by_t3))
+            if turn.unmodelled_runs:
+                # A run T3 started on its own (its wake when a background
+                # command ends): not modelled in version 0, so the episode is
+                # unusable and is rerun (round 3, B-4).
+                self.log.write("unmodelled_run", runs=list(turn.unmodelled_runs))
+                self._end("unmodelled_run", f"T3 started run(s) {list(turn.unmodelled_runs)} on its own, not launched by the runner or a delegated child's completion")
             handback = turn.state in ("finished", "question", "secret")
             new_t3 = [x for x in turn.started_by_t3 if x not in self._t3_runs]
             if new_t3:
@@ -2226,14 +2232,6 @@ class Runner:
                     self.answers[k] = text
                     self.user_kinds[k] = kind
                     self.submitted[k] = dict(submitted)
-            # The same reply answered other pending requests (round 2, B-2):
-            # each gets the same answer and kind, delivered as one reply.
-            for request_id, item_id, sub in sent.also_answered:
-                for k in (request_id, item_id):
-                    if k:
-                        self.answers[k] = text
-                        self.user_kinds[k] = kind
-                        self.submitted[k] = dict(sub or requested)
         elif via == "refuse_secret":
             assert pending is not None
             self.user_kinds[pending.item_id] = kind

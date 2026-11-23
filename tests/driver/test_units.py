@@ -1572,18 +1572,38 @@ def test_usage_interrupt_boundary_uses_recorded_completion_not_confirmation_poll
     assert ep._usage_interrupts == [{"start": "2026-11-22T12:00:00Z", "end": "2026-11-22T12:00:00.100Z"}]
 
 
-def test_a_silent_wake_run_keeps_the_closing_final_of_the_run_before():
-    """R2-S3: T3 wakes Codex when a background command ends; a wake run that
-    says nothing does not erase the final message the user already saw. A
-    delegated completion stays as before."""
-    runs = [{"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1"}, {"id": "r2", "ordinal": 2, "status": "completed", "userMessageId": "w1"}]
-    items = [{"id": "u1", "runId": "r1", "type": "user_message", "ordinal": 1}, {"id": "f1", "runId": "r1", "type": "assistant_message", "ordinal": 2, "text": "Started."}]
-    wake = {"id": "w1", "createdBy": "agent", "creationSource": "server", "text": "Background command completed (exit 0): sleep 6"}
-    p = {"runs": runs, "turnItems": items, "messages": [{"id": "m1", "createdBy": "user"}, wake], "runtimeRequests": []}
-    assert turns.closing_final_item(p, runs)["id"] == "f1"
-    p["messages"][1] = {**wake, "delegatedCompletion": True}
-    assert turns.closing_final_item(p, runs) is None
+def test_a_run_t3_started_on_its_own_is_reported_by_what_launched_it():
+    """Round 3, B-4: a run launched by neither a message the driver sent nor a
+    delegated child's completion is unmodelled, even if a steer later put a
+    user message item into it (R3-08)."""
+    from types import SimpleNamespace
 
+    runs = [{"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1", "startedAt": "2026-11-22T00:00:00.000Z", "completedAt": "2026-11-22T00:00:02.000Z"},
+            {"id": "r2", "ordinal": 2, "status": "completed", "userMessageId": "w1", "startedAt": "2026-11-22T00:00:08.000Z", "completedAt": "2026-11-22T00:00:09.000Z"},
+            {"id": "r3", "ordinal": 3, "status": "completed", "userMessageId": "d1", "startedAt": "2026-11-22T00:00:10.000Z", "completedAt": "2026-11-22T00:00:11.000Z"}]
+    items = [{"id": "u1", "runId": "r1", "type": "user_message", "ordinal": 1},
+             {"id": "u2", "runId": "r2", "type": "user_message", "ordinal": 2, "inputIntent": "steer"}]  # a steer into the wake
+    msgs = [{"id": "m1", "createdBy": "user"}, {"id": "w1", "createdBy": "agent", "creationSource": "server", "text": "Background command completed (exit 0)"},
+            {"id": "d1", "createdBy": "agent", "delegatedCompletion": True}]
+    p = {"runs": runs, "turnItems": items, "messages": msgs, "runtimeRequests": []}
+    assert [r["id"] for r in runs if turns.unmodelled_launch(p, r, {"m1"})] == ["r2"]
+    tree = {"t": {**proj("completed"), **p}}
+    ep = _episode(tree)
+    ep.sent = [SimpleNamespace(message_id="m1", delivered_utc="2026-11-22T00:00:00.100Z", kind="opening")]
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert res.unmodelled_runs == ["r2"]
+
+
+def test_a_question_that_does_not_block_never_makes_a_question_hand_back():
+    """Round 3, B-3: the run ended, the request stays pending; the driver
+    reports the run as finished and the question as an output only."""
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2}
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}}]
+    ep = _episode({"t": proj("completed", [q, final], async_req)})
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert res.state == "finished" and res.question is None and res.final_item_id == "a-final" and res.requests == []
+    assert [(o["kind"], o["item_id"], o["actionable"]) for o in res.outputs if o["kind"] == "question"] == [("question", "item-q", False)]
 
 def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(tmp_path):
     """A2-B1: a rejection during one run followed by a completed run is not

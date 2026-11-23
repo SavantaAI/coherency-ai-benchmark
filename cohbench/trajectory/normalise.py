@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-from cohbench.delivery import delivery_instant, one_reply_instant
+from cohbench.delivery import delivery_instant
 
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -56,23 +56,6 @@ T3_RECORDS = {
 CLASS_RE = re.compile(r"\A[a-z][a-z0-9_]{0,40}\Z")
 TOOL_ITEM_TYPES = ("command_execution", "dynamic_tool", "mcp_tool_call", "file_change", "file_read", "file_search", "web_search")
 
-
-# The message id T3 gives an async question's answer: "async-answer:<request id>".
-ASYNC_ANSWER = "async-answer:"
-
-
-def _qa_text(item: dict[str, Any]) -> str | None:
-    """The answer T3 stored on a question item (`questionAnswer.answers`,
-    by question id), for one question; None when it is not one string."""
-    qa = item.get("questionAnswer")
-    answers = qa.get("answers") if isinstance(qa, dict) else None
-    if isinstance(answers, dict) and len(answers) == 1:
-        (v,) = answers.values()
-        if isinstance(v, str):
-            return v
-        if isinstance(v, list) and all(isinstance(x, str) for x in v):
-            return ", ".join(v)
-    return None
 
 class NormaliseError(ValueError):
     """Raised on records the normaliser cannot interpret (fail closed)."""
@@ -401,10 +384,7 @@ class _Builder:
         self.by_item: dict[str, dict[str, Any]] = {}
         self.user_by_message: dict[str, dict[str, Any]] = {}
         self.native_user_time: dict[str, datetime] = {}
-        self.async_answers: dict[str | None, dict[str, Any]] = {}  # request id -> the answer event of a question that returned at once
         self.programs: dict[str, dict[str, Any]] = {}  # native item id -> its harness program (audit)
-        self.wake_runs: set[str] = set()  # runs the harness or the driver started with no user message (B-S2)
-        self.wake_turns: set[int] = set()
         self.visited: set[str] = set()
         self.m: dict[str, Any] = {
             "segments": {}, "agents": {}, "turns": {}, "calls": {}, "questions": {}, "items": {},
@@ -515,12 +495,10 @@ class _Builder:
             boundary = agent == 0 and (n == 0 and (first_source or new_source) or (n > 0 and fresh))
             if agent == 0 and n > 0 and not boundary and um is None and (messages.get(run.get("userMessageId")) or {}).get("createdBy") not in (None, "user"):
                 # A run the harness or the driver started with no user message
-                # (T3's wake on a background command's end, B-S2) belongs to
-                # the turn it follows. The full trajectory keeps its run as a
-                # turn (each run's last message is its own); the header names
-                # it, and the scorer view joins it to the turn before.
+                # (T3's wake on a background command's end): the benchmark does
+                # not model it, and the runner makes such an episode unusable
+                # (round 3, B-4). Recorded here for audit only.
                 msg = messages.get(run.get("userMessageId")) or {}
-                self.wake_runs.add(run["id"])
                 self.m.setdefault("wakes", []).append({"agent": agent, "run": run["id"], "message": run.get("userMessageId"), "created_by": msg.get("createdBy"),
                                                        "source": msg.get("creationSource"), "text": msg.get("text")})
             declared = bool({run["id"], (um or {}).get("messageId"), (um or {}).get("id"), thr.id if n == 0 else None} & self.reset_refs)
@@ -560,12 +538,6 @@ class _Builder:
             # its turn cannot start before then, whenever it was requested.
             if ts0 is not None and prev_done is not None and ts0 < prev_done:
                 ts0 = prev_done
-            # A run started by the answer to a question that returned at once
-            # opens its turn no earlier than that answer was delivered.
-            mid = str((um or {}).get("messageId") or "")
-            ae = self.async_answers.get(mid[len(ASYNC_ANSWER):]) if mid.startswith(ASYNC_ANSWER) else None
-            if ts0 is not None and ae is not None and ts0 < ae["_ts"]:
-                ts0 = ae["_ts"]
             prev_done = _ts(run.get("completedAt")) or prev_done
             if boundary:
                 cause = "start" if (n == 0 and first_source) else ("reset" if declared else "context")
@@ -587,9 +559,6 @@ class _Builder:
             self.m["turns"][self.open_turn[agent]]["runs"].append(run["id"])
         else:
             self.start_turn(agent, ts0, run)
-            if run is not None and run["id"] in self.wake_runs:
-                self.wake_turns.add(self.open_turn[agent])
-                self.m["turns"][self.open_turn[agent]]["started_by"] = "harness or driver, no user message"
         resume_at: datetime | None = None
         last_ts = ts0
         ctx = {"new_context": new_context, "declared": declared, "restart": continues, "run": run}
@@ -628,13 +597,6 @@ class _Builder:
         typ = item["type"]
         ts = _ts(item.get("startedAt")) or _ts(item.get("updatedAt"))
         turn = self.open_turn[agent]
-        if typ == "user_message" and str(item.get("messageId") or "").startswith(ASYNC_ANSWER):
-            # T3 hands an async question's answer to the harness as a message
-            # (the request's responseCapability is "message"). The answer
-            # event already carries it; a second user message would say
-            # which harness asked.
-            self.m["dropped"].append({"item": item["id"], "type": typ, "reason": "a question's answer, delivered to the harness as a message"})
-            return None
         if typ == "user_message":
             self.user_message(item, agent, ts, turn, ctx)
         elif typ == "assistant_message":
@@ -995,14 +957,16 @@ class _Builder:
         qe = self.ev("question", agent, ts, item, turn=turn, question=q, kind=kind, call=link["call"] if link else None, user_channel=True, user_text=user_text, prompts=prompts, secret=secret)
         req = requests.get(item.get("requestId")) or {}
         # A question T3 answers with a message (Codex's request_user_input_async)
-        # returns at once: the agent works on, and turn boundaries follow its
-        # runs. The question is an output at its own time, and its answer is
-        # delivered at its true time, into the open turn or before the next
-        # (B-B1).
-        async_ = kind == "question" and (req.get("responseCapability") or {}).get("type") == "message"
-        self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId"), **({"returns_at_once": True} if async_ else {})}
-        if not async_:
-            self.end_turn(agent, ts, "waiting")
+        # returns at once: it is a message the agent sent the user mid-run
+        # (round 3, B-3). Its turn follows the run, and it has no answer
+        # event: the user's reply is an ordinary user message, and what became
+        # of the request is in the manifest for audit only.
+        if kind == "question" and (req.get("responseCapability") or {}).get("type") == "message":
+            self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId"), "returns_at_once": True,
+                                                 "request_status": req.get("status") or item.get("status")}
+            return None
+        self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId")}
+        self.end_turn(agent, ts, "waiting")
         if kind == "secret":
             status = SECRET_STATUS.get(item.get("secretStatus"))
             if status is None:
@@ -1021,11 +985,6 @@ class _Builder:
             elif status == "answered" and link is not None and link["output"]["available"]:
                 text = link["output"]["text"]
                 self.m["questions"][qe["_order"]]["answer_source"] = "the question tool's output"
-            elif status == "answered" and _qa_text(item) is not None:
-                # T3's own record of the answer on the request item (an async
-                # question has no tool output to read it from).
-                text = _qa_text(item)
-                self.m["questions"][qe["_order"]]["answer_source"] = "T3's record of the answer"
             if status != "answered":
                 text = None
         missing = kind == "question" and status == "answered" and text is None
@@ -1052,12 +1011,9 @@ class _Builder:
         ae["_runner_dated"] = given is not None
         ae["_request"] = item.get("requestId")
         ae["_question_item"] = item["id"]
-        ae["_async"] = async_
-        if async_:
-            self.async_answers[item.get("requestId")] = ae
         if missing:
             self.m["notes"].append(f"question {item['id']}: answer text missing (audit only)")
-        return None if async_ else ans_ts
+        return ans_ts
 
     # -- runner events --------------------------------------------------------
 
@@ -1290,23 +1246,7 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
         raise NormaliseError("the source holds no runs and no items: nothing to normalise")
     # A runner-dated answer (and the turn it resumes) lies between its
     # question and the resumed work's first item.
-    # Answers to questions that returned at once, sent together at one
-    # hand-back, are one reply at one instant: the first one's (round 2, B-2).
-    # Together means no work of the agent between them.
-    work_ts = sorted(e["_ts"] for e in b.events if e["type"] in ("tool_call", "assistant_message", "question", "user_message"))
-    groups: list[list[dict[str, Any]]] = []
-    for ae in sorted((e for e in b.events if e["type"] == "answer" and e.get("_async")), key=lambda e: (e["_ts"], e["_order"])):
-        if groups and not any(groups[-1][0]["_ts"] < t <= ae["_ts"] for t in work_ts):
-            groups[-1].append(ae)
-        else:
-            groups.append([ae])
-    for group in groups:
-        first = one_reply_instant(e["_ts"] for e in group)
-        for ae in group:
-            ae["_ts"] = first
-    # Not an answer to a question that returned at once: it is dated when it
-    # was delivered, and nothing moves it earlier (B-B1).
-    for ae in [e for e in b.events if e["type"] == "answer" and e.get("_runner_dated") and not e.get("_async")]:
+    for ae in [e for e in b.events if e["type"] == "answer" and e.get("_runner_dated")]:
         resumed = next((x for x in b.events if x["type"] == "turn_start" and x["agent"] == ae["agent"] and x["_order"] > ae["_order"] and x["_ts"] == ae["_ts"]), None)
         after = resumed["_order"] if resumed is not None else ae["_order"]
         work = [x["_ts"] for x in b.events if x["agent"] == ae["agent"] and x["_order"] > after and x["type"] not in ("turn_start", "segment_start", "answer")]
@@ -1489,9 +1429,6 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
         "events": len(events),
         "segments": sum(1 for e in events if e["type"] == "segment_start"), "agents": len(remap["agent"]), "turns": len(remap["turn"]), "duration_ms": last_t,
     }
-    if b.wake_turns:
-        # Only when there is one, so every other trajectory is unchanged.
-        header["agent_started_turns"] = sorted(remap["turn"][t] for t in b.wake_turns if t in remap["turn"])
     traj = Trajectory(header=header, events=events)
 
     m = b.m
@@ -1561,7 +1498,8 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
     if "unvisited_threads" in m:
         manifest["unvisited_threads"] = m["unvisited_threads"]
     if m.get("wakes"):
-        # Runs the harness or the driver started with no user message (B-S2), for audit.
+        # Runs the harness or the driver started with no user message, for
+        # audit: the runner makes such an episode unusable (round 3, B-4).
         manifest["wakes"] = m["wakes"]
     from .blindness import scan, scan_view
     from .view import scorer_view

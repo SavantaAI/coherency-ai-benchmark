@@ -52,7 +52,6 @@ copies' replies:
 
 from __future__ import annotations
 
-import dataclasses
 import inspect
 import json
 from pathlib import Path
@@ -135,7 +134,6 @@ class DriverEpisode:
             **({"options": dict(spec.model_options)} if getattr(spec, "model_options", ()) else {}))
         self._sent: dict[str, Any] = {}  # message id -> the driver's Sent, for correction_delivery
         self._pending: dict[str, Any] = {}  # item id -> the driver's Question or SecretRequest
-        self._answer_together: dict[str, list[Any]] = {}  # a marked non-blocking question -> the others its reply answers too
         self.started = False
         self.absorbed: list[str] = []  # what the adapter had to work around, for the export report
 
@@ -265,20 +263,7 @@ class DriverEpisode:
                     self.absorbed.append(f"request {o.get('item_id')} shown as the driver's flat text: its output carries no T3 item to render")
         outputs = tuple(Output(o["kind"], shown.get(o.get("item_id"), o.get("text") or ""), o.get("item_id"), o.get("run_id"), o.get("delivered_utc"))
                         for o in r.outputs)
-        others = list(getattr(r, "non_blocking", None) or [])
-        if others:
-            # Questions that did not block the agent: the hand-back is its
-            # stopping, closed by its final message when it wrote one; the one
-            # reply answers every request still pending (round 2, B-2).
-            for q in others:
-                self._pending[q.item_id] = q
-            self.__dict__.setdefault("_answer_together", {})[pending.item_id] = [q for q in others if q.item_id != pending.item_id]
-            # The questions did not hand control back: the agent's stop did.
-            # Its final message closes the hand-back, else nothing does (a
-            # silent hand-back, dated when the agent stopped).
-            closing = r.final_item_id
-        else:
-            closing = pending.item_id if pending is not None else (r.final_item_id if r.state == "finished" else None)
+        closing = pending.item_id if pending is not None else (r.final_item_id if r.state == "finished" else None)
         by_t3 = tuple(str(x.get("run_id")) for x in getattr(r, "runs", None) or [] if x.get("started_by") == "t3" and x.get("run_id"))
         # D-037: the hand-back's own instant, as the driver's turn-end mark names it (the pending
         # request's start, or the closing run's end); else the request's start. Not `ended_utc`,
@@ -293,7 +278,7 @@ class DriverEpisode:
         detail = None
         if r.state in ("failed", "refused"):
             detail = "; ".join(r.errors[:3]) or json.dumps(r.refusal, default=str)[:300] if (r.errors or r.refusal) else None
-        return Turn(r.state, r.run_id, outputs, pending, detail, closing, by_t3, at or None)
+        return Turn(r.state, r.run_id, outputs, pending, detail, closing, by_t3, at or None, tuple(getattr(r, "unmodelled_runs", None) or ()))
 
     @staticmethod
     def _limit(fn: Any, timeout_s: float | None) -> dict[str, Any]:
@@ -309,22 +294,7 @@ class DriverEpisode:
         q = self._pending.get(pending.item_id)
         if q is None:
             raise EpisodeFailure(f"no pending question {pending.item_id} from this episode")
-        first = self._port_sent(self._call(self.ep.answer, q, dict(value), **self._limit(self.ep.answer, timeout_s)))
-        also: list[tuple[str | None, str | None, dict[str, str] | None]] = []
-        # Every other non-blocking question still pending gets the same reply:
-        # one user message, delivered at the first answer's instant.
-        text = next(iter(value.values()), "")
-        for other in getattr(self, "_answer_together", {}).pop(pending.item_id, []):
-            given = {qq.get("id"): text for qq in other.raw.get("questions") or [] if qq.get("id") is not None}
-            if not given and other.question_ids:
-                given = {other.question_ids[0]: text}
-            if given:
-                ds = self._call(self.ep.answer, other, given, **self._limit(self.ep.answer, timeout_s))
-                sub = getattr(ds, "submitted", None)
-                also.append((other.request_id, other.item_id, dict(sub) if isinstance(sub, dict) else dict(given)))
-                self.absorbed.append(f"non-blocking question {other.item_id} answered with the reply to {pending.item_id}"[:300])
-        # One reply: its delivery is the first answer's (cohbench/delivery.py).
-        return dataclasses.replace(first, also_answered=tuple(also)) if also else first
+        return self._port_sent(self._call(self.ep.answer, q, dict(value), **self._limit(self.ep.answer, timeout_s)))
 
     def refuse_secret(self, pending: Pending, text: str, *, timeout_s: float | None = None) -> Sent:
         s = self._pending.get(pending.item_id)

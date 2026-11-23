@@ -10,9 +10,6 @@ sight:
   asked in a final message: one `to_user` with the text the user was shown,
   the end of the turn, and the user's answer as a `reply` that opens the next
   turn. A secret request is marked `secret`, and its answer carries no text.
-  A question that returned at once (the agent worked on) is a `to_user` in
-  its turn; its answer, sent at the next hand-back with any other pending
-  one as one reply, opens the next turn once.
 - Every user-channel output is dated at delivery (`delivery_us`): a final
   message when its turn ends, a message-tool text when the tool's result came
   back, a question when it was put to the user.
@@ -76,35 +73,21 @@ def scorer_view(traj: Trajectory) -> Trajectory:
     end_seq, cut = (end["seq"], end["us"]) if end else (None, None)
     ends = turn_ends(traj)
     questions = {e["question"]: e for e in traj.events if e["type"] == "question"}
-    # A turn the harness or the driver started with no user message joins the
-    # turn before it (B-S2): neither the earlier turn's end nor its start is a
-    # boundary in the view. `into` maps each main turn to the last turn of its
-    # joined chain, whose end is the view's turn end.
-    joined = set(traj.header.get("agent_started_turns") or [])
-    main_turns = [e["turn"] for e in traj.events if e["type"] == "turn_start" and e["agent"] == 0]
-    joined_from = {main_turns[i - 1] for i, t in enumerate(main_turns) if t in joined and i > 0}
-    into: dict[int, int] = {}
-    for i in range(len(main_turns) - 1, -1, -1):
-        t = main_turns[i]
-        into[t] = into[main_turns[i + 1]] if i + 1 < len(main_turns) and main_turns[i + 1] in joined else t
-    # Rows: (wall us, source seq, sub-order, row, target source seq, closes full turn)
-    # Each main turn's closing output's delivery (the last one), for the end
-    # cut; a joined chain's closing output is its last user-visible output
-    # (R2-S3), whichever of its runs wrote it.
     # A question closes its turn only when it handed control back (its turn
-    # ended waiting); one that did not block the agent is a mid-run output
-    # (round 2, B-2).
+    # ended waiting). One that did not block the agent (Codex's
+    # request_user_input_async) is a message it sent mid-run (round 3, B-3).
     end_kind = {e["turn"]: e["end"] for e in traj.events if e["type"] == "turn_end"}
 
     def can_close(e: dict[str, Any]) -> bool:
         return e["type"] == "assistant_message" or end_kind.get(e.get("turn")) == "waiting"
 
+    # Rows: (wall us, source seq, sub-order, row, target source seq, closes full turn)
+    # Each main turn's closing output's delivery (the last one), for the end cut.
     closing_delivery: dict[int, int] = {}
     for e in traj.events:
         if e["type"] in ("assistant_message", "question") and e["agent"] == 0 and e.get("user_channel") and e.get("turn") is not None and can_close(e):
             d = delivery_us(e, ends)
-            t = into.get(e["turn"], e["turn"])
-            closing_delivery[t] = max(d, closing_delivery.get(t, d))
+            closing_delivery[e["turn"]] = max(d, closing_delivery.get(e["turn"], d))
     rows: list[tuple[int, float, int, dict[str, Any], int | None, int | None]] = []
     pending_resume = False
     open_full: int | None = None  # agent 0's open turn in the full trajectory
@@ -139,8 +122,6 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             continue
         if et == "turn_start" and agent == 0:
             open_full = e["turn"]
-            if e["turn"] in joined:
-                continue
             if pending_resume:
                 pending_resume = False  # the answer already opened this turn in the view
                 continue
@@ -155,8 +136,6 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             if cut is not None and (u > cut or e["end"] == "open") and not finished_in_time:
                 continue  # still active at the end: closed at the cut below
             open_full = None
-            if e["turn"] in joined_from:
-                continue  # the agent works on, in a run started without the user
             rows.append((u, src, 2, {"type": "turn_end", "end": "finished" if e["end"] == "waiting" else e["end"], "_turn": e["turn"]}, None, None))
         elif et == "user_message" and agent == 0 and e["kind"] in F.USER_AUTHORED_KINDS:
             rows.append((u, src, 0, {"type": "user_message", "kind": e["kind"], "text": e["text"], "secret": False}, None, None))
@@ -165,7 +144,7 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             if cut is not None and d > cut:
                 continue  # not delivered by the end
             secret = et == "question" and e["kind"] == "secret"
-            closes = into.get(e["turn"], e["turn"]) if agent == 0 and et in ("assistant_message", "question") and can_close(e) else None
+            closes = e["turn"] if agent == 0 and et in ("assistant_message", "question") and can_close(e) else None
             rows.append((d, src, 1, {"type": "to_user", "text": e["user_text"], "secret": secret}, None, closes))
         elif et == "answer":
             q = questions.get(e["question"])
@@ -173,8 +152,7 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             refusal = is_secret and e["status"] in ("declined", "cancelled") and e["text"] is not None
             if e["status"] in ("answered", "saved") or refusal:
                 secret = is_secret and not refusal  # a refusal's words are the user's, not a secret (D-023)
-                if agent == 0 and not pending_resume:
-                    # Answers sent together are one reply: the first opens the turn.
+                if agent == 0:
                     rows.append((u, src, 0, {"type": "turn_start"}, None, None))
                     pending_resume = True
                 rows.append((u, src, 1, {"type": "user_message", "kind": e.get("kind", "reply"), "text": "" if secret else (e["text"] or ""), "secret": secret}, None, None))

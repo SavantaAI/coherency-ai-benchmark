@@ -3,6 +3,8 @@ in the run's configuration record."""
 
 from __future__ import annotations
 
+import json
+
 from types import SimpleNamespace
 
 from cohbench.driver.harness import harness
@@ -55,32 +57,39 @@ def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_p
 
 def test_an_answer_is_delivered_when_its_request_resolved():
     """R2-B4, with main's one rule (cohbench/delivery.py): an answer to a
-    request is delivered when the request resolved; several requests
-    answered at one hand-back are one reply at the first answer's instant;
-    the runner dates what a message carried at that delivery."""
+    request is delivered when the request resolved; the runner dates what a
+    message carried at that delivery."""
     import inspect
 
-    from cohbench.delivery import delivery_instant, one_reply_instant
+    from cohbench.delivery import delivery_instant
     from cohbench.runner import runner
 
     item = {"startedAt": "2026-11-23T10:00:00.000Z"}
     t, source = delivery_instant(item, request={"resolvedAt": "2026-11-23T10:00:04.200Z"}, strict=True)
     assert t.isoformat().startswith("2026-11-23T10:00:04.2") and source == "request resolution"
-    assert one_reply_instant(["2026-11-23T10:00:05Z", "2026-11-23T10:00:04.2Z", None]).isoformat().startswith("2026-11-23T10:00:04.2")
     assert "sent.delivered_utc or sent.utc" in inspect.getsource(runner.Runner._delivered_with)
 
 
-def test_one_reply_to_several_pending_requests_records_each_one():
-    """B-2 with the classifier unit's runner: the reply answers every pending
-    non-blocking question; the runner records the same answer, kind and
-    submitted map for each, so the export dates and labels them alike."""
-    import inspect
+def test_a_run_t3_started_on_its_own_makes_the_episode_unusable(run_factory):
+    """Round 3, B-4: the runner ends the episode with a reason of its own,
+    `unmodelled_run`, and it is not usable (it is rerun, and counted)."""
+    import dataclasses
 
-    from cohbench.runner import adapter, runner
-    from cohbench.runner.port import Sent
+    from tests.runner.fake import Act, FakeEpisode
 
-    s = Sent(utc="2026-11-23T10:00:00Z", clock_s=1.0, run_id="r", request_id="item-1",
-             also_answered=(("req-2", "item-2", {"0": "blue"}),))
-    assert s.also_answered[0][0] == "req-2"
-    assert "for request_id, item_id, sub in sent.also_answered:" in inspect.getsource(runner.Runner._send)
-    assert "also_answered=tuple(also)" in inspect.getsource(adapter.DriverEpisode.answer)
+    from cohbench.runner.run import USABLE_ENDS
+
+    real_wait = FakeEpisode.wait
+
+    def wait(self, timeout_s):
+        turn = real_wait(self, timeout_s)
+        return dataclasses.replace(turn, unmodelled_runs=("run-woken",)) if turn.state == "finished" else turn
+
+    FakeEpisode.wait = wait
+    try:
+        r = run_factory([Act(duration_s=5, final="Started it in the background.")]).go()
+    finally:
+        FakeEpisode.wait = real_wait
+    assert r.outcome.end_reason == "unmodelled_run" and r.outcome.status == "failed" and "unmodelled_run" not in USABLE_ENDS
+    log = [json.loads(x) for x in (r.outcome.path / "runner" / "events.jsonl").read_text().splitlines()]
+    assert [e["runs"] for e in log if e["type"] == "unmodelled_run"] == [["run-woken"]]

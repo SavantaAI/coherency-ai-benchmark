@@ -239,9 +239,10 @@ class TurnResult:
     # the tree's runs (D-035 as refined). The turn-end mark names it;
     # `ended_utc` is when the driver reported it.
     handback_utc: str | None = None
-    # A `question` hand-back of questions that did not block the agent: every
-    # one still pending, in delivery order, all answered by the one reply.
-    non_blocking: list[turns.Question] = field(default_factory=list)
+    # Main-thread runs since the previous hand-back that the driver's own
+    # messages did not launch, nor a delegated child's completion (round 3,
+    # B-4): the runner makes such an episode unusable.
+    unmodelled_runs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1714,6 +1715,11 @@ class Episode:
         cycle = [r for r in st["root_runs"] if (r.get("ordinal") or 0) > self._cycle_after]
         res = TurnResult(state="time_limit", segment=self.segment, thread_id=tid, run_id=rid, run_status=latest.get("status"), waited_s=round(time.monotonic() - t0, 2), ended_utc=utc_now())
         res.runs = [{"run_id": r["id"], "started_by": turns.started_by(proj, r), "status": r.get("status"), "message_id": r.get("userMessageId")} for r in cycle]
+        # A main-thread run that neither a message this driver sent nor a
+        # delegated child's completion launched (T3's wake when a background
+        # command ends): version 0 does not model it (round 3, B-4).
+        sent_ids = {s.message_id for s in self.sent if s.message_id}
+        res.unmodelled_runs = [r["id"] for r in cycle if turns.unmodelled_launch(proj, r, sent_ids)]
         outputs: list[dict[str, Any]] = []
         held_from = None
         if tree:
@@ -1733,15 +1739,13 @@ class Episode:
             # Whatever the runs' status, a credential record since the last look is fatal (A2-B1).
             self._check_credential(fin)
         requests = st["requests"]
-        non_blocking = st.get("non_blocking") or []
-        # A question that does not block the agent is a mid-run output; it is
-        # answered at the hand-back that follows (round 2, B-2).
-        async_marked = bool(handed_back and not requests and non_blocking and latest.get("status") == "completed" and not self._interrupted)
-        for thread, obj in non_blocking:
-            res.requests.append({"kind": "question", "item_id": obj.item_id, "thread_id": thread, "request_id": obj.request_id, "actionable": async_marked,
-                                 "new": obj.item_id not in self._reported, "blocking": False})
+        # A question that does not block the agent is a message it sent the
+        # user mid-run (round 3, B-3): an output, never a request the caller
+        # answers. Its request stays unanswered in T3; the reply is an
+        # ordinary user message at the hand-back.
+        for thread, obj in st.get("non_blocking") or []:
             outputs.append({"kind": "question", "text": obj.text, "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread, "delivered_utc": obj.raw.get("startedAt"),
-                            "options": list(obj.options), "actionable": async_marked, "raw": obj.raw})
+                            "options": list(obj.options), "actionable": False, "raw": obj.raw})
         for n, (kind, thread, obj) in enumerate(requests):
             entry = {"kind": kind, "item_id": obj.item_id, "thread_id": thread, "request_id": getattr(obj, "request_id", None), "actionable": n == 0,
                      "new": obj.item_id not in self._reported}
@@ -1759,20 +1763,12 @@ class Episode:
                 res.state, res.question = "question", obj
             else:
                 res.state, res.secret = "secret", obj
-        elif async_marked:
-            # The agent stopped with questions still pending: the hand-back.
-            # The runner answers every one with its reply (`answer` once per
-            # request, `non_blocking` lists them).
-            res.state, res.question = "question", non_blocking[0][1]
-            res.non_blocking = [q for _, q in non_blocking]
-            fi = turns.closing_final_item(proj, cycle or [latest])
-            res.final_text, res.final_item_id = (fi or {}).get("text"), (fi or {}).get("id")
         elif handed_back:
             status = latest.get("status")
             if self._interrupted:
                 res.state = "interrupted"
             elif status == "completed":
-                fi = turns.closing_final_item(proj, cycle or [latest])
+                fi = turns.final_item(proj, rid)
                 res.state, res.final_text = "finished", (fi or {}).get("text")
                 res.final_item_id = (fi or {}).get("id")
             elif status in ("interrupted", "cancelled"):

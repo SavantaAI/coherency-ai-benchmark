@@ -6,11 +6,10 @@ gave Codex 0.171.0 in the driver proof of 2026-11-23 (observed): provider
 instance `codex` in ids and records, Codex thread ids, commands with no
 title and the argv shell-quoted (`/bin/bash -lc '...'`), T3's tools named
 `t3-code.<tool>` with the structured result as the output, a file the
-patch added as a titleless change whose `diffStr` is the new text, and an
-async question with no tool item whose answer reaches the harness as a
-message. Steps Codex has no counterpart for (Pi's `tool_search`, the proof's
-diagnostic `ask_user` tool) are taken out of both sides first, so both
-inputs are one logical episode.
+patch added as a titleless change whose `diffStr` is the new text. Steps
+Codex has no counterpart for (Pi's `tool_search`, the proof's diagnostic
+`ask_user` tool) are taken out of both sides first, so both inputs are one
+logical episode.
 """
 
 from __future__ import annotations
@@ -97,20 +96,6 @@ def to_codex_threads(threads: list[dict]) -> list[dict]:
             for r in th.get(key, []):
                 _record(r)
         th["items"] = [_item(i) for i in th["items"]]
-        # T3 answers Codex's async question with a message (observed).
-        for r in th.get("runtimeRequests", []):
-            if r.get("kind") == "user_input":
-                r["responseCapability"] = {"type": "message"}
-        # Codex's async question: the answer is a message T3 sends the
-        # harness, right after the request item.
-        for n, i in enumerate(list(th["items"])):
-            if i["type"] == "user_input_request":
-                th["items"].insert(th["items"].index(i) + 1, {
-                    **{k: i[k] for k in ("threadId", "runId", "providerTurnId", "startedAt", "updatedAt") if k in i},
-                    "id": f"turn-item:message:async-answer%3A{i['requestId']}", "type": "user_message", "status": "completed",
-                    "ordinal": (i.get("ordinal") or 0) + 1, "nativeItemRef": None, "parentItemId": None, "title": None,
-                    "completedAt": i.get("completedAt"), "createdBy": "user", "creationSource": "server", "inputIntent": "steer",
-                    "messageId": f"async-answer:{i['requestId']}", "text": "Which color do you prefer: red or blue?\nblue", "attachments": []})
     return out
 
 
@@ -127,30 +112,10 @@ def _snapshot_threads(name: str) -> list[dict]:
              "items": p["turnItems"], "runtimeRequests": p["runtimeRequests"]}]
 
 
-def _question_threads() -> tuple[list[dict], Hints]:
-    threads = _without(_snapshot_threads("pi-pending-diagnostic-snapshot.json"), lambda i: i.get("toolName") == "ask_user")
-    req = next(i["requestId"] for i in threads[0]["items"] if i["type"] == "user_input_request")
-    # The runner's word for the answer, under the request id each side has.
-    return threads, Hints(answers={req: "blue", _ids(req): "blue"})
-
-
 CASES = {
     "subagent through delegate_task": lambda: (load("pi-subagent.json")["threads"], Hints()),
     "secret request": lambda: (_without(_snapshot_threads("pi-pending-secret-snapshot.json"), lambda i: i.get("toolName") == "tool_search"), Hints()),
 }
-
-
-def test_an_async_answer_during_the_run_fails_closed():
-    """Not byte-identical, by round 2's B-2: in Pi's record the answer comes
-    while the run is still going, because Pi's question blocks it. Codex's
-    question does not block, the runner answers it only at a hand-back, and
-    a Codex record with the answer inside the running turn fails validation
-    rather than passing for a valid one."""
-    pi_threads, hints = _question_threads()
-    a = run([Segment(t3.from_export({"threads": pi_threads}))], PiProfile(), hints)
-    b = run([Segment(t3.from_export({"threads": to_codex_threads(copy.deepcopy(pi_threads))}))], CodexProfile(), hints)
-    assert validate(a.trajectory).ok
-    assert any("open turn" in e for e in validate(b.trajectory).errors)
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
@@ -166,16 +131,6 @@ def test_pi_and_codex_shapes_give_byte_identical_trajectories(case):
     assert a.trajectory.dumps() == b.trajectory.dumps()
     assert blindness.scan(b.trajectory).ok
     assert a.manifest["adapter"]["profile"] == "pi" and b.manifest["adapter"]["profile"] == "codex"
-
-
-def test_the_async_answer_message_is_dropped_and_noted():
-    threads, hints = _question_threads()
-    b = run([Segment(t3.from_export({"threads": to_codex_threads(threads)}))], CodexProfile(), hints)
-    users = [e for e in b.trajectory.events if e["type"] == "user_message"]
-    assert [u["kind"] for u in users] == ["opening_prompt"]
-    assert any(d["reason"].startswith("a question's answer") for d in b.manifest["dropped"])
-    (ans,) = [e for e in b.trajectory.events if e["type"] == "answer"]
-    assert ans["text"] == "blue"
 
 
 def test_the_shell_wrapper_is_withheld_not_shown():
@@ -214,14 +169,3 @@ def test_codex_tells_are_caught_in_structure_and_counted_in_content():
     assert _C["Codex session file"].search("rollout-2026-11-23T07-37-28-01a20756-a4bf-77c0-898f-b8c2d4fb9e6f.jsonl")
     assert _C["T3 tool prefix"].search("t3-code.send_to_user") and _C["harness env"].search("CODEX_CA_CERTIFICATE")
     assert _C["harness tool name"].search("request_user_input_async") and _C["Codex shell wrapper"].search("/bin/bash -lc 'ls'")
-
-
-def test_without_the_runner_the_answer_comes_from_t3s_record():
-    threads, _ = _question_threads()
-    codex = to_codex_threads(threads)
-    q = next(i for i in codex[0]["items"] if i["type"] == "user_input_request")
-    q["questionAnswer"] = {"requestId": q["requestId"], "questionTextById": {"0": "Which color?"}, "answers": {"0": "blue"}}
-    b = run([Segment(t3.from_export({"threads": codex}))], CodexProfile())
-    (ans,) = [e for e in b.trajectory.events if e["type"] == "answer"]
-    assert ans["text"] == "blue" and not ans["missing"]
-    assert list(b.manifest["questions"].values())[0]["answer_source"] == "T3's record of the answer"
