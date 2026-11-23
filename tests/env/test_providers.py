@@ -58,8 +58,8 @@ def test_the_placeholder_login_holds_nothing_of_the_owner(tmp_path):
     auth, reason = parse_chatgpt_auth(text)
     # The plan type follows the login; the times are the placeholder's own (A-V1).
     assert reason is None and auth.plan_type == "prolite" and auth.expires_at > time.time() + 5 * 86400
-    ident = jwt_claims(json.loads(text)["tokens"]["id_token"])
-    assert ident["https://api.openai.com/auth"]["chatgpt_account_id"] == json.loads(text)["tokens"]["account_id"] != REAL_ACCOUNT
+    access = jwt_claims(json.loads(text)["tokens"]["access_token"])
+    assert access["https://api.openai.com/auth"]["chatgpt_plan_type"] == "prolite" and json.loads(text)["tokens"]["account_id"] != REAL_ACCOUNT
     # Fresh every time: two containers never share a placeholder.
     assert placeholder_chatgpt_auth() != placeholder_chatgpt_auth()
 
