@@ -1540,7 +1540,11 @@ account (`Harness.provider`) for the scripted and the real upstream alike;
 for Codex a real upstream file is the Codex login. On 2026-11-23 all nine
 integration tests passed under Codex (runs `2026-11-23T081903-codex` for
 the demo and the eight beside it under the same day's directories), and all
-nine passed under Pi on the same code.
+nine passed under Pi on the same code. After the round 1 rulings, on the
+same day, all eleven passed under Codex (runs `2026-11-23T110307-codex`
+through `2026-11-23T111620-question-working`) and the nine passed under Pi,
+with the two Codex-only tests skipped (`2026-11-23T111653-pi` through
+`2026-11-23T112634-collection`).
 
 Two more integration tests run under Codex only, since Codex's
 `request_user_input_async` is the only question tool that returns at once
