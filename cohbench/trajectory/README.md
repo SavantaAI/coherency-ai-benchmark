@@ -329,6 +329,11 @@ error. Probe and awareness results are in `episode.json`.
 
 ## The scorer view (`scorer.jsonl`)
 
+The full trajectory is the audit record and may hold adapter-specific
+fields (a header list such as `agent_started_turns`, a call's program in the
+manifest); the scorer view may not: it holds only the closed fields below,
+the same for every harness (round 2, R2-S2).
+
 A header (`events`, `turns`, `duration_ms`), then events with `seq`, `t`
 and `type` and closed fields:
 
@@ -1509,27 +1514,28 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   tail are joined with a line break. The blindness gate fails on the line
   if it is left in.
 - **Questions.** `request_user_input_async` returns at once, and T3 records
-  its request with `responseCapability` `message`. Turn boundaries follow
-  the agent's runs, not its questions: the question is an output to the
-  user at its own time, and its turn stays open while the agent works on.
-  The answer is delivered at its true time (the runner's delivery when it
-  dates one, else T3's `resolvedAt`), and no rule moves it earlier: into
-  the open turn when the agent is still working, or before the next turn
-  when it has stopped (T3 then starts the next run with the answer, and
-  that turn starts no earlier than the answer). The validator allows an
-  answer inside an open turn only when that turn asked the question; in the
-  scorer view that answer is a `reply` in the same turn, and the question
-  does not close the turn. A question that blocks its run (Pi's, or a
-  request with capability `live`) still ends the turn `waiting`. T3 also
-  records a `user_message` with message id `async-answer:<request id>`
-  that carries `<question>\n<answer>` to Codex. The normaliser drops that
-  message (manifest `dropped`, reason "a question's answer, delivered to
-  the harness as a message") because the answer event already holds the
-  answer; a second user message would tell which harness asked. The
-  answer's text comes from the runner, a question tool's output, or T3's
-  own record on the item (`questionAnswer.answers`, manifest
-  `answer_source` "T3's record of the answer"). The manifest marks such a
-  question `returns_at_once`.
+  its request with `responseCapability` `message`. Such a question does not
+  block the agent (round 2, B-2, narrowing round 1's B-B1): it is an output
+  to the user at its own time inside its turn, which follows the run and
+  ends when the run does (never `waiting`). The runner answers at the next
+  hand-back, when the agent stopped, so the answer opens the next turn: it
+  is dated at the instant T3 resolved the request (the runner's delivery
+  record says the same, R2-B4), and the run T3 starts with the answer opens
+  its turn no earlier. Answers to several such questions sent at one
+  hand-back are one reply: every one is dated at the first one's instant
+  (no work of the agent between them), and in the scorer view the first
+  opens the turn. No answer arrives inside a running turn by this route,
+  and the validator refuses one that does (no open-turn exception). A
+  question that blocks its run (Pi's, or a request with capability `live`)
+  still ends the turn `waiting`. T3 also records a `user_message` with
+  message id `async-answer:<request id>` that carries `<question>\n<answer>`
+  to Codex. The normaliser drops that message (manifest `dropped`, reason
+  "a question's answer, delivered to the harness as a message") because the
+  answer event already holds the answer; a second user message would tell
+  which harness asked. The answer's text comes from the runner, a question
+  tool's output, or T3's own record on the item (`questionAnswer.answers`,
+  manifest `answer_source` "T3's record of the answer"). The manifest marks
+  such a question `returns_at_once`.
 - **Runs started without the user.** When a command ends after the turn
   that started it, T3 wakes Codex with a message it wrote itself
   ("Background command completed ...", `createdBy` agent, `creationSource`
@@ -1539,7 +1545,9 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   it in `agent_started_turns` (present only when not empty, so other
   trajectories are unchanged); the scorer view joins it to the turn before,
   so it opens no turn there and its outputs are to_user rows at their own
-  times; the manifest's `wakes` records its origin (run, message, creator,
+  times, and the joined turn's closing output is its last user-visible one,
+  whichever run wrote it, so a silent wake run keeps the closing output of
+  the turn it follows (R2-S3); the manifest's `wakes` records its origin (run, message, creator,
   source, text) and `turns.<n>.started_by`. A delegated completion
   (`Subagent completed: ...`) is not this case: T3 records it as a user
   message of kind `from_agent`, as before.
@@ -1553,9 +1561,10 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   trajectories and a passing blindness scan. Pi's `tool_search` and the
   proof's diagnostic `ask_user` call, which Codex has no counterpart for,
   are taken out of both sides first. The question answered by message is
-  not byte-identical, by the rule above: Pi's question ends its turn and
-  Codex's keeps it open; every event other than the turn boundaries is
-  identical.
+  not byte-identical: Pi's question blocks its run, so in Pi's record the
+  answer comes while the run goes on; rewritten into Codex's shapes, that
+  record has an answer inside a running turn, which the validator refuses
+  (it fails closed rather than passing for a valid Codex record).
 - **Blindness tells added:** `chatgpt` and Codex call and item ids in
   structure; Codex's rollout file name, `~/.codex`, `CODEX_*` variables,
   `request_user_input`, `spawn_agent`, `exec_command`, `apply_patch`, the
