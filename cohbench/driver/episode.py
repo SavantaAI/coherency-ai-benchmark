@@ -33,6 +33,7 @@ images from `provision` stay.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import dataclasses
 import json
 import signal
@@ -98,6 +99,9 @@ FINISH_S = 15.0
 # second read covers a child whose end and that reservation are written
 # separately, which I have not confirmed either way.
 SETTLE_S = 1.0
+# How long after a steer is sent a model call the harness cut counts as
+# cancelled by it (the usage settling of interrupts, cohbench/driver/usage.py).
+STEER_CANCEL_S = 10.0
 # A target `interrupt` sent a stop to and still finds busy is sent again
 # after this long.
 RETRY_S = 1.5
@@ -919,8 +923,16 @@ class Episode:
 
     def _dispatch_message(self, s: Sent, at: float, *, mode: str = "queue", target_run: str | None = None) -> None:
         assert self.t3 is not None
+        started = utc_now()
         self._send(s, at, lambda left: self.t3.dispatch_message(s.thread_id, s.text or "", mode=mode, target_run=target_run, ids=(s.command_id, s.message_id), timeout_s=left),
                    self._message_check(s), "the message")
+        if mode == "steer":
+            # A harness may cancel the model call it is receiving when a steer
+            # arrives (Codex does, and asks again with the steer). A call
+            # whose outcome stayed unknown and that overlaps this window was
+            # cancelled by the driver's own send, as with an interrupt.
+            end = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=STEER_CANCEL_S)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            self._usage_interrupts.append({"start": started, "end": end, "by": "steer"})
 
     def _launch(self, s: Sent, at: float) -> dict[str, Any] | None:
         assert self.t3 is not None
