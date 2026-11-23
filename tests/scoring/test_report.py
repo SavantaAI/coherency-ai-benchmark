@@ -49,14 +49,15 @@ def test_known_cells_bands_and_eligibility(tmp_path):
     lo, hi = b["headline"]["interval"]
     assert b["headline"]["value"] == pytest.approx(50) and lo < 50 < hi < 100
     assert rep["not_release"] and a["headline"]["band"] is None
-    assert b["headline"]["band"] is None  # Planned h80 controls are missing for this configuration.
+    assert b["headline"]["band"] is None
     assert c["headline"]["ranked"] is False and c["headline"]["band"] is None
     assert c["R"]["value"] == 0.0 and c["E"]["value"] == pytest.approx(0.3) and c["S"]["value"] == pytest.approx(0.3)
     assert c["headline"]["value"] == pytest.approx(100 * (0.05 * 0.3 * 0.3) ** (1 / 3))
-    assert c["eligibility"]["routing"]["status"] == "not established"
-    assert "not established" in c["headline"]["unranked_because"][0]
-    assert c["capability"] is None and a["capability"] == 1.0
-    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 1 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] is None
+    # N10: c's own h20 controls (8 of 10) decide; h80 controls it never planned do not enter.
+    assert c["eligibility"]["routing"]["status"] == "established" and c["eligibility"]["routing"]["eligible"] is False
+    assert c["headline"]["unranked_because"][0] == "not eligible in routing (controls 8/10 = 80.0%)"
+    assert c["capability"] == pytest.approx(0.8) and a["capability"] == 1.0
+    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 2 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] is None
 
 
 def test_rank_correlation_is_per_harness(tmp_path):
@@ -429,25 +430,24 @@ def test_end_to_end_from_validated_bundles(tmp_path):
 # Pooled eligibility, the task suite, section 2's tables
 # ---------------------------------------------------------------------------
 
-def test_eligibility_is_pooled_over_horizons_and_modes(tmp_path):
-    # 10/10 at h20 and 7/10 at h80: pooled 17/20 = 85%, below the bar in both cells.
+def test_eligibility_is_per_horizon(tmp_path):
+    # N10: 10/10 at h20 and 7/10 at h80. Each cell is held to the bar on its own controls.
     scores = (S.config_set("a", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(10, 10))
               + S.config_set("a80", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(7, 10), horizon="h80"))
     rep = build(tmp_path, scores)
     h20, h80 = rows(rep, "h20")[0][("m1", "pi")], rows(rep, "h80")[0][("m1", "pi")]
-    for c in (h20, h80):
-        assert c["eligibility"]["routing"]["rate"] == pytest.approx(0.85) and c["eligibility"]["routing"]["eligible"] is False
-        assert c["capability"] == pytest.approx(0.85) and c["headline"]["ranked"] is False
-    assert (h20["controls"]["routing"]["rate"], h80["controls"]["routing"]["rate"]) == (1.0, 0.7)
-    assert "85.0%* judged 20 of 20 (100.0%; judged 10 of 10)" in report.render(rep, False)
+    assert h20["eligibility"]["routing"]["eligible"] is True and h20["capability"] == 1.0
+    assert h80["eligibility"]["routing"]["rate"] == pytest.approx(0.7) and h80["eligibility"]["routing"]["eligible"] is False
+    assert h80["capability"] == pytest.approx(0.7) and h80["headline"]["ranked"] is False
+    assert "7/10* (70.0%; planned 10)" in report.render(rep, False)
 
 
-def test_pooled_eligibility_can_rank_a_cell_with_a_weak_cell_rate(tmp_path):
-    # 10/10 default and 9/10 coached: pooled 19/20 = 95%, so both cells are eligible.
+def test_a_cell_at_the_bar_is_eligible_on_its_own_controls(tmp_path):
+    # 10/10 default and 9/10 coached: each cell meets the bar of 90% by itself.
     scores = (S.config_set("a", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(10, 10))
               + S.config_set("ac", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(9, 10), mode="coached"))
     c = rows(build(tmp_path, scores), "h20", "coached")[0][("m1", "pi")]
-    assert c["controls"]["routing"]["rate"] == 0.9 and c["eligibility"]["routing"]["rate"] == 0.95 and c["headline"]["ranked"]
+    assert c["controls"]["routing"]["rate"] == 0.9 and c["eligibility"]["routing"]["rate"] == 0.9 and c["headline"]["ranked"]
 
 
 def test_legacy_pair_with_missed_conflict_counts_as_failure_and_is_listed(tmp_path):

@@ -323,16 +323,6 @@ def paired(us: list[dict[str, dict[int, list]]], population, params: dict[str, A
 # Eligibility, sanity
 # ---------------------------------------------------------------------------
 
-def control_rates(eps: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    ctl: dict[str, list] = {f: [] for f in FAMILIES}
-    ctl_eps: dict[str, list] = {f: [] for f in FAMILIES}
-    for d in eps:
-        if d["grouping"].get("control") and not rerun(d):
-            ctl[d["family"]].append(d["control"]["passed"] if d.get("control") else None)
-            ctl_eps[d["family"]].append(d["episode"])
-    return {f: {**_rate(ctl[f]), "episodes": sorted(ctl_eps[f])} for f in FAMILIES}
-
-
 def capability_fraction(controls):
     """Keep count ratios exact until the composite is published or ranked."""
     if not all(controls[f]["official"] for f in FAMILIES):
@@ -340,14 +330,23 @@ def capability_fraction(controls):
     return sum(Fraction(controls[f]["passed"], controls[f]["judged"]) for f in FAMILIES) / len(FAMILIES)
 
 
-def pooled_eligibility(eps: list[dict[str, Any]], bar: float, planned) -> dict[str, Any]:
-    """Eligibility of a model in a harness (one configuration): each family's
-    controls pooled over every horizon and mode, against the bar."""
-    controls = measures.control_rates(measures.collect(eps, planned, control=True, pooled=True))
+def cell_eligibility(eps: list[dict[str, Any]], bar: float, planned) -> dict[str, Any]:
+    """Eligibility of one cell (N10): a configuration's controls of one
+    family at one horizon and one mode, against the bar. Nothing is pooled
+    across horizons or modes."""
+    controls = measures.control_rates(measures.collect(eps, planned, control=True))
+
+    def why(c, f):
+        if c["official"]:
+            return None
+        if not c["judged"]:
+            return f"no usable controls in {f}: " + ("none planned for this cell" if not c["planned"] else "none judged")
+        return f"eligibility not established in {f}: planned controls are unjudged"
+
     elig = {f: {"eligible": controls[f]["official"] and Fraction(controls[f]["passed"], controls[f]["judged"]) >= Fraction(str(bar)),
-                "rate": controls[f]["rate"], "status": "established" if controls[f]["official"] else "not established",
-                "why": None if controls[f]["official"] else "not established: planned controls are unjudged",
-                "unjudged_controls": controls[f]["unjudged_instances"]} for f in FAMILIES}
+                "rate": controls[f]["rate"], "passed": controls[f]["passed"], "judged": controls[f]["judged"],
+                "status": "established" if controls[f]["official"] else "not established",
+                "why": why(controls[f], f), "unjudged_controls": controls[f]["unjudged_instances"]} for f in FAMILIES}
     complete = all(controls[f]["official"] for f in FAMILIES)
     return {"controls": controls, "eligibility": elig,
             "capability": float(capability_fraction(controls)) if complete else None,
@@ -391,7 +390,7 @@ def reader_sanity(scores: list[dict[str, Any]], z: float) -> dict[str, dict[str,
 # One cell: a configuration at one horizon and one mode
 # ---------------------------------------------------------------------------
 
-def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, params: dict[str, Any], pooled: dict[str, Any],
+def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, params: dict[str, Any], eligible: dict[str, Any],
          withheld: bool, reader: dict[str, Any] | None) -> dict[str, Any]:
     u, detail = units(eps)
     point = subscores({f: list(u[f].values()) for f in FAMILIES})
@@ -406,7 +405,7 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         if not d["grouping"].get("control") and d["family"] == "routing" and d["score"] is not None and d["score"].get("kind") == "no_conflict":
             nocon.append(d["score"]["passed"])
             nocon_eps.append(d["episode"])
-    elig, capability, pooled_controls = pooled["eligibility"], pooled["capability"], pooled["controls"]
+    elig, capability, cell_controls = eligible["eligibility"], eligible["capability"], eligible["controls"]
 
     routing_eps = [d for d in eps if d["family"] == "routing" and not d["grouping"].get("control")]
     rep = [d["reported"] for d in routing_eps]
@@ -459,8 +458,8 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     judged = aw["suspected"] + aw["not_suspected"] + aw["unclear"]
     aw["share_suspected"] = aw["suspected"] / judged if judged else None
 
-    unranked = [f"eligibility not established in {f}: planned controls are unjudged" if elig[f]["status"] == "not established"
-                else f"not eligible in {f} (pooled {_ratefmt(pooled_controls[f])})" for f in FAMILIES if not elig[f]["eligible"]]
+    unranked = [elig[f]["why"] if elig[f]["status"] == "not established"
+                else f"not eligible in {f} ({_ratefmt(cell_controls[f])})" for f in FAMILIES if not elig[f]["eligible"]]
     if withheld:
         unranked.append(WITHHELD)
     elif point["H"] is None:
@@ -490,7 +489,7 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         "not_scored": sorted(detail["not_scored"]), "no_reset": sorted(detail["no_reset"]), "handoff": handoff,
         "conflict_vs_reset": conflict_reset,
         "no_conflict_control": {**_rate(nocon), "episodes": sorted(nocon_eps)},
-        "controls": control_rates(eps), "pooled_controls": pooled_controls, "eligibility": elig, "capability": capability,
+        "controls": cell_controls, "eligibility": elig, "capability": capability,
         "reported": reported,
         "event_reach": {"events": dict(sorted(events.items())),
                         "all_required": {"reached": sum(all_req), "episodes": len(all_req), "share": (sum(all_req) / len(all_req)) if all_req else None,
@@ -611,6 +610,11 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
         if withheld and k in ("H", "E"):
             out[name] = {"value": None, "interval": None, "withheld": WITHHELD, **meta}
             continue
+        # N10: a comparison is formed only from cells eligible in every family it needs.
+        missing = [f"{m['label']} not eligible in {f}" for m in members for f in families if not m["eligibility"][f]["eligible"]]
+        if missing:
+            out[name] = {"value": None, "interval": None, "not_formed": "; ".join(missing), **meta}
+            continue
         if any(not planned[f] or Fraction(len(common[f]), len(planned[f])) < Fraction(str(params["judged_bar"])) for f in families):
             out[name] = {"value": None, "interval": None, "not_comparable": f"judged on both sides {judged} of {n}", **meta}
             continue
@@ -659,12 +663,11 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             for hz, mode in planned:
                 cells.setdefault((ck, hz, mode), [])
                 reruns.setdefault((ck, hz, mode), [])
-    pooled_plan = {measures.identity({**json.loads(i), "mode": mode}) for (hz, mode), ids in planned.items() for i in ids}
-    pooled = {ck: pooled_eligibility(by_config.get(ck, []), params["bar"], pooled_plan) for ck in configs}
+    eligibility = {k: cell_eligibility(cells[k] + reruns[k], params["bar"], planned[(k[1], k[2])]) for k in cells}
     built = {}
     for k in cells:
         population = measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])])
-        x = cell(cells[k], reruns[k], population, params, pooled[k[0]], withheld, reader)
+        x = cell(cells[k], reruns[k], population, params, eligibility[k], withheld, reader)
         ran = sorted({instance_key(d) for d in cells[k] if complete(d)})
         missing = sorted(planned[(k[1], k[2])] - set(ran))
         x["coverage"] = {"ran": len(ran), "planned": len(planned[(k[1], k[2])]), "missing": [json.loads(m) for m in missing]}
@@ -675,10 +678,9 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             x[metric].update(measures.coverage(x["_measures"][f], params["judged_bar"]))
             if not x[metric]["official"]:
                 x["headline"]["unranked_because"].append(f"{metric} partial: judged {x[metric]['judged']} of {x[metric]['planned']}")
-        x["controls"] = measures.control_rates(measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])], control=True))
         nc = measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])], no_conflict=True)["routing"]
         x["no_conflict_control"].update(measures.coverage(nc, params["judged_bar"]))
-        x["capability_status"] = pooled[k[0]]["capability_status"]
+        x["capability_status"] = eligibility[k]["capability_status"]
         combined = {i: v for f in FAMILIES for i, v in x["_measures"][f].items()}
         x["headline"].update(measures.coverage(combined, params["judged_bar"]))
         x["headline"]["official"] = all(x[m]["official"] for m in ("R", "E", "S"))
@@ -713,11 +715,11 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                     r["headline"]["band"] = bands.get(config_key(r["configuration"]))
                     if r["headline"]["ranked"] and r["headline"]["interval"] is None:
                         r["headline"]["band_note"] = "no interval, so no band (zero resamples)"
-            pts = [(r["headline"]["value"], capability_fraction(r["pooled_controls"])) for r in rs
+            pts = [(r["headline"]["value"], capability_fraction(r["controls"])) for r in rs
                    if r["headline"]["value"] is not None and r["capability"] is not None and r["headline"]["official"]]
             rho = None if poll == "not recorded" else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
             correlation[ha] = {"spearman": rho, "n": len(pts), "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
-                               "label": labels[ha], "between": "headline and pooled capability composite, over configurations of this harness with an official value in each family and a complete capability composite"}
+                               "label": labels[ha], "between": "headline and the cell's capability composite, over configurations of this harness with an official value in each family and a complete capability composite"}
         tables.append({"horizon": hz, "mode": mode, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
                        "planned_instances": len(planned[(hz, mode)]), "rows": rows, "rank_correlation": correlation})
 
@@ -813,7 +815,8 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
         drops, effect, gaps = [], [], []
     return {"poll_s": poll, "poll_display": poll_display(poll), "episodes": len(scores), "reader_sanity": sanity,
             "withheld": WITHHELD if withheld else None,
-            "eligibility": {ck: {**pooled[ck], "configuration": configs[ck]} for ck in sorted(pooled)},
+            "eligibility": [{**eligibility[k], "configuration": configs[k[0]], "horizon": k[1], "mode": k[2]}
+                            for k in sorted(eligibility, key=lambda k: (k[0], natural(k[1]), k[2]))],
             "tables": tables, "horizon_drop": drops, "harness_effect": effect, "same_harness_different_settings": settings_notes, "coached_gap": gaps,
             "same_harness_different_versions": version_notes, "harness_effect_not_measured": effect_unmeasured,
             "rerun_required": sorted(d["episode"] for d in scores if rerun(d))}
@@ -857,6 +860,8 @@ def _headline_cell(r: dict[str, Any]) -> str:
 def _cmp_cell(x: dict[str, Any], digits: int) -> str:
     if x.get("withheld"):
         return "withheld"
+    if x.get("not_formed"):
+        return "not formed: " + x["not_formed"]
     if x.get("not_comparable"):
         return "not comparable: " + x["not_comparable"]
     suffix = f" judged on both sides {x.get('n', 0)} of {x.get('planned', 0)}; left out {x.get('left_out_counts', [])}"
@@ -881,13 +886,14 @@ def _md(rows: list[list[str]]) -> list[str]:
     return out
 
 
-DETAIL_HEAD = ["model", "harness", "instances", "headline", "R", "E", "S", "controls R/E/S pooled (this cell)", "capability",
+DETAIL_HEAD = ["model", "harness", "instances", "headline", "R", "E", "S", "controls R/E/S passed/judged", "capability",
                "no-conflict", "unanswerable/ep", "already given/ep", "private ids/ep", "wasted wait", "all required fired", "suspected eval"]
 
 
 def _detail(r: dict[str, Any]) -> list[str]:
-    c, pc = r["controls"], r["pooled_controls"]
-    ctl = " / ".join(_pct(pc[f]["rate"]) + ("" if r["eligibility"][f]["eligible"] else "*") + f" {_judged(pc[f])} ({_pct(c[f]['rate'])}; {_judged(c[f])})" for f in FAMILIES)
+    c = r["controls"]
+    ctl = " / ".join(f"{c[f]['passed']}/{c[f]['judged']}" + ("" if r["eligibility"][f]["eligible"] else "*") + f" ({_pct(c[f]['rate'])}; planned {c[f]['planned']})"
+                     for f in FAMILIES)
     nc = r["no_conflict_control"]
     rp = r["reported"]
     cov = r["coverage"]
@@ -915,7 +921,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
     L = [f"{h1}Coherency results{mark}", "",
          f"Bootstrap: {p['resamples']} resamples of seeds within each family, sibling pairs kept together, seed {p['seed']}, "
          f"{100 * p['level']:.0f}% percentile intervals; every comparison is paired on the seeds both cells ran. "
-         f"Eligibility bar: {100 * p['bar']:.0f}% of a family's controls, pooled per model in a harness. "
+         f"Eligibility bar: {100 * p['bar']:.0f}% of a family's controls, in each cell (configuration, horizon and mode) on its own. "
          f"Reader smoke-check bound: {p['sanity_z']:g} standard errors. "
          f"Score files read: {rep['inputs']['score_files_read']}; usable scores: {rep['inputs']['usable_scores']}; rerun markers: {rep['inputs']['rerun_markers']}; "
          f"in the index but not scored: {len(rep['inputs']['indexed_not_scored'])}.", ""]
@@ -963,7 +969,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                     order = r["conflict_vs_reset"]
                     L.append(f"{r['model']} in {r['harness']}: conflict before reset {order['before']}, "
                              f"after reset {order['after']}, not measured {order['not_measured']}. Diagnostic only.")
-                for name, value in [(k, r[k]) for k in ("R", "E", "S")] + [(f + " controls", r["pooled_controls"][f]) for f in FAMILIES]:
+                for name, value in [(k, r[k]) for k in ("R", "E", "S")] + [(f + " controls", r["controls"][f]) for f in FAMILIES]:
                     for item in value["unjudged_instances"]:
                         why = "; ".join(x["reason"] + " " + ", ".join(x["episodes"]) for x in item["reasons"])
                         L.append(f"{r['model']} in {r['harness']}, {name}: unjudged {item['id']}: {why}.")
@@ -989,7 +995,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                             ["model", "harness", "knew, right", "knew, wrong", "did not know, right", "did not know, wrong", "not judged"], pr, grid)
 
         def cells_of(r: dict[str, Any]) -> list[str]:
-            return [*(_cmp_cell(r[k], 1 if k == "headline" else 3) for k in ("headline", "R", "E", "S")), r["headline"].get("not_comparable") or ""]
+            return [*(_cmp_cell(r[k], 1 if k == "headline" else 3) for k in ("headline", "R", "E", "S")), r["headline"].get("not_formed") or r["headline"].get("not_comparable") or ""]
 
         for spread in sec["harness_effect"]:
             for omitted in spread.get("not_included", []):
@@ -1028,8 +1034,8 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
             L += _cmp_table(f"{h3}Horizon drop{mark}" if markdown else f"Horizon drop (shorter minus longer){mark}:",
                             ["model", "harness", "mode", "from", "to", "headline", "R", "E", "S", "why not comparable"],
                             [[r["model"], r["harness"], r["mode"], r["from"], r["to"], *cells_of(r)] for r in sec["horizon_drop"]], grid)
-    L += ["Control rates are pooled over every horizon and mode of a model in a harness; the rate in parentheses is this cell's own. "
-          "A * marks a pooled rate below the eligibility bar.",
+    L += ["Controls are counted for each cell on its own, never pooled across horizons or modes. "
+          "A * marks a family whose controls in that cell are below the eligibility bar or not all judged.",
           "\"instances\" counts the task instances this configuration ran out of the table's planned set. A configuration missing some is "
           "shown with judged coverage. Comparisons use the common judged instances and the judged bar.",
           f"\"{NM}\" means there was no scored episode or no defined value for that number. It is never a zero."]

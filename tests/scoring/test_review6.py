@@ -74,7 +74,12 @@ def test_release_input_conditions_withhold_all_bands(tmp_path, condition):
 def test_lowered_threshold_cli_remains_diagnostic(tmp_path, option):
     root, plan, scores = release_inputs(tmp_path)
     if option == "bar":
-        next(s for s in scores if s["family"] == "routing" and s["control"])["control"]["passed"] = False
+        # One of the default cell's two routing controls fails: 1/2 meets a bar of 0.5 (N10: per cell).
+        extra = S.control("a-cr9", "routing", 109, True)
+        extra["python_version"] = "3.12"
+        scores.append(extra)
+        next(s for s in scores if s["family"] == "routing" and s["control"] and s["grouping"]["mode"] == "default")["control"]["passed"] = False
+        plan = plan_file(tmp_path, scores)
     else:
         scores.extend([S.steer("a-s1", 1, 1), S.steer("ac-s1", 1, 1, mode="coached")])
         for score in scores:

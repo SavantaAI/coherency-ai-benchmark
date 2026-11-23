@@ -30,13 +30,10 @@ def reason(d, control=False):
     return "undefined score" if d["family"] == "steering" and not control else "unjudged reply"
 
 
-def collect(eps, planned, *, control=False, pooled=False, no_conflict=False):
+def collect(eps, planned, *, control=False, no_conflict=False):
     actual = {}
     for d in eps:
-        inst = dict(d["task"]["instance"])
-        if pooled:
-            inst["mode"] = d["grouping"]["mode"]
-        key = identity(inst)
+        key = identity(d["task"]["instance"])
         if key not in actual or actual[key].get("rerun_required"):
             actual[key] = d
     result = {f: {} for f in FAMILIES}

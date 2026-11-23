@@ -44,6 +44,11 @@ def test_judged_pairs_control_official_values_and_common_set(tmp_path, pairs):
         assert "common-set values 1.000, 1.000" in text and '"pair":"p19"' in text
 
 
+def passing_controls(prefix, mode="default", horizon="h20"):
+    """One passing control per family, so a cell is eligible and comparisons are formed (N10)."""
+    return [S.control(f"{prefix}-ctl{f[0]}", f, 900, True, mode=mode, horizon=horizon) for f in ("routing", "explanation", "steering")]
+
+
 def test_comparisons_pair_instances_within_a_seed(tmp_path):
     scores = []
     for prefix, mode in (("a", "default"), ("ac", "coached")):
@@ -55,6 +60,7 @@ def test_comparisons_pair_instances_within_a_seed(tmp_path):
                 if prefix == "ac" and pair == "q":
                     d["score"].update(passed=None)
                 scores.append(d)
+        scores += passing_controls(prefix, mode)
     rep = build(tmp_path, scores, judged_bar=0.5)
     gap = rep["sections"][0]["coached_gap"][0]["R"]
     assert gap["n"] == 1 and gap["value"] == 0 and gap["points"] == [1, 1]
@@ -82,7 +88,7 @@ def test_all_planned_controls_must_be_judged(tmp_path, cause):
     c = rows(rep)[0][("m1", "pi")]
     assert c["eligibility"]["explanation"]["status"] == "not established"
     assert not c["headline"]["ranked"] and c["capability"] is None and c["capability_status"] == "incomplete"
-    missing = c["pooled_controls"]["explanation"]["unjudged_instances"]
+    missing = c["controls"]["explanation"]["unjudged_instances"]
     assert len(missing) == 1 and missing[0]["reasons"][0]["reason"] == cause
     assert "incomplete" in report.render(rep, False)
 
@@ -130,7 +136,9 @@ def test_column_keys_keep_json_types_distinct(tmp_path):
     rs = rep["sections"][0]["tables"][0]["rows"]
     assert len({r["column_key"] for r in rs}) == len({r["harness"] for r in rs}) == 2
     assert all((r["headline"]["band"]["ranks"] == "1" if sys.version_info[:2] == (3, 12) else r["headline"]["band"] is None) for r in rs)
-    assert len(rep["sections"][0]["eligibility"]) == 2
+    # Eligibility is per cell (N10): two configurations in two modes.
+    assert len(rep["sections"][0]["eligibility"]) == 4
+    assert len({report.config_key(e["configuration"]) for e in rep["sections"][0]["eligibility"]}) == 2
     assert all(r["harness"] in report.render(rep, False) for r in rs)
 
 
@@ -257,6 +265,7 @@ def test_missed_conflicts_from_validated_bundles_count_as_failed_pairs(tmp_path,
                 b.batch(b.t, b.t, {"out/summary.txt": "kept: small" if seed == pairs - 1 else "kept: big"})
                 b.out("Done.")
                 scores.append(score_episode(load(b.write(tmp_path / eid), validate=True)))
+        scores += passing_controls(prefix, mode)
     rep = build(tmp_path / "results", scores)
     cell = rows(rep, mode="coached")[0][("m1", "pi")]
     gap = rep["sections"][0]["coached_gap"][0]["R"]

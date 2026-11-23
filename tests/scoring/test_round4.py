@@ -109,7 +109,9 @@ def test_release_plan_includes_missing_mode_and_indexed_configuration(tmp_path, 
     for table in tables:
         assert {r["model"] for r in table["rows"]} == {"m1", "m2"}
         for row in table["rows"]:
-            assert not row["headline"]["ranked"] and row["headline"]["band"] is None
+            # N10: the m1 Default cell is eligible on its own controls; the cells that ran nothing are not.
+            assert row["headline"]["ranked"] is (not empty and row["model"] == "m1" and table["mode"] == "default")
+            assert row["headline"]["band"] is None
             if empty or row["model"] == "m2" or table["mode"] == "coached":
                 assert row["coverage"]["ran"] == 0 and row["coverage"]["planned"] == len(scores)
                 assert all(row[m]["judged"] == 0 and row[m]["planned"] == 1 for m in ("R", "E", "S"))

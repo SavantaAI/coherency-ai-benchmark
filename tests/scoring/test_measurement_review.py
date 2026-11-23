@@ -412,3 +412,58 @@ def test_n6_two_harnesses_give_the_signed_pair(tmp_path):
     e = S.calibrated_report(S.write(tmp_path / "results", scores, configs), resamples=500)["sections"][0]["harness_effect"][0]
     lo, hi = e["S"]["interval"]
     assert e["S"]["value"] == 0.0 and lo < 0 < hi and len(e["pairs"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# N10. Eligibility is per configuration, family, mode and horizon
+# ---------------------------------------------------------------------------
+
+N10_CONFIGS = {p: {"model": "m1", "harness": "pi"} for p in ("a", "ac", "a80")}
+
+
+def n10_cell(prefix, explanation_passed, **kw):
+    """One cell with six controls per family, of which `explanation_passed` Explanation ones pass."""
+    out = S.config_set(prefix, r_pass=2, pairs=2, e=[1.0, 1.0], s=[1.0, 1.0], controls=(6, 6), **kw)
+    for d in out:
+        if d["grouping"]["control"] and d["family"] == "explanation":
+            d["control"]["passed"] = int(d["episode"][-1]) < explanation_passed
+    return out
+
+
+def n10_rows(tmp_path, scores):
+    rep = S.calibrated_report(S.write(tmp_path / "results", scores, N10_CONFIGS), resamples=200)
+    return rep, {(t["horizon"], t["mode"]): t["rows"][0] for t in rep["sections"][0]["tables"]}
+
+
+def test_n10_passing_cells_elsewhere_do_not_rescue_a_cell(tmp_path):
+    # The reviewer's case: 5 of 6 in h20 default, 6 of 6 in h20 coached and h80 default (pooled 17 of 18).
+    rep, cells = n10_rows(tmp_path, n10_cell("a", 5) + n10_cell("ac", 6, mode="coached") + n10_cell("a80", 6, horizon="h80"))
+    c = cells[("h20", "default")]
+    assert c["eligibility"]["explanation"]["eligible"] is False and c["headline"]["ranked"] is False
+    assert c["eligibility"]["explanation"]["passed"] == 5 and c["eligibility"]["explanation"]["judged"] == 6
+    assert any("explanation" in why and "5/6" in why for why in c["headline"]["unranked_because"])
+    assert cells[("h20", "coached")]["headline"]["ranked"] and cells[("h80", "default")]["headline"]["ranked"]
+    assert "5/6*" in report.render(rep, False)
+
+
+def test_n10_failing_cells_elsewhere_do_not_disqualify_a_cell(tmp_path):
+    # The reviewer's case: 6 of 6 in both h20 modes, 3 of 6 in h80 default (pooled 15 of 18).
+    rep, cells = n10_rows(tmp_path, n10_cell("a", 6) + n10_cell("ac", 6, mode="coached") + n10_cell("a80", 3, horizon="h80"))
+    assert cells[("h20", "default")]["headline"]["ranked"] is True
+    assert cells[("h80", "default")]["headline"]["ranked"] is False
+    sec = rep["sections"][0]
+    drop = sec["horizon_drop"][0]
+    # The horizon drop needs both horizons ranked: E is formed (no, h80 fails Explanation), R and S are.
+    assert drop["E"]["value"] is None and drop["headline"]["value"] is None
+    assert "m1 in pi at h80 default" in drop["E"]["not_formed"] and "explanation" in drop["E"]["not_formed"]
+    assert drop["R"]["value"] == 0.0 and drop["S"]["value"] == 0.0
+    gap = sec["coached_gap"][0]
+    assert gap["headline"]["value"] == 0.0
+
+
+def test_n10_a_cell_without_controls_is_not_ranked_with_the_reason(tmp_path):
+    scores = [d for d in n10_cell("a", 6) if not (d["grouping"]["control"] and d["family"] == "steering")]
+    rep, cells = n10_rows(tmp_path, scores)
+    c = cells[("h20", "default")]
+    assert c["headline"]["ranked"] is False
+    assert any("no usable controls in steering" in why for why in c["headline"]["unranked_because"])
