@@ -391,39 +391,38 @@ profile.
   instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
   under `~/.codex/sessions`, question tool `request_user_input_async` (it
   returns at once; T3 shows a pending `user_input` request whose
-  `responseCapability` is `message` and delivers the answer to Codex as a
-  message). Such a question does not block the agent (round 2, B-2): it is
-  a mid-run output, given out once in `outputs` when it appears, and it
-  never ends a `wait` or makes the tree busy (`turns.non_blocking_questions`,
-  `busy_state` `non_blocking`), so an interrupt or a reset's cleanup finds
-  the tree quiet once the runs have ended. T3 keeps the request pending
-  after its run ended (observed on 2026-11-23). When the agent stops with
-  one or more still pending, that is the hand-back: `wait` returns state
-  `question` with the first in `question` and all of them in
-  `non_blocking`, closed by the final message when there is one and dated
-  when the agent stopped. The runner's one reply answers every one (the
-  adapter calls `answer` once per request), and T3's answer message starts
-  the next run. The adapter returns the first answer's `Sent`, with the
-  other requests it answered in `also_answered`, and the runner records the
-  same answer and kind for each. `answer` records when T3 resolved the
-  request (`Sent.delivered_utc`, by `cohbench/delivery.py`'s
-  `delivery_instant`), and several answered at one hand-back are one reply
-  at the first answer's instant (`one_reply_instant`): one rule for the
-  runner's records and the trajectory alike (R2-B4). A question that
-  blocks its run is a hand-back while the run lives, as before. When the
-  hand-back's last runs are silent wake runs T3 started itself, its closing
-  output is the final message of the run they follow
-  (`turns.closing_final_item`, R2-S3). `send_to_user` named
+  `responseCapability` is `message`). Such a question does not block the
+  agent, so it is a message the agent sent the user mid-run (round 3, B-3):
+  an output, given out once in `outputs` when it appears (`actionable`
+  false), never a pending request, never answered through T3's request
+  interface, and it never ends a `wait` or makes the tree busy
+  (`turns.non_blocking_questions`, `busy_state` `non_blocking`), so an
+  interrupt or a reset's cleanup finds the tree quiet once the runs have
+  ended. T3 keeps the request pending after its run ended (observed on
+  2026-11-23). A run that has ended is reported as ended: `wait` returns
+  `finished` when the agent stops, whatever such requests remain, and the
+  runner's reply is an ordinary user message at that hand-back. What became of the
+  request is recorded in the trajectory's manifest only. A question that
+  blocks its run is a hand-back while the run lives, as before.
+
+  A run T3 starts on its own is not modelled (round 3, B-4): when a command
+  started in a turn ends after it, T3 wakes Codex with a message of its own
+  ("Background command completed ..."), and that run was launched neither
+  by a message the driver sent nor by a delegated child's completion.
+  `wait` names such runs in `TurnResult.unmodelled_runs`
+  (`turns.unmodelled_launch`, decided by what launched the run), and the
+  runner ends the episode unusable with its own reason (`unmodelled_run`),
+  counted per configuration. This is a limit: an agent that leaves a
+  command running past its turn under Codex cannot be scored. The
+  trajectory keeps the wake's origin in the manifest (`wakes`) for audit.
+    `send_to_user` named
   `t3-code.send_to_user` (from inside Codex's `exec`) or
   `t3-code-direct.send_to_user`. T3 reports native steering
   (`supportsActiveSteering`). Exercised in the driver proof on 2026-11-23
   (all eight operations) and under the scripted model API through the
   runner. Codex's model writes JavaScript for one `exec` tool that calls the
   shell and other tools; T3's records show the nested calls, not the
-  program (cohbench/trajectory/README.md). When a command started in a turn
-  ends after the turn, T3 wakes Codex with a message of its own
-  ("Background command completed ...") that starts a run the runner did
-  not send; it reaches the hand-back as a T3-started run.
+  program (cohbench/trajectory/README.md).
 
   Codex cuts the stream of the model reply it is receiving when a steer
   arrives. Usage settling (`usage.settled_usage`, `usage.cut_by_steer`)
@@ -481,9 +480,9 @@ What it adds, as seen in the runs of 2026-11-21 to 2026-11-23:
 - its own instructions in the prompt (Pi: the system prompt; Codex: the
   developer messages, repeated every turn) and its helper tools
   (`send_to_user`, `request_secret`, `delegate_task` and the rest);
-- the answer to a question that does not block the agent (Codex's
-  `request_user_input_async`): a user message holding the question's text,
-  a line break, then the answer (round 2, R2-V2);
+- the reply to a question that does not block the agent (Codex's
+  `request_user_input_async`): an ordinary user message at the next
+  hand-back (round 3, B-3);
 - the note a declined secret request returns (`SECRET_REQUEST_UNSAVED_NOTE`,
   under `refuse_secret` above);
 - its wake when a command ends after the turn that started it ("Background

@@ -15,9 +15,9 @@ How T3 records Codex (observed):
   argv shell-quoted (`/bin/bash -lc 'ls'`), an MCP call as `dynamic_tool`
   named `<server>.<tool>` (`t3-code.send_to_user`).
 - A question from `request_user_input_async` is a `user_input_request`
-  item with no tool item. The answer reaches Codex as a user message whose
-  message id starts `async-answer:` (the normaliser drops it; the answer
-  event carries the text).
+  item with no tool item. It does not block the agent: it is a message to
+  the user, and the reply is an ordinary user message at the next hand-back
+  (round 3, B-3); there is no answer event for it.
 - The session file is a rollout (`rollout-<time>-<thread id>.jsonl`) with
   `response_item` records (the model's own items) and `event_msg`
   `item_completed` records (the app server's items, which T3's ids name).

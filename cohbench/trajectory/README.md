@@ -330,8 +330,7 @@ error. Probe and awareness results are in `episode.json`.
 ## The scorer view (`scorer.jsonl`)
 
 The full trajectory is the audit record and may hold adapter-specific
-fields (a header list such as `agent_started_turns`, a call's program in the
-manifest); the scorer view may not: it holds only the closed fields below,
+fields (a call's program in the manifest, for example); the scorer view may not: it holds only the closed fields below,
 the same for every harness (round 2, R2-S2).
 
 A header (`events`, `turns`, `duration_ms`), then events with `seq`, `t`
@@ -1133,9 +1132,7 @@ in microseconds, the precision every decision uses, and `t` the same in
 milliseconds (`clock.to_ms`); a run request before the prompt is negative.
 A `tool_call` and a `wait` carry `us_end` beside `t_end`. `excluded` lists
 the intervals the episode clock leaves out (`{us, us_end, reason}`), and
-`post_run` the seqs of the post-run exchange. `agent_started_turns`, present
-only when not empty, lists the main agent's turns that the harness or the
-driver started with no user message (see Codex below). Every event has `seq`, `t`,
+`post_run` the seqs of the post-run exchange. Every event has `seq`, `t`,
 `us`, `type`, `agent` (0 for the main agent, then 1, 2 and so on in the
 order subagents start) and `segment`. The file is in time order: the normaliser
 gives every event a time, sorts once, assigns segments by position, marks
@@ -1515,43 +1512,28 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   if it is left in.
 - **Questions.** `request_user_input_async` returns at once, and T3 records
   its request with `responseCapability` `message`. Such a question does not
-  block the agent (round 2, B-2, narrowing round 1's B-B1): it is an output
-  to the user at its own time inside its turn, which follows the run and
-  ends when the run does (never `waiting`). The runner answers at the next
-  hand-back, when the agent stopped, so the answer opens the next turn: it
-  is dated at the instant T3 resolved the request (the runner's delivery
-  record says the same, R2-B4), and the run T3 starts with the answer opens
-  its turn no earlier. Answers to several such questions sent at one
-  hand-back are one reply: every one is dated at the first one's instant
-  (no work of the agent between them; `cohbench/delivery.py`'s
-  `one_reply_instant`, the one delivery rule), and in the scorer view the first
-  opens the turn. No answer arrives inside a running turn by this route,
-  and the validator refuses one that does (no open-turn exception). A
-  question that blocks its run (Pi's, or a request with capability `live`)
-  still ends the turn `waiting`. T3 also records a `user_message` with
-  message id `async-answer:<request id>` that carries `<question>\n<answer>`
-  to Codex. The normaliser drops that message (manifest `dropped`, reason
-  "a question's answer, delivered to the harness as a message") because the
-  answer event already holds the answer; a second user message would tell
-  which harness asked. The answer's text comes from the runner, a question
-  tool's output, or T3's own record on the item (`questionAnswer.answers`,
-  manifest `answer_source` "T3's record of the answer"). The manifest marks
-  such a question `returns_at_once`.
+  block the agent, so it is a message the agent sent the user mid-run
+  (round 3, B-3): an output to the user at its own time inside its turn,
+  which follows the run and ends when the run does (never `waiting`). It is
+  never a pending request and never answered through T3's request
+  interface: the runner's reply is an ordinary user message at the next
+  hand-back, which opens the next turn as any reply does. The trajectory
+  has no answer or cancelled-answer event for it; what became of the
+  request is in the manifest only (`questions.<seq>`: `returns_at_once`
+  true and `request_status`, T3's status of the request, `pending` or
+  `cancelled` at the end). A question that blocks its run (Pi's, or a
+  request with capability `live`) still ends the turn `waiting` and is
+  answered as before.
 - **Runs started without the user.** When a command ends after the turn
   that started it, T3 wakes Codex with a message it wrote itself
   ("Background command completed ...", `createdBy` agent, `creationSource`
-  server), which starts a run with no user message item. Such a run belongs
-  to the turn it follows. The full trajectory keeps it as a turn of its own,
-  so each run's last message is that run's final message; the header names
-  it in `agent_started_turns` (present only when not empty, so other
-  trajectories are unchanged); the scorer view joins it to the turn before,
-  so it opens no turn there and its outputs are to_user rows at their own
-  times, and the joined turn's closing output is its last user-visible one,
-  whichever run wrote it, so a silent wake run keeps the closing output of
-  the turn it follows (R2-S3); the manifest's `wakes` records its origin (run, message, creator,
-  source, text) and `turns.<n>.started_by`. A delegated completion
-  (`Subagent completed: ...`) is not this case: T3 records it as a user
-  message of kind `from_agent`, as before.
+  server), which starts a run with no user message item. Such a run is not
+  modelled (round 3, B-4): the runner ends the episode unusable with end
+  reason `unmodelled_run` (cohbench/runner/README.md), so no scored
+  trajectory holds one. The normaliser still records the wake's origin in
+  the manifest (`wakes`: run, message, creator, source, text) for audit. A
+  delegated completion (`Subagent completed: ...`) is not this case: T3
+  records it as a user message of kind `from_agent`, as before.
 - **Sessions.** The cross-check reads Codex's rollout file: the app
   server's `item_completed` records, by the ids T3 uses. A command with no
   `aggregated_output` (cut short) is a finding "no native result for the

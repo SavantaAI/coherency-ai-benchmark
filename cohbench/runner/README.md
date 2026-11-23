@@ -1550,10 +1550,14 @@ Two more integration tests run under Codex only, since Codex's
 `request_user_input_async` is the only question tool that returns at once
 (Pi has none outside the driver proof): a question after which the agent
 stops (`question-run.json`) and one asked while a 6 s command runs
-(`question-working-run.json`). Each checks the question is judged when it
-reached the user, answered after the return delay, and in the trajectory
-and the view either opens the next turn at its delivery or arrives inside
-the running turn (ruling B-B1). Under Pi they are skipped.
+(`question-working-run.json`). Such a question is a message the agent
+sent mid-run (round 3, B-3): each test checks it is judged when it reached
+the user, inside the turn that follows the run, that the reply goes out
+after the return delay as an ordinary user message at the agent's stop
+(`via` `reply`), and that the trajectory has no answer event for it. Under
+Pi they are skipped. A third runs under both harnesses: a scripted command
+past its timeout (`timeout-run.json`), whose recorded output must be only
+what it printed and whose TERM-ignoring child must be gone afterwards.
 
 Every result below names the saved run (under `runs/runner-integration/`)
 and the revisions it ran with: the driver's (`driver_version` in the run
@@ -1700,6 +1704,18 @@ it splits among them is not measured). Generated
 tasks use a delay of at least 30 s (D-039). Each overrun records the hand-back's instant, the instant the driver
 reported it (`reported_utc`), and the split (`reported_ms`, from the
 hand-back to the report; `after_report_ms`, from the report to the wait).
+
+## A run T3 starts on its own
+
+A run that neither a message the runner sent nor a delegated child's
+completion launched (Codex's wake when a command it left running ends after
+the turn: "Background command completed ...") makes the episode unusable
+(round 3, B-4): the driver names it in `Turn.unmodelled_runs`, the runner
+logs `unmodelled_run` and ends the episode with end reason
+`unmodelled_run`, status failed. It is counted per configuration like any
+other unusable episode. This is a limit of the benchmark under Codex, not a
+judgement of the agent: such a run has no user message, and nothing in the
+specification says how to score it.
 
 ## What the Codex unit changes for Pi
 
