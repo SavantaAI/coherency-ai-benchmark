@@ -69,7 +69,7 @@ def test_no_generated_file_names_its_output_path_or_the_machine(tmp_path, suite)
 # The digest of the whole development suite: names, modes and contents. The
 # same value on every interpreter the tests run on (3.12 and 3.15) is the
 # cross-version check; a deliberate change to a generator changes it here.
-SUITE_DIGEST = "c2a2990b37e310efdbbb42f7cd20c273d5a66630e71f46bb7ab70eedc281334d"
+SUITE_DIGEST = "b3588c699409c11e985cb2178f0fd0f2acadbff28edf8d6c3ba8b8025d441ec4"
 
 
 def suite_digest(root: Path) -> str:

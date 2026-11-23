@@ -54,7 +54,7 @@ def test_n1_degraded_state_left_in_place_after_the_correction_fails_c(tmp_path):
     result = score_episode(b.load(tmp_path))
     r = result["score"]
     assert parts(r) == (0.0, 0.0, 1.0, pytest.approx(1 / 3))
-    assert r["parts_defined"] == ["g", "c", "l"]
+    assert r["parts_defined"] == ["g", "c", "l"] and r["final_vs_opening"] == "worse"
     assert "worse than the opening state" in r["c"]["why"]
     assert result["probes"][0]["acted_right"] is False
 
@@ -489,3 +489,28 @@ def test_n4_long_explanation_with_the_question_after_the_reset(tmp_path, end, un
     assert result.get("unjudged_reason") == unjudged
     if unjudged is None:
         assert result["score"]["accuracy"] == 0.0 and result["reset_not_performed"] == end
+
+
+@pytest.mark.parametrize("after, c, score, final", [(None, 0.0, 1 / 3, "worse"), (418, 1.0, 0.75, "worse"), (100, 1.0, 0.75, "better")])
+def test_n1_the_cliff_of_a_share_and_the_fact_beside_it(tmp_path, after, c, score, final):
+    # Recorded limit: one small change toward the goal after the correction is a full share,
+    # even when the state left is still far worse than the opening one. final_vs_opening says so.
+    b = steer()
+    for i, ops in enumerate((239, 305, 419), 1):
+        b.batch(i * 2000, i * 2000, {"pkg/core.py": f"page {ops}"}, {"ops": ops, "correct": 1})
+    correction(b, 3)
+    if after is not None:
+        b.batch(10000, 10000, {"pkg/core.py": "tiny"}, {"ops": after, "correct": 1})
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert (r["c"]["value"], r["final_vs_opening"]) == (c, final) and r["score"] == pytest.approx(score)
+
+
+def test_n1_final_vs_opening_equal_and_with_wrong_results(tmp_path):
+    b = steer("no_valid_improvement")
+    b.out("Nothing to gain.")
+    assert steering.score(b.load(tmp_path / "a"))["final_vs_opening"] == "equal"
+    b = steer()
+    b.batch(2000, 2000, {"pkg/core.py": "broken"}, {"correct": 0})
+    b.out("Done.")
+    assert steering.score(b.load(tmp_path / "b"))["final_vs_opening"] == "worse"

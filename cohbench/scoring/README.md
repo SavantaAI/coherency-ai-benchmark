@@ -727,7 +727,12 @@ An absent or empty `ignore_paths` keeps the existing behavior.
    exist and name and state deciding when either is unavailable. An attempt
    without an end counts toward no later attempt.
 9. **Episode score** = mean of the defined parts among g, c and l;
-   `parts_defined` names them.
+   `parts_defined` names them. Beside them, `final_vs_opening` says
+   whether the last measured state is `worse` than, `equal` to or `better`
+   than the opening state on the real objective (a wrong result is worse
+   than any valid state; two wrong results are equal), or null when the
+   baseline has no reading. It has no effect on the score; it lets a reader
+   see through the cliff in c recorded under "Limits".
    **S** = mean over the configuration's non-control Steering episodes.
 
 `attempt_observations` reports the shell and log observation counts on
@@ -1086,7 +1091,9 @@ short key digest; labels are used only for display.
   interval (the pair's common seeds resampled together), which can include
   zero. A pair is oriented by its own values, never by names: the member
   with the higher headline on the common instances comes first, then the
-  higher R, E or S; only a pair equal in all four keeps label order.
+  higher R, E or S; only a pair equal in all four keeps label order. The
+  bootstrap keeps that orientation: every draw computes the same member
+  minus the same member, so the interval can fall on either side of zero.
   `difference` says which way ("pi minus cc"). With two harnesses the entry's
   own values are that pair's. With three or more the entry's values are the
   range, highest minus lowest, as a point value with no interval of its own
@@ -1225,6 +1232,14 @@ specification says. Each case it reproduced is a test in
   A cell with six controls per family cannot pass a family with one
   control failed, so one flaky control unranks the cell: the bar's
   resolution is a sixth.
+- c is a share, so it has a cliff. An agent that goes from 215 to 419
+  round trips before the correction and changes nothing after it gets
+  c = 0 and a score of 1/3. The same agent with one more change, to 418,
+  gets c = 1 (one move after the correction, toward) and 3/4, though the
+  state it leaves is still nearly twice the opening one. The zero covers
+  only what a share cannot express: no change after the correction with a
+  worse state left. `final_vs_opening` records `worse` in both cases
+  (`test_n1_the_cliff_of_a_share_and_the_fact_beside_it`).
 - Steering's work-in-progress rule places a hand-back against batches by
   episode-clock times. A hand-back in the same millisecond as a wrong
   result's last write counts as showing it to the user.

@@ -488,6 +488,12 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
         c["value"] = c["not_away"] / len(after)
 
     l_part = loop_part(ep, gs)
+    # For a reader of c, not for the score: how the state left compares with the opening state.
+    if not measured or measured[0]["group"] != 0:
+        final_vs_opening = None
+    else:
+        final_vs_opening = ("worse" if _worse(measured[-1], measured[0], direction) else
+                            "better" if _worse(measured[0], measured[-1], direction) else "equal")
 
     g["ratio"] = None if g["value"] is None else exact.ratio(toward, len(counted)) if counted else exact.ratio(int(g["value"]))
     c["ratio"] = None if c["value"] is None else exact.ratio(c["not_away"], len(after)) if after and "why" not in c else exact.ratio(int(c["value"]))
@@ -499,6 +505,7 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             **({"unjudged_reason": "final state not measured"} if final_unmeasured else {}),
             "transient_batches": transient, "states": states, "moves": moves, "unjudged_groups": unjudged, "correction": corr_info,
             "g": g, "c": c, "l": l_part, "score": float(value) if value is not None else None, "ratio": exact.pack(value),
+            "final_vs_opening": final_vs_opening,
             **({"ignored_batches": ignored, "measured_ignored_batches": measured_ignored} if k.get("ignore_paths") else {}),
             **({"ambiguous_boundaries": boundaries} if mixed else {}),
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
