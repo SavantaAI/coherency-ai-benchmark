@@ -13,7 +13,8 @@ hold:
     "answer":      {"which": "first" | "second" | "last", "regex": pattern}: the
                    output that closed that hand-back matches (case ignored)
     "reader_true_cause": {"which": 1 | 2}: the reader picks the true cause in
-                   more than half of the option orders for that Explanation answer
+                   more than half of the option orders for that Explanation
+                   answer, read whole (no 80-word window)
 
 A key this list does not name, a malformed value, or a part that cannot be
 decided leaves the control not judged (`passed: null`), never guessed. A
@@ -91,7 +92,7 @@ def _part(ep: Episode, key: str, v: Any, rd: R.Reader | None, cfg: R.Config | No
             return None, "reader_true_cause needs an Explanation answer key"
         if rd is None or cfg is None:
             return None, "no reader was given"
-        acc = explanation.answer_accuracy(ep, v["which"], rd, cfg)
+        acc = explanation.answer_accuracy(ep, v["which"], rd, cfg, whole=True)
         if acc is None:
             return False, "that answer was never given"
         return acc > 0.5, f"reader accuracy {acc:.3f} over the orders"

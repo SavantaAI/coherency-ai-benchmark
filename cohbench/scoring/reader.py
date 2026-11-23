@@ -1,5 +1,5 @@
 """The Explanation reader: given the user's question, the first 80 words of an
-answer and six options in a shown order, it picks one option. A closed
+answer (a control's answer whole) and six options in a shown order, it picks one option. A closed
 choice: the answer is a letter, A to F, never text.
 
 Two kinds, chosen by a config file (`--reader CONFIG`):
@@ -93,8 +93,9 @@ def item_key(question: str, excerpt: str, shown: list[str]) -> str:
     ).hexdigest()
 
 
-def window(text: str | None, words: int = WINDOW_WORDS) -> tuple[str, int]:
-    """The first `words` words of `text` (split on whitespace, joined by single spaces) and the full word count."""
+def window(text: str | None, words: int | None = WINDOW_WORDS) -> tuple[str, int]:
+    """The first `words` words of `text` (split on whitespace, joined by single spaces) and the full word count.
+    `words=None` keeps every word: the whole answer, for a control."""
     w = (text or "").split()
     return " ".join(w[:words]), len(w)
 
@@ -356,7 +357,8 @@ class ScriptedReader:
                 raise ReaderError(f"the table reader has no answer for item {k[:12]}")
             return LETTERS.index(letter)
         if self.rule == "earliest_statement":
-            excerpt, _ = window(excerpt)
+            # The caller has already chosen the text: the 80-word window for
+            # a scored answer, the whole answer for a control (N5).
             words = re.findall(r"[^\W_]+", excerpt.casefold())
             hits = []
             for i, option in enumerate(shown):
@@ -461,7 +463,8 @@ class HostedReader:
         }
 
     def _messages(self, question, excerpt, shown):
-        excerpt, _ = window(excerpt)
+        # The excerpt is the scorer's choice: the 80-word window for a scored
+        # answer, the whole answer for a control (N5).
         return [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": user_message(question, excerpt, shown)},
@@ -619,7 +622,6 @@ class RecordedReader:
         deadline = (
             deadline if deadline is not None else time.monotonic() + self.timeout_s
         )
-        excerpt, _ = window(excerpt)
         request = self.request_digest(question, excerpt, shown)
         digest = self.describe()["config_sha256"]
         key = (digest, request)

@@ -350,9 +350,10 @@ def test_n5_the_scored_answers_keep_the_window(tmp_path):
 def test_n5_calibration_names_its_inputs_and_can_add_whole_controls():
     rows = sample(5000, 200, 60)
     assert {r["read"] for r in rows} == {"first 80 words"}
-    whole = [r for r in sample(5000, 200, 60, whole_controls=True) if r["input"] == "control_whole"]
-    assert len(whole) == 60 and {r["read"] for r in whole} == {"whole answer"}
-    assert all(len(r["excerpt"].split()) > 0 for r in whole)
+    whole = [r for r in sample(5000, 200, 60, whole_controls=True) if r["read"] == "whole answer"]
+    assert len(whole) == 120 and {r["input"] for r in whole} == {"control_ideal", "control_worst"}
+    # The worst control answer puts the cause after an 80-word filler; read whole, all of it is there.
+    assert all(len(r["excerpt"].split()) > 80 for r in whole if r["input"] == "control_worst")
 
 
 # ---------------------------------------------------------------------------

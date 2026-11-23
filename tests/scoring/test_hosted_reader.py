@@ -21,14 +21,15 @@ def direct(**changes):
     return R.parse_config(raw)
 
 
-def test_direct_protocol_is_blind_and_bounds_the_window():
+def test_direct_protocol_is_blind_and_sends_the_text_the_scorer_chose():
+    # The scorer windows a scored answer and reads a control whole (N5); the reader sends what it is given.
     rd = R.make(direct(), key="secret", transport=fake({})[0])
-    body = rd.body("Why?", "word " * 80 + "hidden cause", OPTIONS)
+    body = rd.body("Why?", "word " * 80 + "stated cause", OPTIONS)
     assert "provider" not in body
     assert body["reasoning_effort"] == "none"
     assert body["response_format"]["json_schema"]["strict"] is True
     assert len(body["messages"]) == 2
-    assert "hidden cause" not in json.dumps(body["messages"])
+    assert "stated cause" in json.dumps(body["messages"])
     assert "kimi" not in json.dumps(body["messages"])
     assert "harness" not in json.dumps(body["messages"])
     assert "secret" not in json.dumps(body)
@@ -127,9 +128,9 @@ def test_cache_records_usage_without_repeating_calls_or_changing_score_records(
     hosted_reader = R.make(hosted(), key="secret", transport=transport)
     path = tmp_path / "cache.jsonl"
     rd = R.RecordedReader(hosted_reader, path)
-    prefix = "word " * 80
-    assert rd.choose("q", prefix + "tail one", OPTIONS) == 2
-    assert rd.choose("q", prefix + "tail two", OPTIONS) == 2
+    prefix = "word " * 80 + "tail one"
+    assert rd.choose("q", prefix, OPTIONS) == 2
+    assert rd.choose("q", prefix, OPTIONS) == 2
     replay = R.RecordedReader(hosted_reader, path)
     assert replay.choose("q", prefix, OPTIONS) == 2
     assert len(calls) == 1
@@ -146,6 +147,9 @@ def test_cache_records_usage_without_repeating_calls_or_changing_score_records(
     )
     other.choose("q", prefix, OPTIONS)
     assert len(calls) == 4
+    # Text past the 80th word is part of the request: a whole control answer is its own cache entry.
+    rd.choose("q", prefix + " tail two", OPTIONS)
+    assert len(calls) == 5
 
 
 def test_classifier_revision_includes_shared_client(tmp_path, monkeypatch):

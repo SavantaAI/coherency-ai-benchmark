@@ -1,7 +1,12 @@
 """Fresh reader calibration, separate from the report's small-sample smoke check.
 
 The driver chose these thresholds and the 200/60 sample allocation on
-2026-11-23. The command uses only the generated main question and 80 words.
+2026-11-23. The four calibrated inputs use the generated main question and
+the first 80 words, the window of the scored answers. With
+`--whole-controls` the command also reads the eligibility control's ideal
+and worst answers whole, as a control is read in a score (N5). Those two
+groups are recorded with no threshold: none has been chosen, and the
+release check does not read them.
 """
 
 import argparse
@@ -28,6 +33,9 @@ THRESHOLDS = {
     "control_instances": 60,
 }
 QUESTION_SOURCE = "answer_key"
+WINDOWED = "first 80 words"
+WHOLE = "whole answer"
+WHOLE_CONTROLS = ("control_ideal", "control_worst")
 DEVELOPMENT_SEEDS = set(range(1, 7)) | set(range(1001, 1007))
 
 
@@ -84,7 +92,7 @@ def assess(groups):
     return {"passed": all(v["passed"] for v in checks.values()), "checks": checks}
 
 
-def sample(start=5000, count=200, controls=60):
+def sample(start=5000, count=200, controls=60, whole_controls=False):
     if (
         type(start) is not int
         or start < 0
@@ -112,12 +120,29 @@ def sample(start=5000, count=200, controls=60):
                 {
                     "seed": seed,
                     "input": name,
+                    "read": WINDOWED,
                     "question": key["question"],
                     "excerpt": R.window(text)[0],
                     "options": key["options"],
                     "true_cause": key["true_cause"],
                 }
             )
+        if whole_controls and offset < controls:
+            ctl = generate(Options("explanation", seed, "h20", control=True))
+            ckey = ctl.task["scoring"]["answer_key"]
+            for name, who in zip(WHOLE_CONTROLS, ("ideal", "worst")):
+                text = ctl.scripts[who]["run"]["script"]["handlers"][0]["final"]
+                rows.append(
+                    {
+                        "seed": seed,
+                        "input": name,
+                        "read": WHOLE,
+                        "question": ckey["question"],
+                        "excerpt": R.window(text, None)[0],
+                        "options": ckey["options"],
+                        "true_cause": ckey["true_cause"],
+                    }
+                )
     return rows
 
 
@@ -127,6 +152,7 @@ def record(cfg, rows):
         selected = [r for r in rows if r["input"] == name]
         votes = [v for r in selected for v in r["items"]]
         groups[name] = {
+            "read": selected[0].get("read", WINDOWED),
             "instances": len(selected),
             "seeds": sorted(r["seed"] for r in selected),
             "correct": sum(v["correct"] for v in votes),
@@ -145,6 +171,8 @@ def record(cfg, rows):
         "template_sha256": template_digest(),
         "question_source": QUESTION_SOURCE,
         "orders": 6,
+        "window_words": R.WINDOW_WORDS,
+        "calibrated": "the first 80 words: no_answer, buried, ideal and worst",
         "threshold_authority": "driver, 2026-11-23",
         "thresholds": THRESHOLDS,
         "groups": groups,
@@ -170,11 +198,14 @@ def validate_record(doc, digest):
     groups = doc.get("groups", {})
     if (
         not isinstance(groups, dict)
-        or set(groups) != {"no_answer", "buried", "ideal", "worst"}
+        or not {"no_answer", "buried", "ideal", "worst"} <= set(groups)
+        or not set(groups) <= {"no_answer", "buried", "ideal", "worst", *WHOLE_CONTROLS}
         or not assess(groups)["passed"]
     ):
         return False
     for name, row in groups.items():
+        if name in WHOLE_CONTROLS:
+            continue  # recorded for a later measurement; no threshold reads them
         seeds = row.get("seeds", [])
         per_order = row.get("per_order")
         # assess() already ties the position counts to the number of votes.
@@ -220,9 +251,10 @@ def run(
     max_calls=4500,
     no_answer_configs=(),
     overwrite=False,
+    whole_controls=False,
 ):
     output = Path(output)
-    inputs = sample(start, count, controls)
+    inputs = sample(start, count, controls, whole_controls)
     partial = [R.load_config(p) for p in no_answer_configs]
     configs = [R.load_config(p) for p in configs] + partial
     partial_digests = {cfg.digest for cfg in partial}
@@ -310,6 +342,11 @@ def main():
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--max-calls", type=int, default=4500)
     p.add_argument(
+        "--whole-controls",
+        action="store_true",
+        help="also read the eligibility control's ideal and worst answers whole, recorded with no threshold",
+    )
+    p.add_argument(
         "--overwrite",
         action="store_true",
         help="replace existing records, as when resuming an interrupted run",
@@ -325,6 +362,7 @@ def main():
         max_calls=a.max_calls,
         no_answer_configs=a.no_answer_config,
         overwrite=a.overwrite,
+        whole_controls=a.whole_controls,
     )
 
 
