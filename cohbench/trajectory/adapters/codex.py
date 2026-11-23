@@ -25,14 +25,10 @@ How T3 records Codex (observed):
   that ends it: its `custom_tool_call_output`, or, when the cell yielded
   (`Script running with cell ID N`), the output of the `wait` on that cell.
 
-One `exec` program is one neutral call (`merge_calls`): its command text is
-the commands it ran, one per line; its interval runs from the first
-command's start to the last one's end; its output is what the program
-returned to the model, from the rollout, without Codex's header. T3's
-per-command records stay in the manifest for audit. Programs whose
-commands cannot be told apart from another program's (two cells running at
-once) and programs with no ending output in the rollout (cut by an
-interrupt, or running at export) keep T3's one call per command.
+A command that ran is one shell call, as T3 records it, with the command's
+own output, which can be more than the program returned to the model. What
+the program returned is read from the rollout for the manifest only
+(`NativeSession.programs`), never for the trajectory.
 """
 
 from __future__ import annotations
@@ -40,11 +36,9 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..t3 import tool_text
 from .base import Cleaned, NativeSession, Profile, ToolArgs, as_int, as_str, loads_jsonl, pick, prompts_from
 
 # Codex's code-mode output header (observed), and a yielded cell's.
@@ -152,36 +146,16 @@ class CodexProfile(Profile):
 
     def clean_output(self, tool: str, text: str | None) -> Cleaned:
         # Observed: Codex's command items carry the command's own output, with
-        # no notice added. A program's output from the rollout may have lost
-        # its middle (`... command output truncated for persistence ...`):
-        # marked clipped there, never passed off as whole.
+        # no notice added. Where T3 omitted a long output and the rollout's
+        # `aggregated_output` stands in, the rollout may have cut its middle
+        # (`... command output truncated for persistence ...`): marked
+        # clipped there, never passed off as whole.
         if tool == "shell" and isinstance(text, str):
             m = _PERSISTED.search(text)
             if m:
                 return Cleaned(text[: m.start()] + "\n" + text[m.end():], {"by": "harness session record", "lines_omitted": None, "edge": "middle", "last_line_whole": True},
                                [m.group(0)])
         return Cleaned(text)
-
-    def merge_calls(self, items: list[dict[str, Any]], sessions: list[NativeSession]) -> list[dict[str, Any]]:
-        progs: dict[str, dict[str, Any]] = {}
-        for s in sessions:
-            progs.update(s.programs)
-        groups: dict[int, tuple[dict[str, Any], list[int]]] = {}
-        for n, it in enumerate(items):
-            if it.get("type") != "command_execution" or it.get("title") not in self.shell_titles or "workspace-preparation" in str(it.get("id")):
-                continue
-            p = progs.get((it.get("nativeItemRef") or {}).get("nativeId"))
-            if p is not None and p["complete"] and not p["ambiguous"]:
-                groups.setdefault(id(p), (p, []))[1].append(n)
-        merged: dict[int, dict[str, Any]] = {}
-        skip: set[int] = set()
-        for p, idx in groups.values():
-            members = [items[n] for n in idx]
-            if len({m.get("runId") for m in members}) != 1:
-                continue  # never seen: one program spans one run
-            merged[idx[0]] = _program_item(p, members)
-            skip.update(idx[1:])
-        return [merged.get(n, it) for n, it in enumerate(items) if n not in skip]
 
     def read_session(self, path: str | Path) -> NativeSession:
         """The app server's items (`event_msg` `item_completed`), by the ids
@@ -197,6 +171,12 @@ class CodexProfile(Profile):
             p = e.get("payload") or {}
             if e.get("type") == "response_item":
                 _program_record(p, running, cells)
+                continue
+            if e.get("type") == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
+                # A turn's end closes every program still open in it (one an
+                # interrupt cut has no ending output): nothing later is its.
+                running.clear()
+                cells.clear()
                 continue
             if e.get("type") != "event_msg" or p.get("type") != "item_completed":
                 continue
@@ -284,45 +264,3 @@ def _program_record(p: dict[str, Any], running: dict[str, dict[str, Any]], cells
         prog["complete"] = True
         for k in [k for k, v in cells.items() if v is prog]:
             del cells[k]
-
-
-def _when(s: Any) -> datetime | None:
-    try:
-        return datetime.fromisoformat(str(s).replace("Z", "+00:00")) if s else None
-    except ValueError:
-        return None
-
-
-def _program_item(p: dict[str, Any], members: list[dict[str, Any]]) -> dict[str, Any]:
-    """One `exec` program's command items as one: the commands one per line,
-    from the first start to the last end, the program's output, an error
-    when the program failed or its last command did (as a shell's status is
-    its last command's). T3's per-command records go to the manifest."""
-    scripts, wrappers = [], []
-    for m in members:
-        script, wrapper = unwrap_shell(as_str(m.get("input")))
-        scripts.append(script or "")
-        wrappers.append(wrapper)
-    withheld: dict[str, Any] = {}
-    if any(wrappers):
-        withheld["shell"] = wrappers[0] if len(set(wrappers)) == 1 else wrappers
-    starts = [m["startedAt"] for m in members if _when(m.get("startedAt"))]
-    ends = [m["completedAt"] for m in members if _when(m.get("completedAt"))]
-    last = members[-1]
-    out = dict(members[0])
-    out.pop("outputOmitted", None)
-    out.update({
-        "startedAt": min(starts, key=_when) if starts else members[0].get("startedAt"),
-        "completedAt": max(ends, key=_when) if ends else last.get("completedAt"),
-        "input": "\n".join(scripts),
-        "output": "".join(p["parts"]),
-        "exitCode": last.get("exitCode"),
-        "status": "failed" if p["failed"] else last.get("status"),
-        "_output_source": "harness session (program output)",
-        "_tool_args": ToolArgs("shell", {"command": "\n".join(scripts)}, withheld),
-        "_program": {"items": [m["id"] for m in members], "failed": p["failed"], "yields": p["yields"],
-                     "commands": [{"item": m["id"], "command": scripts[k], "exit_code": m.get("exitCode"), "status": m.get("status"),
-                                   "output": None if m.get("outputOmitted") else tool_text(m.get("output")), "started": m.get("startedAt"),
-                                   "completed": m.get("completedAt")} for k, m in enumerate(members)]},
-    })
-    return out

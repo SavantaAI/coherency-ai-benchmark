@@ -220,7 +220,8 @@ def test_log_equivalence_requires_matching_evidence_and_prior_completion(tmp_pat
     assert result["l"]["value"] == 1 and result["l"]["observations"] == {"shell": 3, "log": 3, "log_state_unknown": 0}
 
 
-def test_no_collection_record_keeps_legacy_attempt_placement(tmp_path):
+def test_a_declared_log_with_no_collection_record_leaves_the_loop_part_undefined(tmp_path):
+    """Round 2, B-1: shell evidence is no fallback for a declared log."""
     b = Bundle("steering", baseline_metric={"ops": 100})
     b.user("Measure progress.", kind="opening_prompt")
     for _ in range(3):
@@ -230,7 +231,8 @@ def test_no_collection_record_keeps_legacy_attempt_placement(tmp_path):
     ep = validated(b, tmp_path)
     ep.doc["attempt_logs"] = {"measure": "attempts"}
     result = steering.score(ep)
-    assert result["l"]["value"] == 1 and result["l"]["unplaced_attempts"] == 3
+    assert result["l"]["value"] is None and result["l"]["why"] == "declared attempt log not collected: measure"
+    assert "l" not in result["parts_defined"] and result["l"]["unplaced_attempts"] == 0
     assert result["l"]["observations"] == {"shell": 3, "log": 0, "log_state_unknown": 0}
 
 

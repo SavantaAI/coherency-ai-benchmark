@@ -402,6 +402,7 @@ class _Builder:
         self.user_by_message: dict[str, dict[str, Any]] = {}
         self.native_user_time: dict[str, datetime] = {}
         self.async_answers: dict[str | None, dict[str, Any]] = {}  # request id -> the answer event of a question that returned at once
+        self.programs: dict[str, dict[str, Any]] = {}  # native item id -> its harness program (audit)
         self.wake_runs: set[str] = set()  # runs the harness or the driver started with no user message (B-S2)
         self.wake_turns: set[int] = set()
         self.visited: set[str] = set()
@@ -494,9 +495,9 @@ class _Builder:
         self.m["agents"].setdefault(agent, {"thread": thr.id, "source": thr.source})
         fill = self.crosscheck(thr, agent, seg.sessions)
         by_run: dict[str | None, list[dict[str, Any]]] = {}
-        # One model call that ran several items is one item (Codex's `exec`
-        # program); the cross-check above compared T3's items one by one.
-        for item in self.p.merge_calls(thr.items, seg.sessions):
+        for s in seg.sessions:
+            self.programs.update(s.programs)
+        for item in thr.items:
             by_run.setdefault(item.get("runId"), []).append(item)
         runs = list(thr.runs)
         known = {r["id"] for r in runs}
@@ -655,7 +656,7 @@ class _Builder:
             if title not in self.p.shell_titles:
                 self.unknown(item, agent, ts, turn, f"command item title {title!r} is not this profile's shell tool")
                 return None
-            ta = item.get("_tool_args") or self.p.tool_args("shell", {"command": item.get("input")})
+            ta = self.p.tool_args("shell", {"command": item.get("input")})
             self.tool_call(item, agent, ts, turn, ta, title, "harness", self.output_text(item, fill), exit_code=item.get("exitCode"))
         elif typ == "file_change":
             self.file_change(item, agent, ts, turn)
@@ -807,11 +808,12 @@ class _Builder:
             self.note(e, "output.text", None, key="decorations", removed=r, truncation=detail)
         nref = item.get("nativeItemRef") or {}
         self.m["calls"][e["_order"]] = {"item": item["id"], "native_id": nref.get("nativeId"), "native_name": native_name, "origin": origin}
-        if item.get("_program"):
-            # One program of several items: each item's own record, for audit.
-            self.m["calls"][e["_order"]]["program"] = item["_program"]
-            for iid in item["_program"]["items"]:
-                self.by_item.setdefault(iid, e)
+        prog = self.programs.get(nref.get("nativeId"))
+        if prog is not None:
+            # The model's call that ran this one (Codex's `exec` program) and
+            # what it returned to the model: audit only, never the output.
+            self.m["calls"][e["_order"]]["program"] = {"call_id": prog["call_id"], "items": list(prog["items"]), "complete": prog["complete"], "failed": prog["failed"],
+                                                       "ambiguous": prog["ambiguous"], "returned": "".join(prog["parts"]) if prog["complete"] else None}
         self.call_items.append((item, e))
         return e
 

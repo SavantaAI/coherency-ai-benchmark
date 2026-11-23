@@ -1483,37 +1483,31 @@ a private identifier sent to the user.
 The Codex profile (`adapters/codex.py`) was written against the Codex driver
 proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5051).
 
-- **One `exec` program is one call.** Codex's model calls one tool, `exec`,
-  with a JavaScript program that calls the shell and other tools, and reads
-  only what the program returns with `text()`. T3 shows each nested call as
-  its own item, with the command's whole output. A Pi shell call records
-  `a && b | tail -n 1` as one call with what the model read, so a Codex
-  program is recorded the same way (`CodexProfile.merge_calls`). The
-  rollout says which commands each program ran: they complete between the
-  program's `custom_tool_call` and the output that ends it, its own
-  `custom_tool_call_output` or, when its cell yielded, the output of the
-  `wait` on that cell. The program's command items become one `shell` call:
-  its command is the commands, one per line, in order; it runs from the
-  first command's start to the last one's end; its output is what the
-  program returned to the model, from the rollout, without Codex's header
-  (the yielded part and the rest joined); it is an error when the program
-  failed (`Script failed`) or its last command did, as a shell's status is
-  its last command's; its exit code is the last command's. T3's
-  per-command records (command, exit code, status, output, times) stay in
-  the manifest for audit, under `calls.<n>.program`, outside the scorer
-  view, and the output source is "harness session (program output)". The
-  identifier registry and every shell observation then work on what the
-  model received. A driver tool inside a program (`t3-code.send_to_user`)
-  stays its own call. Two classes keep T3's one call per command: a
-  program with no ending output in the rollout (cut by an interrupt, or
-  still running at export), and commands that completed while two cells
-  were running at once, which the rollout cannot assign to either.
-- **Clipped outputs.** The rollout keeps a long output's head and tail
-  around the line `... command output truncated for persistence ...`. The
-  call's output is then marked `truncated`, `clipped: middle`, the line is
-  removed (manifest `decorations`) and the head and tail are joined with a
-  line break. The model received the whole output; the record holds only
-  this. The blindness gate fails on the line if it is left in.
+- **One command is one call.** Codex's model calls one tool, `exec`, with a
+  JavaScript program that calls the shell and other tools, and reads only
+  what the program returns with `text()`. T3 shows each nested call as its
+  own item, and each command that ran is one shell call with T3's record:
+  its own start, end, exit status and output. No program is rebuilt from
+  Codex's session record, in the trajectory or in the scorer view (round 2,
+  B-1, reversing round 1's merge). So under Codex a call's output is what
+  the command produced, which can be more than the model read: the
+  identifier registry's "seen" set is an upper bound for Codex, and shell
+  evidence is no fallback for scoring loops (cohbench/scoring/README.md).
+  What the program returned to the model is kept for audit only, under
+  `calls.<n>.program` in the manifest (`call_id`, the command items it ran,
+  `complete`, `failed`, `ambiguous`, `returned`). The rollout gives it: a
+  program's items complete between its `custom_tool_call` and the output
+  that ends it, its own `custom_tool_call_output` or the output of a `wait`
+  on its yielded cell; a turn's end (`task_complete`, `turn_aborted`)
+  closes every program still open, so a program an interrupt cut claims
+  nothing later.
+- **Clipped outputs.** Where T3 omitted a long output and the rollout's
+  `aggregated_output` stands in, the rollout may keep only the output's
+  head and tail around the line `... command output truncated for
+  persistence ...`. The call's output is then marked `truncated`, `clipped:
+  middle`, the line is removed (manifest `decorations`) and the head and
+  tail are joined with a line break. The blindness gate fails on the line
+  if it is left in.
 - **Questions.** `request_user_input_async` returns at once, and T3 records
   its request with `responseCapability` `message`. Turn boundaries follow
   the agent's runs, not its questions: the question is an output to the

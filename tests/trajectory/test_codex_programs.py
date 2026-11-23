@@ -1,11 +1,13 @@
-"""One Codex `exec` program is one neutral call (ruling B-S1).
+"""Codex `exec` programs and shell calls (ruling B-1 of round 2, which
+reverses round 1's B-S1).
 
 The rollout shapes are Codex 0.171.0's as saved in the runs of 2026-11-23:
 a `custom_tool_call` named `exec`, the app server's `item_completed` for
 each command the program ran, then the program's `custom_tool_call_output`
 (or, when its cell yielded, the output of a `wait` on the cell). T3 records
-each command as an item of its own; the model received the program's
-output.
+each command as an item of its own. One command that ran is one shell call,
+with T3's record; what the program returned to the model goes to the
+manifest for audit only.
 """
 
 from __future__ import annotations
@@ -76,10 +78,17 @@ def _calls(res):
     return [e for e in res.trajectory.events if e["type"] == "tool_call"]
 
 
-def test_a_program_of_two_commands_is_one_call_with_what_the_model_received(tmp_path):
+def _with_attempt(th, r, items):
+    obj = mini.export([(th, [r], items)])
+    obj["threads"][0]["attempts"] = [{"id": "a1", "runId": r["id"], "attemptOrdinal": 1, "nativeThreadId": "01a20000-0000-7000-8000-000000000001"}]
+    return obj
+
+
+def test_each_command_is_its_own_call_and_the_program_is_audit_only(tmp_path):
     """The review's case: `bin/measure` prints two RESULT lines; the program
-    returns only the second. Pi's `bin/measure | tail -n 1` records one call
-    with one line; so does Codex now."""
+    returns only the second. The call carries what the command produced
+    (more than the model read); the manifest holds what the program
+    returned."""
     th = mini.thread(instance="codex")
     r = mini.run_rec(th["id"], 1, 0, 9)
     a = _cmd(r, 1, 2, "cd /work/project", "")
@@ -88,47 +97,59 @@ def test_a_program_of_two_commands_is_one_call_with_what_the_model_received(tmp_
     ro = Rollout()
     ro.program("call_p1", a, b, output="RESULT 2\n")
     res = _normalise(tmp_path, items, [r], ro)
-    (call,) = _calls(res)
-    assert call["input"]["command"] == "cd /work/project\nbin/measure"
-    assert call["output"]["text"] == "RESULT 2" and call["output"]["clipped"] == "none" and call["status"] == "ok"
-    # From the first command's start to the last one's end.
-    assert call["us"] == 1_000_000 and call["us_end"] == 5_000_000
-    # T3's per-command records are kept for audit, outside the trajectory.
-    (entry,) = res.manifest["calls"].values()
-    assert [c["output"] for c in entry["program"]["commands"]] == ["", "RESULT 1\nRESULT 2\n"]
-    assert "RESULT 1" not in res.trajectory.dumps()
-    assert res.manifest["output_sources"][a["id"]] == "harness session (program output)"
+    calls = _calls(res)
+    assert [(c["input"]["command"], c["output"]["text"], c["us"], c["us_end"]) for c in calls] == [
+        ("cd /work/project", "", 1_000_000, 2_000_000), ("bin/measure", "RESULT 1\nRESULT 2", 3_000_000, 5_000_000)]
+    entries = list(res.manifest["calls"].values())
+    assert all(e["program"]["call_id"] == "call_p1" and e["program"]["returned"] == "RESULT 2\n" for e in entries)
+    assert res.manifest["output_sources"][b["id"]] == "t3"
     assert validate(res.trajectory).ok and blindness.scan(res.trajectory).ok
 
 
-def test_a_failed_program_is_an_error(tmp_path):
-    th = mini.thread(instance="codex")
-    r = mini.run_rec(th["id"], 1, 0, 9)
-    a = _cmd(r, 1, 2, "ls", "a.txt\n")
-    items = [mini.user(r, 0, "go"), a]
-    ro = Rollout()
-    ro.program("call_p1", a, output="TypeError: r.output is undefined", header="Script failed\nWall time 0.0 seconds\nOutput:\n")
-    (call,) = _calls(_normalise(tmp_path, items, [r], ro))
-    assert call["status"] == "error" and call["output"]["text"] == "TypeError: r.output is undefined"
-
-
-def test_a_cut_in_the_session_record_is_marked_clipped(tmp_path):
+def test_an_omitted_output_cut_in_the_rollout_is_marked_clipped(tmp_path):
+    """T3 left a long output out; the rollout's `aggregated_output` stands
+    in, with its middle cut. The call says so."""
     th = mini.thread(instance="codex")
     r = mini.run_rec(th["id"], 1, 0, 9)
     full = "".join(f"row {n:05d}\n" for n in range(3000))
-    a = _cmd(r, 1, 2, "cat big.txt", full)
+    a = _cmd(r, 1, 2, "cat big.txt", None)
+    a["outputOmitted"] = True
+    a.pop("output")
     items = [mini.user(r, 0, "go"), a]
     ro = Rollout()
-    ro.program("call_p1", a, output=full[:6000] + "ro" + MARK + "w 02990\n" + full[-90:])
-    res = _normalise(tmp_path, items, [r], ro)
+    ro.program("call_p1")
+    ro.add("event_msg", {"type": "item_completed", "item": {"type": "CommandExecution", "id": _nid(a), "command": shlex.split(a["input"]),
+                                                            "aggregated_output": full[:6000] + "ro" + MARK + "w 02990\n" + full[-90:], "exit_code": 0}})
+    ro.output("call_p1", "(the model printed the tail)")
+    sess = CodexProfile().read_session(ro.write(tmp_path))
+    res = run([Segment(t3.from_export(_with_attempt(th, r, items)), None, [sess])], CodexProfile())
     (call,) = _calls(res)
     assert call["output"]["truncated"] and call["output"]["clipped"] == "middle"
     assert "truncated for persistence" not in call["output"]["text"] and call["output"]["text"].startswith("row 00000")
+    assert res.manifest["output_sources"][a["id"]] == "harness session"
     assert any("truncated for persistence" in d["removed"] for d in res.manifest["decorations"])
     assert blindness.scan(res.trajectory).ok
 
 
-def test_a_yielded_cell_ends_with_its_wait_and_its_output_is_both_parts(tmp_path):
+def test_an_interrupted_program_does_not_claim_later_commands(tmp_path):
+    """R2-B5: a program an interrupt cut has no ending output; the turn's end
+    closes it, so the next turn's program is told apart."""
+    th = mini.thread(instance="codex")
+    r = mini.run_rec(th["id"], 1, 0, 20)
+    a = _cmd(r, 1, 2, "sleep 60", "")
+    b = _cmd(r, 10, 11, "echo next", "next\n")
+    items = [mini.user(r, 0, "go"), a, b]
+    ro = Rollout()
+    ro.program("call_p1", a)
+    ro.add("event_msg", {"type": "turn_aborted"})
+    ro.add("event_msg", {"type": "task_started"})
+    ro.program("call_p2", b, output="next\n")
+    sess = CodexProfile().read_session(ro.write(tmp_path))
+    assert sess.programs[_nid(b)]["call_id"] == "call_p2" and not sess.programs[_nid(b)]["ambiguous"]
+    assert sess.programs[_nid(a)]["complete"] is False
+
+
+def test_a_yielded_cells_returned_text_is_both_parts(tmp_path):
     th = mini.thread(instance="codex")
     r = mini.run_rec(th["id"], 1, 0, 12)
     a = _cmd(r, 1, 7, "echo start; sleep 6; echo end", "start\nend\n")
@@ -140,60 +161,8 @@ def test_a_yielded_cell_ends_with_its_wait_and_its_output_is_both_parts(tmp_path
     ro.completed(a)
     ro.output("call_w1", "end\n", kind="function_call_output")
     res = _normalise(tmp_path, items, [r], ro)
-    (call,) = _calls(res)
-    assert call["output"]["text"] == "start\nend" and list(res.manifest["calls"].values())[0]["program"]["yields"] == 1
-
-
-def test_a_driver_tool_inside_a_program_stays_its_own_call(tmp_path):
-    th = mini.thread(instance="codex")
-    r = mini.run_rec(th["id"], 1, 0, 9)
-    a = _cmd(r, 1, 2, "ls", "a.txt\n")
-    d = mini.dynamic(r, 3, 4, "t3-code.send_to_user", {"message": "Listed."}, {"sentMessage": "Listed.", "message": "Shown to the user."})
-    d["title"] = None
-    d["nativeItemRef"] = {"driver": "codex", "nativeId": "exec-mcp1", "strength": "strong"}
-    items = [mini.user(r, 0, "go"), a, d]
-    ro = Rollout()
-    ro.program("call_p1", a, d, output='a.txt\n{"sentMessage":"Listed."}')
-    res = _normalise(tmp_path, items, [r], ro)
-    calls = _calls(res)
-    assert [c["tool"] for c in calls] == ["shell", "send_to_user"]
-    assert calls[0]["input"]["command"] == "ls"
-
-
-def test_programs_whose_commands_cannot_be_told_apart_keep_one_call_per_command(tmp_path):
-    """Two cells running at once (a yielded cell and a new program): a
-    command completing then belongs to either. T3's calls are kept."""
-    th = mini.thread(instance="codex")
-    r = mini.run_rec(th["id"], 1, 0, 20)
-    a = _cmd(r, 1, 9, "sleep 8; echo slow", "slow\n")
-    b = _cmd(r, 5, 6, "echo quick", "quick\n")
-    items = [mini.user(r, 0, "go"), a, b]
-    ro = Rollout()
-    ro.program("call_p1")
-    ro.output("call_p1", "", header="Script running with cell ID 2\nWall time 3.5 seconds\nOutput:\n")
-    ro.program("call_p2", b)
-    ro.output("call_p2", "quick\n")
-    ro.add("response_item", {"type": "function_call", "name": "wait", "call_id": "call_w1", "arguments": json.dumps({"cell_id": "2"})})
-    ro.completed(a)
-    ro.output("call_w1", "slow\n", kind="function_call_output")
-    sess = CodexProfile().read_session(ro.write(tmp_path))
-    assert sess.programs[_nid(a)]["call_id"] == "call_p1" and _nid(b) not in sess.programs
-    res = _normalise(tmp_path, items, [r], ro)
-    assert [c["input"]["command"] for c in _calls(res)] == ["sleep 8; echo slow", "echo quick"]
-    # The first program alone ran `a`: it is still made from its own output.
-    assert _calls(res)[0]["output"]["text"] == "slow"
-
-
-def test_a_program_with_no_ending_output_keeps_t3s_calls(tmp_path):
-    th = mini.thread(instance="codex")
-    r = mini.run_rec(th["id"], 1, 0, 9, status="interrupted")
-    a = _cmd(r, 1, 2, "echo one", "one\n")
-    b = _cmd(r, 3, 4, "echo two", "two\n")
-    items = [mini.user(r, 0, "go"), a, b]
-    ro = Rollout()
-    ro.program("call_p1", a, b)  # interrupted: no output
-    res = _normalise(tmp_path, items, [r], ro)
-    assert [c["output"]["text"] for c in _calls(res)] == ["one", "two"]
+    (entry,) = res.manifest["calls"].values()
+    assert entry["program"]["returned"] == "start\nend\n" and _calls(res)[0]["output"]["text"] == "start\nend"
 
 
 def test_a_command_with_no_native_output_does_not_stop_the_export(tmp_path):
