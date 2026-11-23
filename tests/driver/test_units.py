@@ -1583,3 +1583,42 @@ def test_a_silent_wake_run_keeps_the_closing_final_of_the_run_before():
     assert turns.closing_final_item(p, runs)["id"] == "f1"
     p["messages"][1] = {**wake, "delegatedCompletion": True}
     assert turns.closing_final_item(p, runs) is None
+
+
+def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(tmp_path):
+    """A2-B1: a rejection during one run followed by a completed run is not
+    hidden: the driver reads the gateway's credential records at every
+    hand-back and at the end, over everything since its last look."""
+    import time as _t
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import DriverFailure, Episode
+
+    log = tmp_path / "src"
+    log.mkdir()
+    lines = [{"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}]
+
+    def copy_logs(role, dest, keys):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "requests.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        return {"dir": dest}
+
+    ep = Episode.__new__(Episode)
+    ep.failure = None
+    ep.env = SimpleNamespace(site=SimpleNamespace(copy_logs=copy_logs))
+    ep._keys = lambda: []
+    ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
+    ep._check_credential(_t.monotonic() + 30)  # nothing yet
+    lines.append({"id": "r2", "time": "2026-11-23T10:00:05Z", "status": 401, "credential_problem": "rejected"})
+    with pytest.raises(DriverFailure, match="run `codex` once on the host"):
+        ep._check_credential(_t.monotonic() + 30)
+    assert ep.failure is not None and ep.credential_reads[-1]["credential_problems"] == 1
+    # An API key route reads nothing: it behaves as on main.
+    ep2 = Episode.__new__(Episode)
+    ep2.env, ep2.upstream = ep.env, SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
+    ep2._check_credential(_t.monotonic() + 30)
+    import inspect
+
+    src = inspect.getsource(Episode.wait)
+    assert "if handed_back:\n            # Whatever the runs' status" in src and "self._check_credential(fin)" in src
+    assert "self._check_credential(" in inspect.getsource(Episode.export)

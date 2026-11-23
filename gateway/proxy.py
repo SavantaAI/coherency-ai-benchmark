@@ -1169,6 +1169,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "relay_complete": False,
             **narrowing,
         }
+        conv = _conversation(self.headers)
+        if conv is not None:
+            record["conversation"] = conv
         headers, client_ae = self._upstream_headers(route, body, framing)
         if client_ae != "identity":
             record["client_accept_encoding"] = client_ae
@@ -1897,3 +1900,20 @@ def _request_model(body: bytes, content_type: str) -> tuple[str | None, bool | N
     except (ValueError, IndexError):
         pass
     return model, stream
+
+
+# Headers a harness names its conversation with (Codex 0.171.0 sends its
+# thread id as `thread-id` and `session-id`, seen on 2026-11-23). Recorded as
+# is: a thread id is not a credential or an account detail. Only a plain id
+# shape is kept.
+CONVERSATION_HEADERS = ("thread-id", "session-id")
+_CONVERSATION_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def _conversation(headers) -> str | None:
+    """The conversation a request belongs to, when the harness names one (A2-B2)."""
+    for name in CONVERSATION_HEADERS:
+        v = headers.get(name)
+        if isinstance(v, str) and _CONVERSATION_RE.fullmatch(v.strip()):
+            return v.strip()
+    return None

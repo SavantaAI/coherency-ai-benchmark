@@ -87,3 +87,32 @@ def test_a_call_open_at_the_steer_and_closed_by_the_client_after_it_is_settled()
 def test_no_time_window_settles_an_unrelated_call(other):
     effective = settled_usage(snapshot(other), [], [STEER])
     assert effective["runner_cancelled_calls"] == [] and effective["calls_not_complete"] == 1
+
+
+# ----- A2-B2: only a call of the steered conversation ------------------------
+
+STEER_MAIN = {"at": STEER, "conversations": ["01a2-main"]}
+
+
+def test_a_steer_settles_only_a_call_of_its_own_conversation():
+    """A main-thread steer does not settle a child thread's call cut at the
+    same time: the gateway records each call's conversation (Codex's
+    thread-id header) and the steer names the main thread's."""
+    main, child = {**cut("main"), "conversation": "01a2-main"}, {**cut("child"), "conversation": "01a2-child"}
+    effective = settled_usage(snapshot(main, child), [], [STEER_MAIN])
+    assert [c["id"] for c in effective["runner_cancelled_calls"]] == ["main"] and effective["calls_not_complete"] == 1
+
+
+def test_without_conversation_ids_only_a_single_open_call_is_settled():
+    alone = settled_usage(snapshot(cut("one")), [], [STEER_MAIN])
+    assert [c["id"] for c in alone["runner_cancelled_calls"]] == ["one"]
+    two = settled_usage(snapshot(cut("a"), cut("b")), [], [STEER_MAIN])
+    assert two["runner_cancelled_calls"] == [] and two["calls_not_complete"] == 2
+
+
+def test_the_gateway_records_the_conversation_a_request_names():
+    from gateway.proxy import _conversation
+
+    assert _conversation({"thread-id": "01a20843-f56a-7332-a6ef-214caf920707"}) == "01a20843-f56a-7332-a6ef-214caf920707"
+    assert _conversation({"session-id": "s-1"}) == "s-1" and _conversation({}) is None
+    assert _conversation({"thread-id": "x" * 200}) is None and _conversation({"thread-id": "a b\nc"}) is None

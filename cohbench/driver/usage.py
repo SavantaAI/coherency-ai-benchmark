@@ -24,7 +24,7 @@ calls = []
 for record in records:
     rows = summarize([record])
     if rows:
-        calls.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"), **rows[0]})
+        calls.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"), "conversation": record.get("conversation"), **rows[0]})
 print(json.dumps({"summary": episode(records), "calls": calls}))
 '''
 
@@ -40,15 +40,44 @@ def instant(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def cut_by_steer(call, steers):
-    """The steer (an instant) that cut this call, or None: the call's
-    connection was open at the steer (it started before it), and the client
-    closed that connection after the steer, before the response ended
-    (outcome unknown). No time window decides it (A-B3)."""
+def _open_at(call, at):
+    """Whether the call's connection was open at the instant `at`."""
+    if not call.get("start"):
+        return False
+    start = instant(call["start"])
+    if call.get("closed_at"):
+        end = instant(call["closed_at"])
+    elif isinstance(call.get("duration_ms"), (int, float)):
+        end = start + timedelta(milliseconds=call["duration_ms"])
+    else:
+        return start <= at
+    return start <= at < end
+
+
+def cut_by_steer(call, steers, *, conversations=None, calls=()):
+    """The steer that cut this call, or None. The call's connection was open
+    at the steer (it started before it), and the client closed that
+    connection after the steer, before the response ended (outcome
+    unknown); no time window decides it (A-B3). It also belongs to the
+    steered conversation (A2-B2): a steer names its conversations (the main
+    thread's harness thread ids); when the call names its own, they must
+    match; when it names none, it is settled only if it was the single call
+    open at the steer. A steer is an instant (UTC) or {"at", "conversations"}."""
     if call.get("outcome") != "unknown" or call.get("closed_by") != "client" or not call.get("start") or not call.get("closed_at"):
         return None
     start, closed = instant(call["start"]), instant(call["closed_at"])
-    return next((s for s in steers if start <= instant(s) < closed), None)
+    for s in steers:
+        at = s["at"] if isinstance(s, dict) else s
+        if not start <= instant(at) < closed:
+            continue
+        convs = set((s.get("conversations") if isinstance(s, dict) else None) or conversations or ())
+        if call.get("conversation") is not None and convs:
+            if call["conversation"] in convs:
+                return at
+            continue
+        if sum(_open_at(c, instant(at)) for c in calls) == 1:
+            return at
+    return None
 
 
 def settled_usage(snapshot, interrupts, steers=()):
@@ -70,7 +99,7 @@ def settled_usage(snapshot, interrupts, steers=()):
         end = start + timedelta(milliseconds=duration) if start is not None and isinstance(duration, (int, float)) else None
         window = next((w for w in interrupts if start is not None and end is not None
                        and start <= instant(w["end"]) and end >= instant(w["start"])), None)
-        steer = cut_by_steer(call, steers)
+        steer = cut_by_steer(call, steers, calls=calls)
         if steer is not None:
             window = {"steer": steer}
         if window is not None and call.get("outcome") == "unknown":

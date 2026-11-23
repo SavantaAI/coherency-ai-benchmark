@@ -598,6 +598,8 @@ class Episode:
         self._usage_steers: list[str] = []  # when each steer was sent (UTC)
         self._usage_snapshot: dict[str, Any] | None = None
         self._interrupted = False  # interrupt stopped something; the next hand-back is interrupted
+        self._credential_seen: set[Any] = set()  # gateway record ids already read for credential problems (A2-B1)
+        self.credential_reads: list[dict[str, Any]] = []
         self._last_interrupt = ""  # the receipt of the interrupt-then-queue path's interrupt
         self._force_refusal_queue = False  # test hook: refuse_secret takes the queued route
         self.awaiting_launch: str | None = None  # a handoff's continuation not yet sent (reset retries it)
@@ -963,7 +965,14 @@ class Episode:
             # A harness may cancel the model call it is receiving when a steer
             # arrives (Codex does, and asks again with the steer). The
             # gateway's close record decides which call (usage.cut_by_steer).
-            self._usage_steers.append(started)
+            self._usage_steers.append({"at": started, "conversations": sorted(self._native_thread_ids())})
+
+    def _native_thread_ids(self) -> set[str]:
+        """The harness's own ids for the main thread's conversation (T3's
+        attempts' `nativeThreadId`), from the latest read of the tree: the
+        conversation a steer goes to (A2-B2)."""
+        proj = (getattr(self, "_last_tree", None) or {}).get(self.thread_id) if self.thread_id else None
+        return {a["nativeThreadId"] for a in (proj or {}).get("attempts", []) if isinstance(a, dict) and a.get("nativeThreadId")}
 
     def _launch(self, s: Sent, at: float) -> dict[str, Any] | None:
         assert self.t3 is not None
@@ -1667,6 +1676,7 @@ class Episode:
                         self._unreadable_reason = str(seen["unreadable"][:2])
                 else:
                     tree, st = seen_tree, seen
+                    self._last_tree = seen_tree
                     self._unreadable_reads = 0
                     if st["requests"]:
                         self._idle_seen = None
@@ -1713,6 +1723,9 @@ class Episode:
                 res.errors = turns.run_errors(proj, rid)
         if res.unresolved:
             handed_back = False  # not final while a user-channel payload is unread
+        if handed_back:
+            # Whatever the runs' status, a credential record since the last look is fatal (A2-B1).
+            self._check_credential(fin)
         requests = st["requests"]
         non_blocking = st.get("non_blocking") or []
         # A question that does not block the agent is a mid-run output; it is
@@ -1913,6 +1926,39 @@ class Episode:
         out.sort(key=lambda u: _ts(u.get("completed_at") or u.get("at")))
         return out, unresolved, held_from
 
+
+    def _check_credential(self, at: float) -> None:
+        """A2-B1: the gateway's credential records, read at every hand-back
+        and at the episode's end, whatever the status of any run, over
+        everything since the last look. One record of a subscription login
+        expired, rejected or asked to refresh is fatal, with the renewal
+        hint. An API key route has none (it behaves as on main)."""
+        upstream, env = getattr(self, "upstream", None), getattr(self, "env", None)
+        if upstream is None or upstream.provider.credential == "api_key" or env is None or getattr(env, "site", None) is None or _left(at) <= 0:
+            return
+        seen = self.__dict__.setdefault("_credential_seen", set())
+        reads = self.__dict__.setdefault("credential_reads", [])
+        import shutil
+        import tempfile
+
+        d = Path(tempfile.mkdtemp())
+        try:
+            with docker_deadline(at):
+                got = self.env.site.copy_logs("gateway", d / "log", self._keys())
+            records = turns.load_gateway_log(got["dir"], deadline=at)
+        except (DockerError, turns.ScanDeadline) as exc:
+            reads.append({"utc": utc_now(), "read": False, "reason": f"{type(exc).__name__}: {exc}"[:200]})
+            return
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        new = [r for r in records if r.get("id") not in seen]
+        seen.update(r.get("id") for r in records)
+        spent = [r for r in new if turns.credential_refused(r)]
+        reads.append({"utc": utc_now(), "read": True, "records": len(new), "credential_problems": len(spent)})
+        if spent:
+            from gateway.credentials import RENEW_HINT
+
+            raise self._fail(f"the model API rejected the subscription login, or it has expired ({spent[0].get('credential_problem')}); {RENEW_HINT}")
 
     def _refusal(self, tree: dict[str, Any], proj: dict[str, Any], run: dict[str, Any], at: float) -> dict[str, Any]:
         """Refusal evidence from the gateway log, copied out of the gateway
@@ -2368,6 +2414,9 @@ class Episode:
         from .export import export
 
         from .export import ExportFailed
+
+        # The episode's end: the gateway's credential records once more (A2-B1).
+        self._check_credential(time.monotonic() + min(60.0, timeout_s))
 
         # One end instant: the caller's `end_utc`, else its own episode_end
         # event's, else the end mark's instant; each given one must agree

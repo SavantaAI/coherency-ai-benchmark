@@ -418,13 +418,31 @@ class Workspace:
             st = self.state(tid, run_id)
             if st["kind"] in until:
                 self.rec.event("wait done", thread_id=tid, run_id=run_id, kind=st["kind"], run_status=st["run_status"])
+                self.check_credential()
                 return st
             if st["kind"] == "finished" and "finished" not in until:
                 self.rec.event("wait ended early", thread_id=tid, run_id=run_id, kind=st["kind"], run_status=st["run_status"])
+                self.check_credential()
                 return st
             if time.time() > deadline:
                 raise TimeoutError(f"run {run_id} still {st['kind']}/{st['run_status']} after {timeout_s}s")
             time.sleep(poll_s)
+
+    def check_credential(self) -> None:
+        """A2-B1, as the episode driver does: at every hand-back, whatever
+        the run's status, a credential record since the last look blocks the
+        proof with the renewal hint."""
+        if self.key.kind != "chatgpt_auth":
+            return
+        seen = self.__dict__.setdefault("_credential_seen", set())
+        records = self.gateway_records()
+        spent = [r for r in records if r.get("id") not in seen and r.get("credential_problem")]
+        seen.update(r.get("id") for r in records)
+        if spent:
+            from gateway.credentials import RENEW_HINT
+
+            raise Blocked(f"the ChatGPT login was rejected or has expired; {RENEW_HINT}",
+                          {"gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]]})
 
     def require_completed(self, st: dict[str, Any], what: str) -> bool:
         """True if the run completed. Raises Blocked when the run did not complete
