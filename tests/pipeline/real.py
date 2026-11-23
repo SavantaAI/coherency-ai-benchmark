@@ -52,6 +52,14 @@ def check_reference(reference):
     return {(row["instance"], row["agent"]): row for row in runs if not row["script_variant"]}
 
 
+def episode_id(task_digest: str, script: dict, policy: dict) -> str:
+    """The opaque episode id: from the task, the script and the policy
+    alone. The harness and the model are left out, so the id says nothing
+    of either (B-V1)."""
+    identity = {"task": task_digest, "script": script, "policy": policy, "execution": "docker", "mode": "default", "poll_s": 5.0}
+    return "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def run_live(suite, reference, output, harness="pi"):
     suite, reference, output = (Path(path).resolve() for path in (suite, reference, output))
     references = check_reference(reference)
@@ -65,12 +73,7 @@ def run_live(suite, reference, output, harness="pi"):
         baseline = read(reference / references[(name, agent)]["score_file"])
         expected = read(instance / "scripted" / "info.json")["expected"][agent]
         assert baseline["task"]["sha256"] == task.digest, "live task differs from the offline instance"
-        identity = {
-            "task": task.digest, "script": read(script), "policy": read(policy),
-            "harness": harness, "execution": "docker", "mode": "default", "poll_s": 5.0,
-            "model": MODELS[harness],
-        }
-        opaque = "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
+        opaque = episode_id(task.digest, read(script), read(policy))
         config = RunConfig(
             episode_id=opaque, scorer_id=opaque, harness=harness, model=MODELS[harness],
             upstream=("scripted", script), mode="default", poll_s=5.0,

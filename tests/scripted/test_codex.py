@@ -301,6 +301,27 @@ def test_a_cell_yielded_by_a_steer_is_waited_on_and_the_steer_follows_its_result
     assert [b["type"] for m in msgs for b in m["content"]] == ["text", "tool_use", "tool_result", "text"]
 
 
+def test_a_cell_paused_past_its_yield_time_is_waited_on_until_it_ends(server):
+    """B-S4: a cell also yields with no steer, when it runs past the
+    program's 30 s yield time, and a wait can itself yield again. The front
+    waits on the same cell each time, with a fresh call id, and the engine
+    sees nothing until the cell ends."""
+    server.load({"version": 1, "handlers": [{"steps": [{"do": "bash", "command": "sleep 70; echo late", "timeout": None}], "final": "got {{last_output}}"}]})
+    c = Codex(server)
+    (call,) = c.user("go")
+    paused = "Script running with cell ID 3\nWall time 30.0 seconds\nOutput:\n"
+    c.input.append({"type": "custom_tool_call_output", "call_id": call["call_id"], "output": paused})
+    (w1,) = c.send()
+    c.input.append({"type": "function_call_output", "call_id": w1["call_id"], "output": [{"type": "input_text", "text": paused}]})
+    (w2,) = c.send()
+    assert [json.loads(w["arguments"])["cell_id"] for w in (w1, w2)] == ["3", "3"] and w1["call_id"] != w2["call_id"]
+    assert len(server.app.episode.nodes) == 1
+    c.input.append({"type": "function_call_output", "call_id": w2["call_id"],
+                    "output": [{"type": "input_text", "text": "Script completed\nWall time 10.0 seconds\nOutput:\n"}, {"type": "input_text", "text": "late\n"}]})
+    (done,) = c.send()
+    assert done["content"][0]["text"] == "got late\n"
+
+
 def test_a_turn_t3_starts_with_its_own_notice_gets_an_empty_reply(server):
     server.load({"version": 1, "handlers": [{"steps": [], "final": "ok"}]})
     c = Codex(server)

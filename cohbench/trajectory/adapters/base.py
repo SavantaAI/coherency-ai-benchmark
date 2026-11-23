@@ -29,6 +29,9 @@ class NativeSession:
     calls: dict[str, dict[str, Any]] = field(default_factory=dict)  # call id -> {"name", "args", "order"}
     results: dict[str, dict[str, Any]] = field(default_factory=dict)  # call id -> {"text", "is_error"}
     synthetic_ids: set[str] = field(default_factory=set)  # assistant entries the harness made up (not the model)
+    # Native item id -> the model's call that ran it, for a harness whose one
+    # call runs several items (Codex's `exec` program); see Profile.merge_calls.
+    programs: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -122,6 +125,12 @@ class Profile:
 
     def clean_output(self, tool: str, text: str | None) -> Cleaned:
         return Cleaned(text)
+
+    def merge_calls(self, items: list[dict[str, Any]], sessions: list[NativeSession]) -> list[dict[str, Any]]:
+        """A thread's items with the items of one model call made one item,
+        for a harness whose single call runs several of T3's items. Most
+        harnesses: unchanged."""
+        return items
 
     # -- native sessions ---------------------------------------------------
 

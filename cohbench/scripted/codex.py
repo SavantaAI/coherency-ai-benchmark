@@ -64,8 +64,10 @@ _CONTEXT_PREFIXES = ("<environment_context>", "# AGENTS.md instructions", "<user
                      "Background command completed", "Subagent completed:", "Subagent failed:", "Subagent cancelled:")
 _INSTRUCTIONS = ("# AGENTS.md instructions", "<user_instructions>")
 _EXEC_HEADER = re.compile(r"\AScript (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n?")
-# Codex yields a running `exec` cell when user input arrives (a steer): the
-# call's output then says only this, and `wait` on the cell gives the rest.
+# Codex yields a running `exec` cell when user input arrives (a steer) and
+# when the program runs past its yield time (30 s, the `@exec` line): the
+# output then says only this, and `wait` on the cell gives the rest, or
+# yields again after its own 30 s.
 _YIELDED = re.compile(r"\AScript running with cell ID (\S+)")
 WAIT_TOOL = "wait"
 _CALL_LINE = re.compile(r"^// ref: ([0-9a-f]+)$", re.M)

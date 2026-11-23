@@ -491,7 +491,9 @@ class _Builder:
         self.m["agents"].setdefault(agent, {"thread": thr.id, "source": thr.source})
         fill = self.crosscheck(thr, agent, seg.sessions)
         by_run: dict[str | None, list[dict[str, Any]]] = {}
-        for item in thr.items:
+        # One model call that ran several items is one item (Codex's `exec`
+        # program); the cross-check above compared T3's items one by one.
+        for item in self.p.merge_calls(thr.items, seg.sessions):
             by_run.setdefault(item.get("runId"), []).append(item)
         runs = list(thr.runs)
         known = {r["id"] for r in runs}
@@ -630,7 +632,7 @@ class _Builder:
             if title not in self.p.shell_titles:
                 self.unknown(item, agent, ts, turn, f"command item title {title!r} is not this profile's shell tool")
                 return None
-            ta = self.p.tool_args("shell", {"command": item.get("input")})
+            ta = item.get("_tool_args") or self.p.tool_args("shell", {"command": item.get("input")})
             self.tool_call(item, agent, ts, turn, ta, title, "harness", self.output_text(item, fill), exit_code=item.get("exitCode"))
         elif typ == "file_change":
             self.file_change(item, agent, ts, turn)
@@ -782,6 +784,11 @@ class _Builder:
             self.note(e, "output.text", None, key="decorations", removed=r, truncation=detail)
         nref = item.get("nativeItemRef") or {}
         self.m["calls"][e["_order"]] = {"item": item["id"], "native_id": nref.get("nativeId"), "native_name": native_name, "origin": origin}
+        if item.get("_program"):
+            # One program of several items: each item's own record, for audit.
+            self.m["calls"][e["_order"]]["program"] = item["_program"]
+            for iid in item["_program"]["items"]:
+                self.by_item.setdefault(iid, e)
         self.call_items.append((item, e))
         return e
 
@@ -1180,7 +1187,8 @@ class _Builder:
                 want = args.get("command") if i["type"] == "command_execution" else args
                 if i.get("input") != want:
                     find.append({"agent": agent, "item": i["id"], "finding": "tool input differs", "t3": _short(i.get("input")), "native": _short(want), "t3_output_omitted": bool(i.get("outputOmitted"))})
-                if result is None:
+                if result is None or not isinstance(result.get("text"), str):
+                    # Codex records no `aggregated_output` for a command cut short.
                     find.append({"agent": agent, "item": i["id"], "finding": "no native result for the call"})
                     continue
                 if "output" in i and not i.get("outputOmitted"):

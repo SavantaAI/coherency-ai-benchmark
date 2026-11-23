@@ -57,8 +57,11 @@ DECORATIONS: dict[str, str] = {
     "system reminder": r"<system-reminder>",
     "T3 transport suffix": r"… output truncated for transport\s*\Z",
     "T3 sender note": r"\A\[T3 Code:",
-    # Codex's code-mode tool result header, around the command's own output.
-    "codex exec header": r"\AScript completed\nWall time [\d.]+ seconds\nOutput:|\AChunk ID: [0-9a-f]+\nWall time: ",
+    # Codex's code-mode tool result header, around the command's own output:
+    # a program that completed, failed, or yielded its cell.
+    "codex exec header": r"\AScript (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:|\AScript running with cell ID \S+\nWall time [\d.]+ seconds|\AChunk ID: [0-9a-f]+\nWall time: ",
+    # Codex's session record cuts a long output in the middle with this line.
+    "codex persistence notice": r"\.\.\. command output truncated for persistence \.\.\.",
     "T3 role prefix": r"\AAct as the [^\n.]{1,60} sub-agent for this task\.",
 }
 

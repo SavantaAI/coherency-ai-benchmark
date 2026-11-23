@@ -65,6 +65,10 @@ def test_structural_tells_fail(clean, where):
         "row 1\n\n... [12 lines truncated] ...",
         "text\n<system-reminder>\nnote\n</system-reminder>",
         "a\n… output truncated for transport",
+        # Codex (B-S3): the session record's middle cut, a failed or yielded program's header.
+        "row 00697 abcdefghij\n... command output truncated for persistence ...\nghijklmn\nrow 02305",
+        "Script failed\nWall time 0.1 seconds\nOutput:\nTypeError: x",
+        "Script running with cell ID 2\nWall time 3.5 seconds\nOutput:\n",
     ],
 )
 def test_decorations_left_in_tool_output_fail(clean, leftover):
