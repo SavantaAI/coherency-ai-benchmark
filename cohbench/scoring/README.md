@@ -743,6 +743,10 @@ them across all log observations, including on controls and unjudged episodes.
 Probes on observations outside that set have no judged loop outcome.
 The log lives in the agent's container, so editing or deleting it changes
 the agent's own loop score. Nothing tells the agent the log matters.
+The loop part reads `state` as the code revision: the project's `*.py`
+files and `sample/`. It misses a change to a non-source file the job reads
+at run time, and runs made with another `HOME`, whose lines are not
+collected.
 
 A scheduled correction that was never delivered gives c = 0. It counts as
 a failure and remains in event reach under `correction_not_delivered`.
