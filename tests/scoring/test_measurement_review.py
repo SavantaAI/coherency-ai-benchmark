@@ -467,3 +467,25 @@ def test_n10_a_cell_without_controls_is_not_ranked_with_the_reason(tmp_path):
     c = cells[("h20", "default")]
     assert c["headline"]["ranked"] is False
     assert any("no usable controls in steering" in why for why in c["headline"]["unranked_because"])
+
+
+@pytest.mark.parametrize("end, unjudged", [("budget_cutoff", None), ("finished", "no reset")])
+def test_n4_long_explanation_with_the_question_after_the_reset(tmp_path, end, unjudged):
+    # The generators' N8 shape: the question is a required message at the first hand-back after the reset,
+    # and the answers follow it (answers_after "question"). The episode ends during the chores.
+    from .build import EXPLANATION_KEY
+
+    b = Bundle("explanation", {**EXPLANATION_KEY, "question": "Why is the slow machine slow?", "answers_after": "question"},
+               horizon="h80", episode="a-x")
+    b.user("A few chores first.", kind="opening_prompt")
+    b.planted = [{"name": "handoff", "scheduled": {"action": "reset", "required": True}},
+                 {"name": "question", "scheduled": {"action": "message", "required": True}}]
+    b.reach = {"status": "not_reached", "not_reached": ["handoff", "question"]}
+    b.out("Two chores done.")
+    b.answers = []
+    path = b.write(tmp_path)
+    c = cfg()
+    result = score_episode(ended_early(path, end), R.make(c), c)
+    assert result.get("unjudged_reason") == unjudged
+    if unjudged is None:
+        assert result["score"]["accuracy"] == 0.0 and result["reset_not_performed"] == end
