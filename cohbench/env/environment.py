@@ -39,6 +39,7 @@ from . import checks, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
                      needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
+from .placeholder import Login
 from .site import REPO_ROOT, Site, Upstream, start_site
 
 WORKSPACE = "/work/project"
@@ -154,6 +155,7 @@ class Environment:
         harness_paths: HarnessPaths = HarnessPaths(),
         workspace_path: str = WORKSPACE,
         key_guard: tuple[Path, ...] = (),
+        login: Login | None = None,
     ):
         if workspace_path != WORKSPACE:
             # The harness image's entrypoint starts T3 in /work/project.
@@ -162,6 +164,9 @@ class Environment:
             raise wsp.WorkspaceError("a workspace needs its manifest")
         self.images = images
         self.upstream = upstream
+        # The episode's placeholder login, for every container this
+        # environment boots (first boot, reset, probe copy; round 3, M5).
+        self.login = login if login is not None else Login.new()
         self.workspace_source = workspace
         self.manifest = manifest if isinstance(manifest, wsp.Manifest) else wsp.Manifest.load(manifest)
         self.out_dir = Path(out_dir).resolve()
@@ -302,7 +307,7 @@ class Environment:
             watcher_out = self.out_dir / "watcher" / f"segment-{number}"
             watcher_name = start_watcher(vol, watcher_out, self.watcher_spec, self.images.watcher, self.registry)
             self.names[watcher_name] = f"watcher, segment {number}"
-        c = start_harness(self.images.harness, self.site, vol, self.registry, workspace_path=self.workspace_path)
+        c = start_harness(self.images.harness, self.site, vol, self.registry, login=self.login, workspace_path=self.workspace_path)
         self.names[c.name] = f"harness container, segment {number}"
         seg = Segment(number, c, vol, watcher_name, watcher_out, utc_now())
         self.segments.append(seg)
@@ -666,7 +671,7 @@ class Environment:
             for role, name in copy.site.names.items():
                 self.names[name] = f"probe copy {n} {role.replace('_', ' ')}"
             stage = "container"
-            copy.container = start_harness(tag, copy.site, vol, reg, workspace_path=self.workspace_path)
+            copy.container = start_harness(tag, copy.site, vol, reg, login=self.login, workspace_path=self.workspace_path)
             self.names[copy.container.name] = f"probe copy {n} harness container"
             stage = "prepare"
             if self.prepare is not None:
@@ -923,7 +928,7 @@ class ProbeCopy:
 # ---------------------------------------------------------------------------
 
 
-def start_harness(image: str, site: Site, vol: str, registry: Registry, *, workspace_path: str = WORKSPACE) -> Container:
+def start_harness(image: str, site: Site, vol: str, registry: Registry, *, login: Login, workspace_path: str = WORKSPACE) -> Container:
     """Create the harness container on the site's agent network with the
     workspace volume at the project path, copy the CA in, then start it. No
     bind mounts. Any failure removes what was created."""
@@ -942,7 +947,7 @@ def start_harness(image: str, site: Site, vol: str, registry: Registry, *, works
         cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem))
         # A placeholder credential file (Codex's auth.json), owned by the
         # harness user, into a directory the image made for it.
-        for path, data in site.upstream.harness_files().items():
+        for path, data in site.upstream.harness_files(login).items():
             cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mode=0o600, uid=1000, gid=1000))
         run(["start", name], timeout=120)
         # Collection resolves the account home. Keep the tool's XDG override

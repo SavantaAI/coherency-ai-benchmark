@@ -48,6 +48,7 @@ from cohbench.env import Environment, HarnessPaths, Upstream, WatcherSpec, utc_n
 from cohbench.env.docker import Container, DockerError, KeyLeak, deadline as docker_deadline, no_deadline, write_scanned
 from cohbench.env.environment import WORKSPACE, HandoffFailed, MainNotResumed, ProbeUnavailable
 from cohbench.env.images import Images
+from cohbench.env.placeholder import Login
 
 from . import turns
 from .harness import DRIVER_REF_NAMESPACES, PI_DIALOG_EXTENSION_NAME, Harness, harness as get_harness, instruction_files
@@ -608,6 +609,10 @@ class Episode:
         self._usage_interrupts: list[dict[str, str]] = []
         self._usage_steers: list[str] = []  # when each steer was sent (UTC)
         self._usage_snapshot: dict[str, Any] | None = None
+        # The placeholder login is the episode's, made here once, so two
+        # episodes on one Upstream never share it and every container this
+        # episode boots gets the same one (round 3, M5).
+        self.login = Login.new()
         self._interrupted = False  # interrupt stopped something; the next hand-back is interrupted
         self._credential_seen: set[Any] = set()  # gateway record ids already read for credential problems (A2-B1)
         self.credential_reads: list[dict[str, Any]] = []
@@ -719,7 +724,7 @@ class Episode:
         self.env = Environment(
             self.images, self.upstream, workspace=self._workspace, manifest=self._manifest, out_dir=self.out_dir / "env", watcher=self._watcher,
             instruction=instruction, prepare=self._prepare, harness_paths=HarnessPaths(self.h.home_dirs, text_files), workspace_path=self.workspace_path,
-            key_guard=(self.out_dir,),
+            key_guard=(self.out_dir,), login=self.login,
         )
         self.env.start()
 

@@ -42,6 +42,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import checks
+from .placeholder import Login
 from .docker import (Container, DockerError, KeySource, KeyLeak, Registry, copy_bytes, copy_out, deadline_passed, cp_in, extract, key_hits, load_chatgpt_auth, one_file_tar,
                      opaque_name, placeholder_key, run, start_with_stdin, stop_attach)
 
@@ -129,11 +130,6 @@ class Upstream:
     # request (`admin import`), and the script that answers what comes next.
     seed_state: dict | None = None
     next_script: dict | str | None = None
-    # The episode's placeholder login (A2-V1): one secret and one instant per
-    # Upstream, which is per episode, so every container of the episode gets
-    # the same login and episodes differ. Never written anywhere.
-    placeholder_seed: bytes = field(default_factory=lambda: __import__("secrets").token_bytes(32), repr=False, compare=False)
-    placeholder_now: float = field(default_factory=time.time, repr=False, compare=False)
 
     @staticmethod
     def real(key_file: str | Path, provider: Provider = ANTHROPIC) -> "Upstream":
@@ -151,15 +147,17 @@ class Upstream:
         p = self.provider
         return [f"{p.key_env}={p.placeholder()}"] if p.key_env else []
 
-    def harness_files(self) -> dict[str, bytes]:
-        """Placeholder credential files for the harness container, by path."""
+    def harness_files(self, login: Login) -> dict[str, bytes]:
+        """Placeholder credential files for the harness container, by path:
+        the episode's placeholder login (`login`, which the episode owns and
+        hands to every boot; round 3, M5), never one of the upstream's own."""
         p = self.provider
         if p.credential != "chatgpt_auth" or p.auth_path is None:
             return {}
         key = self.key
         plan = key.info("plan_type") if key is not None else None
         return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, shape=key.info("shape") if key is not None else None,
-                                                      seed=self.placeholder_seed, now=self.placeholder_now)}
+                                                      seed=login.seed, now=login.now)}
 
     def __repr__(self) -> str:
         return f"Upstream({self.kind!r}, {self.provider.name!r})"

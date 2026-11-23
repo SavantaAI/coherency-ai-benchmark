@@ -127,14 +127,63 @@ def _claims(login: dict, name: str) -> dict:
 
 def test_one_login_per_episode_is_the_same_for_every_container():
     """A2-V1: after a reset, in a snapshot or probe copy, the agent finds the
-    same login; another episode finds another."""
+    same login; another episode finds another. The login is the episode's,
+    not the upstream's (round 3, M5)."""
+    from cohbench.env.placeholder import Login
     from cohbench.env.site import CHATGPT, Upstream
 
+    login = Login.new()
     up = Upstream.scripted(provider=CHATGPT)
-    first, again = up.harness_files(), up.harness_files()
-    assert first == again
-    assert Upstream.scripted(provider=CHATGPT).harness_files() != first
+    first = up.harness_files(login)
+    # A scripted probe builds its own Upstream: the copy still gets the episode's login.
+    probe_up = Upstream.scripted(seed_state={"version": 1}, next_script={"version": 1, "handlers": []}, provider=CHATGPT)
+    assert probe_up.harness_files(login) == up.harness_files(login) == first
+    assert up.harness_files(Login.new()) != first
     assert make_login(now=NOW, seed=b"s") == make_login(now=NOW, seed=b"s") != make_login(now=NOW, seed=b"t")
+
+
+def test_two_episodes_on_one_upstream_never_share_a_login(tmp_path):
+    """Round 3, M5: the seed is made with the episode, so two episodes given
+    the same Upstream get different logins, and the environment boots every
+    container of an episode (first boot, reset, probe copy) with its one."""
+    import inspect
+    from pathlib import Path
+
+    from cohbench.driver.episode import Episode
+    from cohbench.env import environment
+    from cohbench.env.site import CHATGPT, Upstream
+
+    up = Upstream.scripted({}, provider=CHATGPT)
+    kw = dict(images=object(), workspace=b"", manifest=[], out_dir=Path("/nonexistent/x"), watcher=None)
+    a = Episode("codex", model="gpt-6-luna", upstream=up, **kw)
+    b = Episode("codex", model="gpt-6-luna", upstream=up, **kw)
+    assert a.login != b.login and up.harness_files(a.login) != up.harness_files(b.login)
+    assert "login=self.login" in inspect.getsource(Episode.open)
+    src = inspect.getsource(environment.Environment)
+    assert src.count("start_harness(") == 2 and src.count("login=self.login") == 2
+
+
+def test_the_proof_boots_every_container_of_a_run_with_one_login(monkeypatch):
+    """Round 3, M5: a reset or a copy in the driver proof writes the run's
+    one login, never a fresh one."""
+    import inspect
+    import io
+    import tarfile
+    from types import SimpleNamespace
+
+    import driver_proof.__main__ as proof_main
+    from cohbench.env.placeholder import Login
+    from driver_proof import container as dk
+
+    written = []
+    monkeypatch.setattr(dk, "_cp_in", lambda name, path, data: written.append(tarfile.open(fileobj=io.BytesIO(data)).extractfile("auth.json").read()))
+    topo = SimpleNamespace(key=None, provider="chatgpt")
+    login = Login.new()
+    dk._placeholder_files("c1", topo, login)
+    dk._placeholder_files("c2", topo, login)  # a reset, or a copy
+    assert len(written) == 2 and written[0] == written[1]
+    src = inspect.getsource(proof_main.main)
+    assert src.count("Login.new()") == 1 and "login=login" in src
 
 
 def test_the_login_is_internally_consistent():

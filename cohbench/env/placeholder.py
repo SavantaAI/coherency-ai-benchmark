@@ -36,6 +36,7 @@ import re
 import secrets
 import time
 import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 ISSUER = "https://auth.openai.com"
@@ -299,6 +300,22 @@ def _decoded_text(text: str) -> str:
 def new_seed() -> bytes:
     """A per-episode secret for `make_login`: random, never the task seed."""
     return secrets.token_bytes(32)
+
+
+@dataclass(frozen=True)
+class Login:
+    """The episode's placeholder login: its secret and its instant (round 3,
+    M5). Made once with the episode (`Login.new()`) and handed to everything
+    that boots a container for it: the first boot, a reset, a probe copy on
+    a live or a scripted upstream. Two episodes never share one; the driver
+    proof makes one per run. Never written anywhere."""
+
+    seed: bytes = field(repr=False)
+    now: float
+
+    @staticmethod
+    def new() -> "Login":
+        return Login(new_seed(), time.time())
 
 
 def make_login(*, shape: dict | None = None, plan_type: str | None = None, now: float | None = None, seed: bytes | None = None) -> bytes:

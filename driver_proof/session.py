@@ -55,7 +55,9 @@ class Sent:
 class Workspace:
     """One harness container with its own gateway topology."""
 
-    def __init__(self, harness: Harness, image: str, key: dk.KeySource, rec: Recorder, label: str, gateway_image: str):
+    def __init__(self, harness: Harness, image: str, key: dk.KeySource, rec: Recorder, label: str, gateway_image: str, login=None):
+        # The run's placeholder login, one per proof run (round 3, M5).
+        self.login = login
         self.harness = harness
         self.image = image
         self.key = key
@@ -97,7 +99,7 @@ class Workspace:
         assert self.topo is not None
         tag = self.label + (f" {phase}" if phase else "")
         t0 = time.time()
-        self.c = dk.start_harness(image, self.topo, label=self.label, cleanup=self.registered, workspace_tar=workspace_tar)
+        self.c = dk.start_harness(image, self.topo, label=self.label, cleanup=self.registered, workspace_tar=workspace_tar, login=self.login)
         t_started = time.time()
         self.rec.facts.setdefault("docker_names", {}).setdefault(self.label, {})[f"harness_container{(' ' + phase) if phase else ''}"] = self.c.name
         self.rec.event("container started", container=self.c.name, image=image, phase=phase)

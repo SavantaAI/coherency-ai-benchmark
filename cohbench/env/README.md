@@ -153,10 +153,13 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
 
   The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
   `env/placeholder.py`) is an `auth.json` with the form of an ordinary
-  login, one per episode: `Upstream` holds a per-episode secret
-  (`placeholder_seed`, random, never the task seed, never written) and an
-  instant, and every container of the episode (after a reset, in a snapshot
-  copy, in a probe copy) gets the same login; another episode gets another.
+  login, one per episode: the episode owns it (round 3, M5). The driver's
+  `Episode` makes a `placeholder.Login` (a secret, random, never the task
+  seed, never written, and an instant) once, and hands it to the
+  `Environment`, which boots every container of the episode with it (the
+  first boot, after a reset, a snapshot copy, a probe copy on a live or a
+  scripted upstream; `Upstream.harness_files(login)`). Two episodes never
+  share one, even on one `Upstream`; the driver proof makes one per run.
   Its shape comes from the real login: the same fields, claims and value
   lengths (`placeholder.shape_of` keeps kinds and lengths, never a value),
   and only claim names on the known list (`KNOWN_CLAIMS`, those of the

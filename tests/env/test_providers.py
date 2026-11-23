@@ -92,15 +92,18 @@ def test_a_login_inside_the_repository_is_refused():
 
 
 def test_harness_env_and_files_per_provider(tmp_path):
+    from cohbench.env.placeholder import Login
+
+    ep_login = Login.new()
     api = Upstream.scripted()
-    assert [e.split("=", 1)[0] for e in api.harness_env()] == ["ANTHROPIC_API_KEY"] and api.harness_files() == {}
+    assert [e.split("=", 1)[0] for e in api.harness_env()] == ["ANTHROPIC_API_KEY"] and api.harness_files(ep_login) == {}
     sub = Upstream.scripted(provider=CHATGPT)
     assert sub.harness_env() == []
-    (path, data), = sub.harness_files().items()
+    (path, data), = sub.harness_files(ep_login).items()
     assert path == "/home/node/.codex/auth.json" and parse_chatgpt_auth(data.decode())[0] is not None
     login, _ = _login(tmp_path, exp=time.time() + 86400, plan="team")
     real = Upstream.real(login, provider=CHATGPT)
-    assert parse_chatgpt_auth(real.harness_files()[CHATGPT.auth_path].decode())[0].plan_type == "team"
+    assert parse_chatgpt_auth(real.harness_files(ep_login)[CHATGPT.auth_path].decode())[0].plan_type == "team"
     assert repr(real) == "Upstream('real', 'chatgpt')"
 
 

@@ -622,7 +622,7 @@ def _ca_tar(ca_file: Path) -> bytes:
     return buf.getvalue()
 
 
-def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: list[tuple[str, str]], workspace_tar: bytes | None = None) -> Container:
+def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: list[tuple[str, str]], workspace_tar: bytes | None = None, login=None) -> Container:
     """Create a harness container, copy files in, then start it. No bind mounts.
 
     On the topology's internal network: the CA certificate is copied in with
@@ -649,7 +649,7 @@ def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: lis
         run([*args, image])
         if topo is not None:
             _cp_in(name, str(Path(CA_PATH_IN_HARNESS).parent), _ca_tar(topo.ca_file))
-            _placeholder_files(name, topo)
+            _placeholder_files(name, topo, login)
         if workspace_tar is not None:
             # Staged in /tmp/.w; the entrypoint replaces /work/project with it
             # before T3 starts, so the image's own workspace does not merge in.
@@ -661,13 +661,16 @@ def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: lis
     return Container(name=name, image=image)
 
 
-def _placeholder_files(name: str, topo: Topology) -> None:
-    """A placeholder login file (Codex's auth.json), fresh for every
-    container, owned by the harness user, into a directory the image made."""
+def _placeholder_files(name: str, topo: Topology, login) -> None:
+    """A placeholder login file (Codex's auth.json), the proof run's one
+    login (`login`, made once per run; round 3, M5), owned by the harness
+    user, into a directory the image made."""
     from cohbench.env.site import Upstream
 
+    if login is None:
+        raise ValueError("a placeholder login needs the run's Login")
     up = Upstream("real", key=topo.key, provider=provider_of(topo.provider))
-    for path, data in up.harness_files().items():
+    for path, data in up.harness_files(login).items():
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
             info = tarfile.TarInfo(Path(path).name)

@@ -61,14 +61,14 @@ def collect_versions(ws: Workspace, images: dict[str, str], t3_version: str) -> 
     return versions
 
 
-def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, str], t3_version: str, run_dir: Path, run_id: str, seed: str, pin: str | None) -> dict:
+def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, str], t3_version: str, run_dir: Path, run_id: str, seed: str, pin: str | None, login=None) -> dict:
     harness = HARNESSES[harness_name]
     out_dir = (run_dir / harness_name).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     fixtures = Fixtures(seed)  # fresh per op: values depend only on the seed and the name
     rec = Recorder(harness=harness_name, op=op, out_dir=out_dir, key=key, fixtures=fixtures)
     rec.facts["run_id"] = run_id
-    ws = Workspace(harness, images["harness"], key, rec, label=harness_name, gateway_image=images["gateway"])
+    ws = Workspace(harness, images["harness"], key, rec, label=harness_name, gateway_image=images["gateway"], login=login)
     versions: dict = {"t3_requested": t3_version}
     try:
         try:
@@ -194,6 +194,10 @@ def main(argv: list[str] | None = None) -> int:
     run_dir = args.out / run_id
     run_dir.mkdir(parents=True)
     seed = args.seed or secrets.token_hex(8)
+    # One placeholder login for the whole run, every container of it (round 3, M5).
+    from cohbench.env.placeholder import Login
+
+    login = Login.new()
     gateway_tag = f"{dk.GATEWAY_REPO}:{run_id.lower()}"
     manifest = {
         "run_id": run_id,
@@ -225,10 +229,10 @@ def main(argv: list[str] | None = None) -> int:
         for name in harnesses:
             img = {"base": images[name]["base_id"], "harness": images[name]["harness_id"], "gateway": gateway_id}
             for op in ops:
-                manifest["results"].append(run_op(name, op, key=keys[HARNESSES[name].provider], images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin))
+                manifest["results"].append(run_op(name, op, key=keys[HARNESSES[name].provider], images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin, login=login))
                 (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
                 cause = (manifest["results"][-1].get("blocked") or {}).get("cause") or ""
-                if "ChatGPT login" in cause:
+                if "ChatGPT login" in cause or "subscription login" in cause:
                     # Every later call would be refused the same way.
                     print(f"driver_proof: {cause}; the remaining {name} operations are not run", file=sys.stderr)
                     break

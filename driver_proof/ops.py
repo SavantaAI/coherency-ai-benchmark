@@ -1620,7 +1620,7 @@ def _busy_variant(ws: Workspace, rec: Recorder, tid: str, word: str, seed_native
         if not _image_checks(rec, img, ws.key, tag, cleanup):
             result["outcome"] = "image key check failed or was incomplete; no copy started"
             return result
-        cp = Workspace(ws.harness, ws.image, ws.key, rec, label=f"copy-{tag}", gateway_image=ws.gateway_image)
+        cp = Workspace(ws.harness, ws.image, ws.key, rec, label=f"copy-{tag}", gateway_image=ws.gateway_image, login=ws.login)
         copies.append(cp)
         cp.start(from_image=img, add_project=False)
         time.sleep(3)
@@ -1748,7 +1748,7 @@ def op_snapshot(ws: Workspace, rec: Recorder) -> None:
         rec.event("snapshot committed", image=img_a, variant="turn boundary")
         if not _image_checks(rec, img_a, ws.key, "idle", cleanup):
             raise dk.KeyLeak("snapshot image key check failed or was incomplete; no copy started")
-        copy_a = Workspace(ws.harness, ws.image, ws.key, rec, label="copy-idle", gateway_image=ws.gateway_image)
+        copy_a = Workspace(ws.harness, ws.image, ws.key, rec, label="copy-idle", gateway_image=ws.gateway_image, login=ws.login)
         copies.append(copy_a)
         copy_a.start(from_image=img_a, add_project=False)
         ask_c = _ask(copy_a, tid, P_ASK_COPY, "follow-up (copy)")
