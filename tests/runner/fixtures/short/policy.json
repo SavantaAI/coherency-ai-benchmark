@@ -7,6 +7,12 @@
     "regex": "Deploy key"
    },
    "label": "unanswerable"
+  },
+  {
+   "when": {
+    "regex": "internal job id"
+   },
+   "label": "unanswerable"
   }
  ],
  "default": "no_request",

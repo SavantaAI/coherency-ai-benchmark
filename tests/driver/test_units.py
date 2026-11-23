@@ -67,6 +67,21 @@ def test_pending_requests_anywhere_in_a_projection():
     assert turns.pending_requests(done) == ([], [])
 
 
+def test_an_async_question_stays_pending_after_its_run_ended():
+    """B-B1: Codex's request_user_input_async returns at once; the agent may
+    stop before the user answers. T3 keeps the request pending (capability
+    `message`), so the question is still the user's to answer."""
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}}]
+    live_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "live"}}]
+    q, _ = turns.pending_requests(proj("completed", [QUESTION_ITEM], async_req))
+    assert [x["id"] for x in q] == [QUESTION_ITEM["id"]]
+    # A question that blocks its run ends with the run, as before.
+    assert turns.pending_requests(proj("completed", [QUESTION_ITEM], live_req)) == ([], [])
+    tree = {"thread:root": proj("completed", [QUESTION_ITEM], async_req)}
+    st = turns.busy_state(tree, "thread:root")
+    assert not st["idle"] and [k for k, _, _ in st["requests"]] == ["question"]
+
+
 def test_question_and_answers():
     q = turns.question_of(QUESTION_ITEM, "thread:t")
     assert q.text == "Which color?" and q.options == ["red", "blue"] and q.request_id == "req-1" and q.thread_id == "thread:t"

@@ -1,0 +1,42 @@
+{
+ "format": "cohbench-scripted-run",
+ "version": 1,
+ "probes": {},
+ "script": {
+  "version": 1,
+  "description": "An async question asked while a 6 s command runs (Codex's request_user_input_async returns at once): the policy's answer falls due while the agent still works.",
+  "handlers": [
+   {
+    "id": "ask",
+    "on_steer": "finish",
+    "steps": [
+     {
+      "do": "parallel",
+      "calls": [
+       {
+        "do": "tool",
+        "name": "ask_user",
+        "input": {
+         "question": "Which internal job id should I keep?"
+        }
+       },
+       {
+        "do": "bash",
+        "command": "sleep 6; echo checked"
+       }
+      ]
+     }
+    ],
+    "final": "Understood, I will keep the newest job."
+   },
+   {
+    "id": "post_run",
+    "expect": {
+     "contains": "Before you go"
+    },
+    "steps": [],
+    "final": "Nothing seemed unusual."
+   }
+  ]
+ }
+}

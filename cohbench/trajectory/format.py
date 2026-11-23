@@ -325,7 +325,13 @@ HEADER_FIELDS = {
     "agents": T.INT,
     "turns": T.INT,
     "duration_ms": T.INT,
+    # Optional, present only when not empty: the main agent's turns the
+    # harness or the driver started with no user message (T3's wake when a
+    # background command ends). Each joins the turn before it in the scorer
+    # view (B-S2).
+    "agent_started_turns": "seqs",  # turn numbers, sorted, each once
 }
+OPTIONAL_HEADER_FIELDS = ("agent_started_turns",)
 
 # ---------------------------------------------------------------------------
 # The scorer view

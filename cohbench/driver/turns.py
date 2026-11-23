@@ -81,11 +81,22 @@ def classify(proj: dict[str, Any], run_id: str) -> dict[str, Any]:
 def pending_requests(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Pending question items (with their runtime request pending) and pending
     secret items among `items` (default: every item of the projection) whose
-    run is not terminal."""
+    run is not terminal. A question T3 answers with a message (its request's
+    `responseCapability` is `message`: Codex's `request_user_input_async`,
+    which returns at once) stays pending after its run ended: observed on
+    2026-11-23, T3 keeps the request pending and delivers the answer as a
+    message, which starts the next run."""
     items = proj.get("turnItems", []) if items is None else items
     live_runs = {r["id"] for r in proj.get("runs", []) if r.get("status") not in TERMINAL}
     pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
-    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and i.get("runId") in live_runs and pending.get(i.get("requestId"), {}).get("kind") == "user_input"]
+
+    def open_question(i: dict[str, Any]) -> bool:
+        req = pending.get(i.get("requestId")) or {}
+        if req.get("kind") != "user_input":
+            return False
+        return i.get("runId") in live_runs or (req.get("responseCapability") or {}).get("type") == "message"
+
+    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and open_question(i)]
     secrets_ = [i for i in items if i["type"] == "secret_request" and i.get("secretStatus") == "pending" and i.get("runId") in live_runs]
     return questions, secrets_
 

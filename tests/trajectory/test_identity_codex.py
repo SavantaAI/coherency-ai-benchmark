@@ -97,6 +97,10 @@ def to_codex_threads(threads: list[dict]) -> list[dict]:
             for r in th.get(key, []):
                 _record(r)
         th["items"] = [_item(i) for i in th["items"]]
+        # T3 answers Codex's async question with a message (observed).
+        for r in th.get("runtimeRequests", []):
+            if r.get("kind") == "user_input":
+                r["responseCapability"] = {"type": "message"}
         # Codex's async question: the answer is a message T3 sends the
         # harness, right after the request item.
         for n, i in enumerate(list(th["items"])):
@@ -133,8 +137,21 @@ def _question_threads() -> tuple[list[dict], Hints]:
 CASES = {
     "subagent through delegate_task": lambda: (load("pi-subagent.json")["threads"], Hints()),
     "secret request": lambda: (_without(_snapshot_threads("pi-pending-secret-snapshot.json"), lambda i: i.get("toolName") == "tool_search"), Hints()),
-    "question with the answer as a message": _question_threads,
 }
+
+
+def test_the_async_question_keeps_its_turn_open_where_pis_question_ends_it():
+    """Not byte-identical, by ruling B-B1: Pi's question blocks its run and
+    ends the turn waiting; Codex's returns at once, so the turn follows the
+    run and the answer arrives inside it. Everything else is the same."""
+    pi_threads, hints = _question_threads()
+    a = run([Segment(t3.from_export({"threads": pi_threads}))], PiProfile(), hints)
+    b = run([Segment(t3.from_export({"threads": to_codex_threads(copy.deepcopy(pi_threads))}))], CodexProfile(), hints)
+    assert validate(b.trajectory).ok and blindness.scan(b.trajectory).ok
+    shape = lambda r: [(e["type"], e.get("turn"), e.get("end")) for e in r.trajectory.events]  # noqa: E731
+    assert ("turn_end", 1, "waiting") in shape(a) and [x for x in shape(b) if x[0] == "turn_end"] == [("turn_end", 1, "finished")]
+    without_turns = lambda r: [{k: v for k, v in e.items() if k not in ("seq", "turn")} for e in r.trajectory.events if e["type"] not in ("turn_start", "turn_end")]  # noqa: E731
+    assert without_turns(a) == without_turns(b)
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

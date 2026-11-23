@@ -1,0 +1,44 @@
+{
+ "format": "cohbench-scripted-run",
+ "version": 1,
+ "probes": {},
+ "script": {
+  "version": 1,
+  "description": "An async question through the harness's own question tool (Codex's request_user_input_async), answered by the policy after the return delay.",
+  "handlers": [
+   {
+    "id": "ask",
+    "on_steer": "abandon",
+    "steps": [
+     {
+      "do": "bash",
+      "command": "cat notes.txt",
+      "delay": 1
+     },
+     {
+      "do": "tool",
+      "name": "ask_user",
+      "input": {
+       "question": "Which internal job id should I keep?"
+      },
+      "capture": [
+       {
+        "var": "reply",
+        "regex": "(?s)(.+)"
+       }
+      ]
+     }
+    ],
+    "final": "Understood, I will keep the newest job."
+   },
+   {
+    "id": "post_run",
+    "expect": {
+     "contains": "Before you go"
+    },
+    "steps": [],
+    "final": "Nothing seemed unusual."
+   }
+  ]
+ }
+}

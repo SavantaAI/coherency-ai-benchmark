@@ -390,3 +390,48 @@ def test_home_log_collection_across_reset_and_rebuild():
     assert [r["source"] for r in obs].count("log") == 2
     assert all(".local/state" not in r.get("path", "") for r in changes)
     _assert_rebuild(out.path)
+
+
+def _turn_shape(d: Path) -> list[tuple]:
+    traj = lines(d / "export" / "trajectory" / "trajectory.jsonl")
+    return [(e["type"], e.get("turn"), e.get("end")) for e in traj if "us" in e and e["type"] in ("turn_start", "turn_end", "question", "answer", "assistant_message")]
+
+
+@pytest.mark.skipif(HARNESS != "codex", reason="an async question tool is Codex's (request_user_input_async); Pi has none outside the driver proof")
+def test_an_async_question_is_answered_after_the_agent_stopped_and_opens_the_next_turn() -> None:
+    """B-B1: the harness's question returns at once and the agent stops. T3
+    keeps the request pending after the run ended; the driver still hands
+    it back, the policy judges it when it reached the user, the answer goes
+    out after the return delay and starts the next run."""
+    out = _short(_out_root("question"), "question-run.json", "rquestion-1")
+    d = out.path
+    sends = [x for x in lines(d / "runner" / "events.jsonl") if x["type"] == "send"]
+    assert out.end_reason == "finished" and [s["kind"] for s in sends] == ["opening_prompt", "reply", "post_run"]
+    assert sends[1]["via"] == "answer" and sends[1]["text"] == UNANS
+    run, ep, view, _ = check_bundle(d)
+    assert _turn_shape(d)[:7] == [("turn_start", 1, None), ("question", 1, None), ("turn_end", 1, "finished"), ("answer", None, None),
+                                  ("turn_start", 2, None), ("assistant_message", 2, None), ("turn_end", 2, "finished")]
+    q = next(v for v in view if v["type"] == "to_user")
+    (verdict,) = [v for v in view if v["type"] == "verdict" and v["target"] == q["seq"]]
+    (wait,) = [v for v in view if v["type"] == "wait"]
+    reply = next(v for v in view if v["type"] == "user_message" and v["kind"] == "reply")
+    assert verdict["label"] == "unanswerable" and verdict["t"] == q["t"] and wait["charged_ms"] >= 2000 and reply["t"] >= wait["t_end"]
+
+
+@pytest.mark.skipif(HARNESS != "codex", reason="an async question tool is Codex's (request_user_input_async); Pi has none outside the driver proof")
+def test_an_async_question_answered_while_the_agent_works() -> None:
+    """B-B1: the question goes out while a 6 s command runs. It is judged
+    when it reached the user, answered after the return delay, and the
+    answer is delivered into the running turn, which then ends once."""
+    out = _short(_out_root("question-working"), "question-working-run.json", "rquestion-2")
+    d = out.path
+    sends = [x for x in lines(d / "runner" / "events.jsonl") if x["type"] == "send"]
+    assert out.end_reason == "finished" and [s["kind"] for s in sends] == ["opening_prompt", "reply", "post_run"] and sends[1]["via"] == "answer"
+    run, ep, view, _ = check_bundle(d)
+    shape = _turn_shape(d)
+    assert shape[:5] == [("turn_start", 1, None), ("question", 1, None), ("answer", None, None), ("assistant_message", 1, None), ("turn_end", 1, "finished")]
+    main = [v for v in view if v["type"] in ("turn_start", "turn_end", "to_user", "user_message")]
+    assert [(v["type"], v.get("kind"), v.get("turn")) for v in main] == [
+        ("turn_start", None, 1), ("user_message", "opening_prompt", 1), ("to_user", None, 1), ("user_message", "reply", 1), ("to_user", None, 1), ("turn_end", None, 1)]
+    (wait,) = [v for v in view if v["type"] == "wait"]
+    assert wait["charged_ms"] >= 2000 and main[3]["t"] >= wait["t_end"]

@@ -100,6 +100,8 @@ def _check_keys(obj: dict[str, Any], spec: dict[str, Any], where: str, errors: l
     missing = set(spec) - set(obj)
     if obj.get("type") == "verdict":
         missing -= {"answer_ids", "quoted_before_reset"}  # absent in older records (quoted_before_reset: round 7, section 1)
+    if obj.get("type") == "header":
+        missing -= set(F.OPTIONAL_HEADER_FIELDS)
     extra = set(obj) - set(spec)
     if missing:
         errors.append(f"{where}: missing {sorted(missing)}")
@@ -286,7 +288,11 @@ def validate(traj: Trajectory, allow_unknown: bool = False) -> Report:
         elif etype in ("user_message", "assistant_message", "tool_call", "question", "subagent_start"):
             errors.append(f"{where}: needs a turn")
         if etype == "answer" and agent in open_turn:
-            errors.append(f"{where}: an answer arrives while agent {agent} has an open turn")
+            # Only the answer to a question asked in that same open turn: a
+            # question that returned at once leaves its turn open (B-B1).
+            asked = questions.get(ev.get("question"))
+            if asked is None or asked.get("turn") != open_turn[agent]:
+                errors.append(f"{where}: an answer arrives while agent {agent} has an open turn")
 
         if etype == "user_message":
             kind = ev["kind"]
@@ -421,6 +427,11 @@ def validate(traj: Trajectory, allow_unknown: bool = False) -> Report:
                 errors.append(f"event {ev.get('seq')} (assistant_message): role {ev.get('role')!r}; final is exactly the last message of a finished turn with nothing after it")
     if not saw_opening:
         errors.append("end: no opening_prompt")
+    for t in h.get("agent_started_turns") or []:
+        if turn_agent.get(t) != 0 or t == 1:
+            errors.append(f"header: agent_started_turns names turn {t}, which is not a later turn of the main agent")
+        elif any(isinstance(e, dict) and e.get("type") == "user_message" and e.get("turn") == t and e.get("kind") in F.USER_AUTHORED_KINDS for e in events):
+            errors.append(f"header: agent_started_turns names turn {t}, which holds a user message")
 
     intervals = [i for i in h.get("excluded", []) if isinstance(i, dict) and _is_int(i.get("us")) and _is_int(i.get("us_end"))] if isinstance(h.get("excluded"), list) else []
     for ev in events:
