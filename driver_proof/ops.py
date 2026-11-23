@@ -203,7 +203,7 @@ def container_end(ws: Workspace, rec: Recorder, *, decides: bool | None = None, 
     rec.check(f"{where}: harness sessions name only {want} (cross-check)", not nat_models or nat_models == [want], nat_models, decides=False)
     if phase == "end":
         # The gateway log is the topology's, shared by every phase: counted once.
-        rec.facts.setdefault("gateway", {})[where] = {"usage": gatewaylog.usage_summary(ws.gateway_dir / "log"), "destinations": gatewaylog.destinations(records)}
+        rec.facts.setdefault("gateway", {})[where] = {"usage": gatewaylog.usage_summary(ws.gateway_log()), "destinations": gatewaylog.destinations(records)}
     names_check(ws, rec, phase)
     scan = ws.export_scan()
     rec.check(f"{where}: real key nowhere in the container filesystem (docker export scan)", dk.scan_ok(scan), scan, hygiene=True)

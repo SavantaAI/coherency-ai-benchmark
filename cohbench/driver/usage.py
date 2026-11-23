@@ -20,8 +20,8 @@ READ_USAGE = '''
 import json
 from pathlib import Path
 from gateway.summary import calls, read_log
-path = Path("/var/log/gateway/requests.jsonl")
-print(json.dumps(calls(read_log(path) if path.exists() else [])))
+path, starts = Path("/var/log/gateway/requests.jsonl"), Path("/var/log/gateway/starts.jsonl")
+print(json.dumps(calls(read_log(path) if path.exists() else [], read_log(starts) if starts.exists() else None)))
 '''
 
 
@@ -47,8 +47,8 @@ def exported_calls(log_dir):
         sys.path.insert(0, str(REPO_ROOT))
     from gateway.summary import calls, read_log
 
-    path = Path(log_dir) / "requests.jsonl"
-    return calls(read_log(str(path)) if path.exists() else [])
+    path, starts = Path(log_dir) / "requests.jsonl", Path(log_dir) / "starts.jsonl"
+    return calls(read_log(str(path)) if path.exists() else [], read_log(str(starts)) if starts.exists() else None)
 
 
 def instant(value):
@@ -69,15 +69,31 @@ def _open_at(call, at):
     return start <= at < end
 
 
-def cut_by_steer(call, steers, *, conversations=None, calls=()):
-    """The steer that cut this call, or None. The call's connection was open
-    at the steer (it started before it), and the client closed that
-    connection after the steer, before the response ended (outcome
-    unknown); no time window decides it (A-B3). It also belongs to the
-    steered conversation (A2-B2): a steer names its conversations (the main
-    thread's harness thread ids); when the call names its own, they must
-    match; when it names none, it is settled only if it was the single call
-    open at the steer. A steer is an instant (UTC) or {"at", "conversations"}."""
+def open_in_log(starts, calls, at):
+    """How many calls the gateway's log shows open at the instant `at`: a
+    start row at or before it whose call had not ended by then, a call with
+    no end row yet included (round 3, M3)."""
+    ended = {c.get("id"): c for c in calls}
+    n = 0
+    for s in starts:
+        if not s.get("time") or instant(s["time"]) > at:
+            continue
+        c = ended.get(s.get("id"))
+        n += c is None or _open_at(c, at)
+    return n
+
+
+def cut_by_steer(call, steers, *, conversations=None, calls=(), starts=None):
+    """The steer that cut this call, or None, on positive evidence only
+    (round 3, M3). The call's connection was open at the steer (it started
+    before it), and the client closed that connection after the steer,
+    before the response ended (outcome unknown); no time window decides it
+    (A-B3). It also belongs to the steered conversation (A2-B2): a call that
+    names a conversation is settled only when the steer's conversations
+    (the main thread's harness thread ids) are known and hold it. A call
+    that names none is settled only when the gateway's start rows
+    (`starts`) show it was the single call open at the steer; with no start
+    rows, never. A steer is an instant (UTC) or {"at", "conversations"}."""
     if call.get("outcome") != "unknown" or call.get("closed_by") != "client" or not call.get("start") or not call.get("closed_at"):
         return None
     start, closed = instant(call["start"]), instant(call["closed_at"])
@@ -86,11 +102,11 @@ def cut_by_steer(call, steers, *, conversations=None, calls=()):
         if not start <= instant(at) < closed:
             continue
         convs = set((s.get("conversations") if isinstance(s, dict) else None) or conversations or ())
-        if call.get("conversation") is not None and convs:
+        if call.get("conversation") is not None:
             if call["conversation"] in convs:
                 return at
             continue
-        if sum(_open_at(c, instant(at)) for c in calls) == 1:
+        if starts is not None and open_in_log(starts, calls, instant(at)) == 1:
             return at
     return None
 
@@ -114,7 +130,7 @@ def settled_usage(snapshot, interrupts, steers=()):
         end = start + timedelta(milliseconds=duration) if start is not None and isinstance(duration, (int, float)) else None
         window = next((w for w in interrupts if start is not None and end is not None
                        and start <= instant(w["end"]) and end >= instant(w["start"])), None)
-        steer = cut_by_steer(call, steers, calls=calls)
+        steer = cut_by_steer(call, steers, calls=calls, starts=snapshot.get("starts"))
         if steer is not None:
             window = {"steer": steer}
         if window is not None and call.get("outcome") == "unknown":

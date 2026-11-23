@@ -76,6 +76,8 @@ class Workspace:
         self.registered: list[tuple[str, str]] = []
         self.restarted: list[tuple[subprocess.Popen, list[str]]] = []
         self.snaps: dict[str, dict[str, Any]] = {}
+        self._gw_root: Path | None = None  # the last copy of the gateway's log (gateway_log)
+        self._gw_copy: Path | None = None
 
     @property
     def gateway_dir(self) -> Path:
@@ -224,9 +226,53 @@ class Workspace:
                     self.registered = []
                     self.topo = None
                     self.c = None
+            if self._gw_root is not None:
+                import shutil
+
+                shutil.rmtree(self._gw_root, ignore_errors=True)
+                self._gw_root = self._gw_copy = None
+
+    def gateway_log(self) -> Path:
+        """The gateway's log directory read as the episode code reads it
+        (cohbench/env/site.py `copy_logs`; round 3, M2): copied out of the
+        gateway container through Docker, scanned for the key, and unpacked
+        into a private directory, since the host may not read the bind
+        mount's files (they are the gateway user's, owner-only on a native
+        Linux host). A copy that fails is retried, then the proof is blocked:
+        a log not read never passes (M1). Once the gateway is gone, its last
+        copy."""
+        import shutil
+        import tempfile
+
+        from cohbench.env.docker import copy_bytes, extract, key_hits
+
+        if self.topo is None:
+            if self._gw_copy is None:
+                raise Blocked("the gateway's log was never read", {"label": self.label})
+            return self._gw_copy
+        last = None
+        for attempt in range(3):
+            data, err = copy_bytes(self.topo.gateway.name, dk.GATEWAY_LOG, timeout=120)
+            if data is not None:
+                if key_hits(data, self.key):
+                    raise Blocked("the gateway's log held the key; nothing written", {"label": self.label})
+                fresh = Path(tempfile.mkdtemp(prefix=f"proof-gateway-{self.label}-"))
+                res = extract(data, fresh)
+                if res.get("ok"):
+                    if self._gw_root is not None:
+                        shutil.rmtree(self._gw_root, ignore_errors=True)
+                    self._gw_root = fresh
+                    inner = fresh / Path(dk.GATEWAY_LOG).name
+                    self._gw_copy = inner if inner.is_dir() else fresh
+                    return self._gw_copy
+                shutil.rmtree(fresh, ignore_errors=True)
+                err = res.get("error")
+            last = err
+            time.sleep(1.0)
+        raise Blocked("the gateway's log could not be read; whether the model API accepted the login is not known", {"label": self.label, "error": str(last)[:300]})
 
     def gateway_records(self) -> list[dict[str, Any]]:
-        return gatewaylog.load(self.gateway_dir / "log")
+        return gatewaylog.load(self.gateway_log())
 
     # ----- driving threads (WebSocket RPC) ---------------------------------
 
@@ -429,19 +475,20 @@ class Workspace:
             time.sleep(poll_s)
 
     def check_credential(self) -> None:
-        """A2-B1, as the episode driver does: at every hand-back, whatever
-        the run's status, a credential record since the last look blocks the
-        proof with the renewal hint."""
-        if self.key.kind != "chatgpt_auth":
-            return
+        """A2-B1, as the episode driver does: at every hand-back and at the
+        end of every operation (round 3, M1), whatever the run's status, a
+        credential record since the last look blocks the proof with the
+        episode code's message and renewal hint."""
+        if self.key.kind != "chatgpt_auth" or (self.topo is None and self._gw_copy is None):
+            return  # an API key route, or no gateway was ever started
+        from cohbench.driver import turns
+
         seen = self.__dict__.setdefault("_credential_seen", set())
         records = self.gateway_records()
-        spent = [r for r in records if r.get("id") not in seen and r.get("credential_problem")]
+        spent = [r for r in records if r.get("id") not in seen and turns.credential_refused(r)]
         seen.update(r.get("id") for r in records)
         if spent:
-            from gateway.credentials import RENEW_HINT
-
-            raise Blocked(f"the ChatGPT login was rejected or has expired; {RENEW_HINT}",
+            raise Blocked(turns.credential_message(spent),
                           {"gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]]})
 
     def require_completed(self, st: dict[str, Any], what: str) -> bool:
@@ -503,7 +550,7 @@ class Workspace:
             return {"refused": True, "run_terminal": True, "bound_requests": 0, "ambiguous_requests": 0, "unreadable_threads": [], "content_confirmed": 0,
                     "gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]],
                     "harness_native_errors": [], "t3_run_errors": self.run_errors(snap, run_id), "reason": "the login behind the gateway is spent"}
-        bound = gatewaylog.bind_to_run(self.gateway_dir / "log", records, run, others, texts)
+        bound = gatewaylog.bind_to_run(self.gateway_log(), records, run, others, texts)
         refused = gatewaylog.refusals(bound["bound"])
         terminal = run.get("status") in TERMINAL
         # An unreadable thread in the tree may hold a run that overlaps: no block.

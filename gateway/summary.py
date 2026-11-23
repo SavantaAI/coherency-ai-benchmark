@@ -151,11 +151,12 @@ def episode(records: Iterable[dict]) -> dict:
     return out
 
 
-def calls(records: Iterable[dict]) -> dict:
+def calls(records: Iterable[dict], starts: Iterable[dict] | None = None) -> dict:
     """The episode totals and one row per call, with what settling a call
-    the client cut needs (`closed_by`, `closed_at`, `conversation`). The
-    driver reads this from the running gateway and, after export, from the
-    exported log, so both readings agree."""
+    the client cut needs (`closed_by`, `closed_at`, `conversation`), and the
+    log's start rows (`starts`: `id`, `time`, `conversation`), None for a log
+    written before they existed. The driver reads this from the running
+    gateway and, after export, from the exported log, so both readings agree."""
     records = list(records)
     rows = []
     for record in records:
@@ -163,7 +164,8 @@ def calls(records: Iterable[dict]) -> dict:
         if one:
             rows.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"),
                          "conversation": record.get("conversation"), **one[0]})
-    return {"summary": episode(records), "calls": rows}
+    out = [{k: s.get(k) for k in ("id", "time", "conversation")} for s in starts if isinstance(s, dict)] if starts is not None else None
+    return {"summary": episode(records), "calls": rows, "starts": out}
 
 
 def read_log(path: str | Path) -> list[dict]:

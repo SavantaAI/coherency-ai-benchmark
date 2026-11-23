@@ -422,6 +422,14 @@ def credential_refused(rec: dict[str, Any]) -> bool:
     return rec.get("credential_problem") in CREDENTIAL_PROBLEMS
 
 
+def credential_message(spent: list[dict[str, Any]]) -> str:
+    """The one message for a spent subscription login, wherever it is found
+    (a hand-back, the episode's end, the exported log, a probe's gateway)."""
+    from gateway.credentials import RENEW_HINT
+
+    return f"the model API rejected the subscription login, or it has expired ({spent[0].get('credential_problem')}); {RENEW_HINT}"
+
+
 def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
     if rec is not None and credential_refused(rec):
         return True

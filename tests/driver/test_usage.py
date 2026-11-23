@@ -15,9 +15,11 @@ def call(name="cancelled", *, start="2026-11-22T12:00:30Z", duration_ms=6000, st
             **{k: tokens for k in TOKEN_FIELDS}}
 
 
-def snapshot(*calls):
+def snapshot(*calls, starts=None):
+    """A gateway reading; its start rows are the calls' own unless given."""
     bad = sum(c["usage_status"] != "complete" for c in calls)
-    return {"calls": list(calls), "summary": {"calls": len(calls), "calls_not_complete": bad,
+    starts = [{"id": c["id"], "time": c["start"], "conversation": c.get("conversation")} for c in calls] if starts is None else starts
+    return {"calls": list(calls), "starts": starts, "summary": {"calls": len(calls), "calls_not_complete": bad,
             "usage_status": "unavailable" if bad else "complete",
             **{k: sum(c[k] or 0 for c in calls) if any(c[k] is not None for c in calls) else None for k in TOKEN_FIELDS}}}
 
@@ -108,6 +110,26 @@ def test_without_conversation_ids_only_a_single_open_call_is_settled():
     assert [c["id"] for c in alone["runner_cancelled_calls"]] == ["one"]
     two = settled_usage(snapshot(cut("a"), cut("b")), [], [STEER_MAIN])
     assert two["runner_cancelled_calls"] == [] and two["calls_not_complete"] == 2
+
+
+def test_a_call_naming_a_conversation_is_settled_only_when_the_steered_ids_are_known_and_equal():
+    """Round 3, M3: the steer's conversations unknown (no native root id in
+    the driver's sample) settle no call that names one, even a single one."""
+    child = {**cut("child"), "conversation": "01a2-child"}
+    assert settled_usage(snapshot(child), [], [STEER])["runner_cancelled_calls"] == []
+    assert settled_usage(snapshot(child), [], [{"at": STEER, "conversations": []}])["runner_cancelled_calls"] == []
+
+
+def test_the_single_call_fallback_reads_open_calls_from_the_gateways_start_rows():
+    """Round 3, M3: a call naming no conversation is settled only when the
+    log shows exactly one call open at the steer. A call still running at
+    the reading (a start row and no end row) counts; with no start rows, an
+    older log, nothing is settled."""
+    one = cut("one")
+    running = {"id": "running", "time": "2026-11-22T12:00:31Z", "conversation": None}
+    assert settled_usage(snapshot(one), [], [STEER])["runner_cancelled_calls"][0]["id"] == "one"
+    assert settled_usage(snapshot(one, starts=[{"id": "one", "time": one["start"]}, running]), [], [STEER])["runner_cancelled_calls"] == []
+    assert settled_usage({**snapshot(one), "starts": None}, [], [STEER])["runner_cancelled_calls"] == []
 
 
 def test_the_gateway_records_the_conversation_a_request_names():

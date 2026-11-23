@@ -433,10 +433,14 @@ profile.
   steer) before the response ended, and the call belongs to the steered
   conversation (A2-B2): a steer names the main thread's harness thread ids
   (T3's `nativeThreadId`), the gateway records the thread id Codex sends
-  (`conversation`), and they must match; a call naming no conversation is
-  settled only if it was the single call open at the steer. No time window
-  decides it, and a call that started after the steer is never settled this
-  way. Otherwise the
+  (`conversation`), and they must match. Only positive evidence settles a
+  call (round 3, M3): one that names a conversation is settled only when the
+  steered conversation's ids are known and hold it, and one naming none
+  only when the gateway's start rows (`starts.jsonl`) show it was the single
+  call open at the steer, a call that had not ended yet counted. No time
+  window decides it, and a call that started after the steer is never
+  settled this way. After export, the settling reads the exported log
+  (round 3, M4), and `usage()` returns those totals. Otherwise the
   runner would end the episode for incomplete usage with a token limit set.
 
   The login is never refreshed. `Episode.open` refuses a login whose access

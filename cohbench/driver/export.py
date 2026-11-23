@@ -58,7 +58,8 @@ SHUTDOWN_MARK = "export"
 
 class ExportFailed(RuntimeError):
     """The export is unusable. `stage` is where it failed (quiesce, capture,
-    artifacts, watcher, trajectory, bundle, blindness) and `reasons` lists why."""
+    artifacts, credential, watcher, trajectory, bundle, blindness) and
+    `reasons` lists why."""
 
     def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
         super().__init__(f"export unusable ({stage}): " + "; ".join(reasons[:10]))
@@ -404,6 +405,7 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
             # Settling after export reads the exported log too (round 3, M4).
             env.final_calls = exported_calls(stage / "gateway")
             manifest["gateway_usage"] = env.final_usage
+            ep._check_exported_credential(stage / "gateway")
         if reasons:
             raise ExportFailed("artifacts", reasons)
 

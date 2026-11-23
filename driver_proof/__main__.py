@@ -82,6 +82,13 @@ def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, s
         except Exception as exc:  # recorded as a failed operation with the traceback
             rec.error = f"{type(exc).__name__}: {exc}"
             rec.save_text("error-traceback.txt", traceback.format_exc())
+        if not rec.blocked:
+            # The gateway's credential records once more at the operation's
+            # end, whatever happened in it (round 3, M1).
+            try:
+                ws.check_credential()
+            except Blocked as exc:
+                rec.block(exc.cause, exc.detail)
         try:
             container_end(ws, rec)
         except Exception as exc:

@@ -852,6 +852,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
         """Kept for anything in the base class that still calls it."""
         self._refuse(code, "malformed_request")
 
+    def _log_start(self, conv: str | None) -> None:
+        """The call's start row (starts.jsonl), at the time its request line has."""
+        try:
+            self.server.request_log.write_start({"time": self._start_wall, "id": self._request_id, **({"conversation": conv} if conv is not None else {})})
+        except Exception as exc:  # noqa: BLE001
+            print(f"gateway: cannot write start log: {exc.__class__.__name__}", file=sys.stderr)
+
     def _log(self, fields: dict) -> None:
         if self._deferred is not None:
             # Inside _forward: written after the meta file, so a reader that
@@ -1212,6 +1219,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 # From here the upstream may generate output, so a lost
                 # response has an unknown outcome rather than none.
                 record["upstream_sent"] = True
+                self._log_start(conv)
                 conn.endheaders(body if framing != "none" else None)
                 del body
                 held.set(0)  # the request buffer is gone; the budget goes to the response
