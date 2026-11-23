@@ -5,6 +5,7 @@
 !gateway/__main__.py
 !gateway/config.py
 !gateway/config.json
+!gateway/credentials.py
 !gateway/proxy.py
 !gateway/records.py
 !gateway/screen.py

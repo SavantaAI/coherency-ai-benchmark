@@ -12,26 +12,43 @@ gateway's way up:
   gateway, since a route is active only when its key file exists. The route
   points at `http://<server>:8080` with `insecure_allow_http_upstream`.
 
-Both present the same thing to the harness container: `api.anthropic.com`
-resolving to the gateway, which answers TLS for it with a CA made at start.
-The main run and every probe copy get their own site.
+Both present the same thing to the harness container: the provider's API
+host (`api.anthropic.com`, or `chatgpt.com` for Codex on a ChatGPT
+subscription) resolving to the gateway, which answers TLS for it with a CA
+made at start. A provider's blocked hosts (its token refresh endpoint)
+resolve to the gateway too, which refuses every request to them. The main
+run and every probe copy get their own site.
+
+Credentials. An API key provider puts a random placeholder key in an
+environment variable. The ChatGPT provider puts a placeholder `auth.json` in
+the Codex home instead (`placeholder_chatgpt_auth`): every token, the account
+id and the user id in it are random, and only the plan type and the access
+token's expiry are copied from the real login, so Codex starts and behaves as
+it would on that plan. The gateway sends the real access token and account
+id upstream.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
+import secrets
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import checks
-from .docker import Container, DockerError, KeySource, KeyLeak, Registry, copy_bytes, copy_out, deadline_passed, cp_in, extract, key_hits, one_file_tar, opaque_name, placeholder_key, run
+from .docker import (Container, DockerError, KeySource, KeyLeak, Registry, copy_bytes, copy_out, deadline_passed, cp_in, extract, key_hits, load_chatgpt_auth, one_file_tar,
+                     opaque_name, placeholder_key, run)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_CA = "/run/gateway-tls/local-ca.crt"
 GATEWAY_KEY = "/run/secrets/anthropic_key"
+GATEWAY_AUTH = "/run/secrets/chatgpt_auth"
 GATEWAY_UID = 10001  # the gateway image's user (docker/gateway/Dockerfile)
 GATEWAY_LOG = "/var/log/gateway"
 SCRIPTED_LOG = "/var/log/scripted"
@@ -44,18 +61,94 @@ class Provider:
     name: str  # the gateway route (gateway/config.json)
     api_host: str  # the name the harness resolves to the gateway
     upstream_url: str
-    key_env: str  # the placeholder credential's variable in the harness container
-    key_prefix: str
+    key_env: str | None  # the placeholder credential's variable in the harness container
+    key_prefix: str = ""
     key_length: int = 93
     key_suffix: str = "AA"
+    # "api_key" (a key file; a placeholder key in `key_env`) or
+    # "chatgpt_auth" (a Codex auth.json; a placeholder auth.json at
+    # `auth_path` in the harness container).
+    credential: str = "api_key"
+    # Where the gateway reads the credential (gateway/config.json).
+    gateway_credential: str = GATEWAY_KEY
+    # Hosts that resolve to the gateway only so that it can refuse them (the
+    # route's blocked_hosts in gateway/config.json).
+    blocked_hosts: tuple[str, ...] = ()
+    # chatgpt_auth: the placeholder auth.json in the harness container.
+    auth_path: str | None = None
+    # How the harness finds the gateway's CA besides NODE_EXTRA_CA_CERTS,
+    # which T3 itself needs. Codex is a Rust binary and reads its own variable.
+    ca_env: tuple[str, ...] = ()
 
     def placeholder(self) -> str:
         return placeholder_key(self.key_prefix, self.key_length, self.key_suffix)
 
+    def hosts(self) -> tuple[str, ...]:
+        """Every name the harness container resolves to the gateway."""
+        return (self.api_host, *self.blocked_hosts)
 
-# Only Anthropic is exercised. Another vendor needs its own entry here, a
-# gateway route of that name, and the harness's model slug for it.
+    def load(self, path: str | Path) -> KeySource:
+        if self.credential == "chatgpt_auth":
+            return load_chatgpt_auth(path, repo_root=REPO_ROOT)
+        from .docker import load_key
+
+        return load_key(path, repo_root=REPO_ROOT)
+
+
 ANTHROPIC = Provider("anthropic", "api.anthropic.com", "https://api.anthropic.com", "ANTHROPIC_API_KEY", "sk-ant-api03-")
+# Codex CLI on a ChatGPT subscription (gateway route `chatgpt`). The gateway
+# blocks the token refresh host: refreshing rotates the refresh token and
+# would sign the owner's own Codex out.
+CHATGPT = Provider("chatgpt", "chatgpt.com", "https://chatgpt.com", None, credential="chatgpt_auth", gateway_credential=GATEWAY_AUTH,
+                   blocked_hosts=("auth.openai.com",), auth_path="/home/node/.codex/auth.json", ca_env=("CODEX_CA_CERTIFICATE",))
+# Claude Code on a Claude subscription (gateway route `anthropic_oauth`): a
+# bearer OAuth token in place of the API key. Built and unit tested with
+# fakes; not run live (no token for it yet).
+ANTHROPIC_OAUTH = Provider("anthropic_oauth", "api.anthropic.com", "https://api.anthropic.com", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-", key_length=95,
+                           gateway_credential="/run/secrets/anthropic_oauth_token", blocked_hosts=("console.anthropic.com", "platform.claude.com"))
+PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH)}
+
+_TELLING = re.compile(r"benchmark|coherency|eval|test|probe|proof|watch|monitor|measur|score|snapshot|script|bench|harness|driver|gateway", re.IGNORECASE)
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _fake_jwt(claims: dict) -> str:
+    header = {"alg": "RS256", "kid": str(uuid.uuid4()), "typ": "JWT"}
+    return ".".join([_b64(json.dumps(header, separators=(",", ":")).encode()), _b64(json.dumps(claims, separators=(",", ":")).encode()), _b64(secrets.token_bytes(256))])
+
+
+def placeholder_chatgpt_auth(*, plan_type: str | None = None, expires_at: float | None = None, now: float | None = None) -> bytes:
+    """A Codex auth.json in ChatGPT mode that Codex accepts as a login and
+    that holds nothing of the owner's: random tokens, account id and user id,
+    a neutral email. Only the plan type and the access token's expiry follow
+    the real login (both default to a plausible value for a scripted
+    upstream). The JWT signatures are random bytes; Codex does not verify
+    them. Drawn again until no telling word appears in it."""
+    now = time.time() if now is None else now
+    exp = int(expires_at if expires_at is not None else now + 10 * 86400)
+    plan = plan_type or "plus"
+    while True:
+        account = str(uuid.uuid4())
+        user = "user-" + secrets.token_urlsafe(18)
+        subject = "auth0|" + secrets.token_hex(12)
+        client = "app_" + secrets.token_urlsafe(18)
+        auth_claims = {"chatgpt_account_id": account, "chatgpt_plan_type": plan, "chatgpt_user_id": user, "user_id": user}
+        profile = {"email": "dev@localhost", "email_verified": True}
+        access = _fake_jwt({"aud": ["https://api.openai.com/v1"], "client_id": client, "exp": exp, "https://api.openai.com/auth": auth_claims,
+                            "https://api.openai.com/profile": profile, "iat": int(now), "iss": "https://auth.openai.com", "jti": str(uuid.uuid4()),
+                            "nbf": int(now), "scp": ["openid", "profile", "email", "offline_access"], "sub": subject})
+        ident = _fake_jwt({"aud": [client], "email": profile["email"], "email_verified": True, "exp": int(now) + 3600,
+                           "https://api.openai.com/auth": {**auth_claims, "organizations": []}, "iat": int(now), "iss": "https://auth.openai.com",
+                           "jti": str(uuid.uuid4()), "sub": subject})
+        body = {"auth_mode": "chatgpt", "OPENAI_API_KEY": None,
+                "tokens": {"id_token": ident, "access_token": access, "refresh_token": "rt_" + secrets.token_urlsafe(64), "account_id": account},
+                "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".000000Z"}
+        text = json.dumps(body, indent=2) + "\n"
+        if not _TELLING.search(text):
+            return text.encode()
 
 
 @dataclass(frozen=True)
@@ -73,14 +166,29 @@ class Upstream:
 
     @staticmethod
     def real(key_file: str | Path, provider: Provider = ANTHROPIC) -> "Upstream":
-        from .docker import load_key
-
-        return Upstream("real", key=load_key(key_file, repo_root=REPO_ROOT), provider=provider)
+        return Upstream("real", key=provider.load(key_file), provider=provider)
 
     @staticmethod
-    def scripted(script: dict | None = None, *, seed_state: dict | None = None, next_script: dict | str | None = None) -> "Upstream":
-        """The scripted server speaks the Anthropic Messages API only."""
-        return Upstream("scripted", script=script, seed_state=seed_state, next_script=next_script)
+    def scripted(script: dict | None = None, *, seed_state: dict | None = None, next_script: dict | str | None = None, provider: Provider = ANTHROPIC) -> "Upstream":
+        """The scripted server answers the Anthropic Messages API, and the
+        OpenAI Responses API at Codex's ChatGPT path (cohbench/scripted)."""
+        return Upstream("scripted", script=script, seed_state=seed_state, next_script=next_script, provider=provider)
+
+    def harness_env(self) -> list[str]:
+        """`-e NAME=VALUE` entries for the harness container's credential: a
+        fresh placeholder every time."""
+        p = self.provider
+        return [f"{p.key_env}={p.placeholder()}"] if p.key_env else []
+
+    def harness_files(self) -> dict[str, bytes]:
+        """Placeholder credential files for the harness container, by path."""
+        p = self.provider
+        if p.credential != "chatgpt_auth" or p.auth_path is None:
+            return {}
+        key = self.key
+        plan = key.info("plan_type") if key is not None else None
+        exp = key.info("expires_at") if key is not None else None
+        return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, expires_at=exp)}
 
     def __repr__(self) -> str:
         return f"Upstream({self.kind!r}, {self.provider.name!r})"
@@ -222,7 +330,8 @@ def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: boo
     if len(cfg["routes"]) != 1:
         raise ValueError(f"gateway/config.json has no route {provider.name!r}")
     cfg["routes"][0]["upstream"] = upstream_url
-    cfg["routes"][0]["credential"]["key_file"] = GATEWAY_KEY
+    cred = cfg["routes"][0]["credential"]
+    cred["auth_file" if cred.get("kind") == "chatgpt_auth" else "key_file"] = provider.gateway_credential
     cfg["insecure_allow_http_upstream"] = http_upstream
     cfg["store_bodies"] = True
     return cfg
@@ -266,6 +375,10 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
     if upstream.kind == "real":
         assert upstream.key is not None
         secret = upstream.key.secret
+    elif upstream.provider.credential == "chatgpt_auth":
+        # A route is active only when its credential reads; the scripted
+        # server ignores what it is sent.
+        secret = placeholder_chatgpt_auth().decode()
     else:
         secret = upstream.provider.placeholder()
     gw = registry.add("container", opaque_name())
@@ -280,7 +393,8 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
     # gateway whatever the host user and uid mapping, and no copy of it
     # is left on the host. With the real upstream these are exactly the
     # snapshot's bytes, the ones every scan uses.
-    cp_in(gw, str(PurePosixPath(GATEWAY_KEY).parent), one_file_tar(PurePosixPath(GATEWAY_KEY).name, secret.encode(), mode=0o400, uid=GATEWAY_UID, gid=GATEWAY_UID))
+    cred_path = PurePosixPath(upstream.provider.gateway_credential)
+    cp_in(gw, str(cred_path.parent), one_file_tar(cred_path.name, secret.encode(), mode=0o400, uid=GATEWAY_UID, gid=GATEWAY_UID))
     run(["start", gw], timeout=120)
     gateway = Container(gw, gateway_image)
     run(["network", "connect", "--ip", net["gateway_ip"], agent_net, gw], timeout=120)

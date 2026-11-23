@@ -110,6 +110,31 @@ HARNESSES: dict[str, Harness] = {
             "T3 can compact an idle Claude thread on its own (IdleCompactionService, beta); not handled here.",
         ),
     ),
+    "codex": Harness(
+        name="codex",
+        profile="codex",
+        provider_instance="codex",
+        # Codex names the model alone, whichever account serves it.
+        model_formats={"chatgpt": "{model}", "openai": "{model}"},
+        # Nothing set: a native harness runs at its own defaults (SPEC
+        # section 2); a caller's `options` (T3's `reasoningEffort`) is an
+        # explicit override.
+        options={},
+        version_cmd=("codex", "--version"),
+        home_dirs=("/home/node/.codex",),
+        session_dir="/home/node/.codex/sessions",
+        status_cache="/home/node/.t3/caches/codex.json",
+        # Codex reads AGENTS.md from the project root (and its parents up to
+        # the repository root) into the conversation.
+        instruction_file="AGENTS.md",
+        question_tool="request_user_input",
+        reference=False,
+        exercised=True,
+        notes=(
+            "Runs on a ChatGPT subscription: the container holds a placeholder auth.json, the gateway the real login (gateway/credentials.py).",
+            "The benchmark never refreshes the login; an expired or rejected token fails the episode and asks for `codex` to be run once on the host.",
+        ),
+    ),
 }
 
 

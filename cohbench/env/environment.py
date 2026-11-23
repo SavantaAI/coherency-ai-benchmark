@@ -37,7 +37,7 @@ from typing import Any, Callable
 
 from . import checks, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
-                     no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
+                     needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
 from .site import REPO_ROOT, Site, Upstream, start_site
 
@@ -287,7 +287,7 @@ class Environment:
         found = tar_member_hits(tar, key)
         if found:
             raise KeyLeak(f"the workspace holds the key, or a file that could not be decoded to check: {found[:10]}; nothing was populated")
-        git = volume.scan_git_objects_tar(tar, self.images.harness, self.registry, {"key": key.secret.encode()})
+        git = volume.scan_git_objects_tar(tar, self.images.harness, self.registry, key.needle_map())
         if any(git["hits"].values()):
             raise KeyLeak("a git object in the workspace holds the key; nothing was populated")
         if not git["ok"]:
@@ -581,10 +581,9 @@ class Environment:
         key = key or self.upstream.key
         if key is None:
             return None
-        needle = key.secret.encode()
-        exp = scan_command(["export", c.name], {"key": needle})
-        vol = scan_command(["cp", f"{c.name}:{self.workspace_path}", "-"], {"key": needle})
-        inspect_hit = key.secret in run(["inspect", c.name], timeout=60).stdout
+        exp = scan_command(["export", c.name], key.needle_map())
+        vol = scan_command(["cp", f"{c.name}:{self.workspace_path}", "-"], key.needle_map())
+        inspect_hit = key.found_in(run(["inspect", c.name], timeout=60).stdout)
         out = {"container": c.name, "export_bytes": exp["bytes"], "export_ok": scan_ok(exp), "volume_bytes": vol["bytes"], "volume_ok": scan_ok(vol), "inspect_clean": not inspect_hit}
         self.note("key scan", **out)
         if not (out["export_ok"] and out["volume_ok"] and out["inspect_clean"]):
@@ -654,12 +653,12 @@ class Environment:
             for k in keys:
                 img = scan_image_save(tag, k)
                 files = volume.scan_files(vol, self.images.harness, reg, k)
-                git = volume.scan_git_objects_volume(vol, self.images.harness, reg, {"key": k.secret.encode()})
+                git = volume.scan_git_objects_volume(vol, self.images.harness, reg, k.needle_map())
                 rec = {"image_ok": scan_ok(img) and not img["undecodable"] and img["error"] is None, "image_bytes": img["bytes"],
                        "files_ok": files["ok"], "files": files["members"], "git_ok": git["ok"], "git_repositories": git["repositories"]}
                 copy.snapshot_scan.append(rec)
                 if not (rec["image_ok"] and rec["files_ok"] and rec["git_ok"]):
-                    leak = img["hits"]["key"] or files["found"] or any(git["hits"].values())
+                    leak = needle_hits(img["hits"]) or files["found"] or any(git["hits"].values())
                     raise ProbeUnavailable("snapshot key scan", {"key_found": bool(leak), **rec})
             stage = "site"
             copy.site = start_site(f"copy-{n}", upstream, self.out_dir / f"site-copy-{n}", reg, gateway_image=self.images.gateway, scripted_image=self.images.scripted)
@@ -929,18 +928,21 @@ def start_harness(image: str, site: Site, vol: str, registry: Registry, *, works
     bind mounts. Any failure removes what was created."""
     name = registry.add("container", opaque_name())
     p = site.upstream.provider
-    args = [
-        "create", "--security-opt", "seccomp=builtin", "--init", "--name", name, "--hostname", CONTAINER_HOSTNAME,
-        "--network", site.agent_network,
-        "--add-host", f"{p.api_host}:{site.gateway_ip}",
-        "-e", f"NODE_EXTRA_CA_CERTS={CA_PATH}",
-        "-e", f"{p.key_env}={p.placeholder()}",
-        "--mount", f"type=volume,src={vol},dst={workspace_path},volume-nocopy",
-        image,
-    ]
+    args = ["create", "--security-opt", "seccomp=builtin", "--init", "--name", name, "--hostname", CONTAINER_HOSTNAME, "--network", site.agent_network]
+    for host in p.hosts():
+        args += ["--add-host", f"{host}:{site.gateway_ip}"]
+    for var in ("NODE_EXTRA_CA_CERTS", *p.ca_env):
+        args += ["-e", f"{var}={CA_PATH}"]
+    for entry in site.upstream.harness_env():
+        args += ["-e", entry]
+    args += ["--mount", f"type=volume,src={vol},dst={workspace_path},volume-nocopy", image]
     try:
         run(args, timeout=120)
         cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem))
+        # A placeholder credential file (Codex's auth.json), owned by the
+        # harness user, into a directory the image made for it.
+        for path, data in site.upstream.harness_files().items():
+            cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mode=0o600, uid=1000, gid=1000))
         run(["start", name], timeout=120)
         # Collection resolves the account home. Keep the tool's XDG override
         # absent from the container configuration on every fresh context.

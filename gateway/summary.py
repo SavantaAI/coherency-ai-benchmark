@@ -66,7 +66,7 @@ def outcome(record: dict) -> str:
     error = record.get("gateway_error")
     status = _int(record.get("status"))
     if status is not None and error not in ("upstream_timeout", "upstream_unreachable"):
-        if 200 <= status < 300 and record.get("relay_complete") is False:
+        if 200 <= status < 300 and record.get("relay_complete") is False and not record.get("client_closed_after_terminal"):
             # A 2xx head arrived but the relay did not finish (client cancel,
             # upstream stall, cut): output may exist that was not all read.
             return "unknown"

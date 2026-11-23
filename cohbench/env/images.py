@@ -32,6 +32,7 @@ NODE_IMAGE = "node:24.22.3-bookworm-slim"
 HARNESS_BUILD_ARGS = {
     "pi": {"PI_VERSION": "1.6.0"},
     "claude": {"CLAUDE_CODE_VERSION": "2.1.330"},
+    "codex": {"CODEX_VERSION": "0.171.0"},
 }
 FLUSH_HELPER_IMAGE = "alpine:3.20"
 INPUTS_LABEL = "cohbench.inputs"

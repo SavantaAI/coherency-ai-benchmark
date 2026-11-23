@@ -4,7 +4,7 @@
 #
 # Build from the repository root:
 #   docker build -f docker/gateway/Dockerfile -t gateway:dev .
-FROM python:3.12.16-slim-bookworm
+FROM python:3.14.4-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -20,7 +20,7 @@ RUN groupadd --system --gid 10001 gateway \
 WORKDIR /app
 # An explicit list: only the modules the gateway runs. The host-side
 # topology check (verify_topology.py) and the README stay out of the image.
-COPY gateway/__init__.py gateway/__main__.py gateway/config.py gateway/config.json \
+COPY gateway/__init__.py gateway/__main__.py gateway/config.py gateway/config.json gateway/credentials.py \
      gateway/proxy.py gateway/records.py gateway/screen.py gateway/summary.py gateway/tls.py gateway/usage.py \
      /app/gateway/
 

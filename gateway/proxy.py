@@ -81,6 +81,7 @@ ERRORS = {
     414: ("invalid_request_error", "invalid_request_error", "URI too long"),
     417: ("invalid_request_error", "invalid_request_error", "Expectation failed"),
     421: ("invalid_request_error", "invalid_request_error", "Misdirected request"),
+    426: ("invalid_request_error", "invalid_request_error", "Upgrade required"),
     431: ("invalid_request_error", "invalid_request_error", "Request header fields too large"),
     500: ("api_error", "server_error", "Internal server error"),
     501: ("invalid_request_error", "invalid_request_error", "Not implemented"),
@@ -993,6 +994,16 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if route is None or host != sni or effective != bound:
                 raise BadRequest(421, "misdirected_request")
             self._route_path = path
+            if self._wants_upgrade():
+                # WebSockets are not relayed (screening works on HTTP units).
+                # 426 is the answer Codex takes as "use HTTP" at once.
+                raise BadRequest(426, "websocket_not_relayed")
+            blocked = route.blocked_hosts.get(sni or "")
+            if blocked is not None:
+                # A host the route answers only to refuse: a token refresh
+                # endpoint, whose use would rotate the owner's login.
+                print(f"gateway: refused a request to {sni} ({blocked}); nothing was forwarded", file=sys.stderr)
+                raise BadRequest(403, blocked)
             if not route.allows(self.command, path):
                 raise BadRequest(403, "path_not_allowed")
             self._run_forward(route, path, query, framing, length)
@@ -1015,6 +1026,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if not route.allows(self.command, rest):
             raise BadRequest(403, "path_not_allowed")
         self._run_forward(route, rest, query, framing, length)
+
+    def _wants_upgrade(self) -> bool:
+        return any(t.strip(OWS).lower() == "websocket" for v in self.headers.get_all("Upgrade", []) for t in v.split(","))
 
     def _health(self) -> None:
         routes = {r.name: "active" for r in self.server.config.active_routes()}
@@ -1050,7 +1064,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         connection_tokens = {
             token.strip(OWS).lower() for value in self.headers.get_all("Connection", []) for token in value.split(",")
         }
-        drop = HOP_BY_HOP | CLIENT_CREDENTIALS | connection_tokens | {"host", "content-length", route.credential_header}
+        drop = HOP_BY_HOP | CLIENT_CREDENTIALS | connection_tokens | {"host", "content-length"} | route.replaced_headers()
         headers: list[tuple[str, str]] = [("Host", route.upstream_host_header)]
         ae_values = self.headers.get_all("Accept-Encoding")
         client_ae = ", ".join(ae_values) if ae_values else "(none)"
@@ -1072,7 +1086,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             headers.append(("Accept-Encoding", "identity"))
         if framing != "none":
             headers.append(("Content-Length", str(len(body))))
-        headers.append((route.credential_header, route.credential_value()))
+        headers.extend(route.credential_headers())
         return headers, client_ae
 
     def _forward(self, route: Route, rest: str, query: str, framing: str, length: int, held: Held) -> None:
@@ -1106,7 +1120,16 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._log({"gateway_error": "client_read_timeout", "client_disconnected": True, "usage_status": "unavailable"})
             return
-        model, req_stream = _request_model(body, self.headers.get("Content-Type", ""))
+        if route.expired(time.time()):
+            # Never forwarded and never refreshed (credentials.py): the owner
+            # renews the login on the host.
+            from .credentials import RENEW_HINT
+
+            print(f"gateway: the {route.name} credential has expired; {RENEW_HINT}", file=sys.stderr)
+            self.close_connection = True
+            self._refuse(401, "credential_expired", {"request_bytes": len(body)})
+            return
+        model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1221,7 +1244,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._log(record)
 
     def _store_meta(self, record: dict, route: Route, sent_headers, resp, relay: "Relay") -> None:
-        masked = CLIENT_CREDENTIALS | {route.credential_header}
+        masked = CLIENT_CREDENTIALS | route.replaced_headers()
         meta = {
             "id": self._request_id,
             "time": self._start_wall,
@@ -1279,6 +1302,13 @@ class Relay:
         """Validate the response head. Returns (framing, streaming)."""
         h, record = self.h, self.record
         record["status"] = resp.status
+        if resp.status == 401:
+            # The upstream rejected the credential the gateway sent.
+            record["credential_rejected"] = True
+            if self.route.credential_kind != "api_key":
+                from .credentials import RENEW_HINT
+
+                print(f"gateway: the upstream rejected the {self.route.name} credential (401); {RENEW_HINT}", file=sys.stderr)
         record["ttfb_ms"] = round((time.monotonic() - h._arrival) * 1000, 1)
         if resp.interim:
             record["interim_statuses"] = resp.interim
@@ -1299,7 +1329,10 @@ class Relay:
             # Asked for identity; a coded body could not be screened.
             raise Refuse(502, "upstream_encoding_not_screenable")
         content_type = (resp.getheader("Content-Type", "") or "").split(";", 1)[0].strip(OWS).lower()
-        streaming = content_type == "text/event-stream"
+        # An event stream, or a response with no type to a client that asked
+        # for one (the ChatGPT backend sends Codex its events untyped).
+        asked = any("text/event-stream" in v.lower() for v in h.headers.get_all("Accept", []))
+        streaming = content_type == "text/event-stream" or (not content_type and asked)
         record["stream"] = streaming
         return framing, streaming
 
@@ -1426,6 +1459,17 @@ class Relay:
             raise Refuse(504, "upstream_timeout") from None
         data = bytes(body)
         del body
+        projection = self.route.projections.get((self.h.command, self.h._route_path or "")) if 200 <= resp.status < 300 else None
+        if projection is not None:
+            from .credentials import PROJECTIONS, ProjectionError
+
+            client_account = self.h.headers.get(self.route.account_header) if self.route.account_header else None
+            try:
+                data = PROJECTIONS[projection](data, self.route.account_id or "", client_account)
+            except ProjectionError as exc:
+                print(f"gateway: cannot project {self.h._route_path}: {exc}", file=sys.stderr)
+                raise Refuse(502, "projection_failed") from None
+            self.record["projected"] = projection
         if self.screen.body(data):
             self._alert("body")
             raise Refuse(502, "credential_in_response")
@@ -1524,7 +1568,14 @@ class Relay:
         if self.parser is None:
             record.setdefault("usage_status", "unavailable")
             return
-        status, error, tokens = self.parser.status(transport_complete)
+        # A client that closed once the provider's terminal event reached it
+        # (Codex does, without reading the end of the HTTP stream) had the
+        # whole response.
+        closed_after_terminal = (not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
+                                 and not record.get("upstream_error") and not record.get("gateway_error"))
+        if closed_after_terminal:
+            record["client_closed_after_terminal"] = True
+        status, error, tokens = self.parser.status(transport_complete or closed_after_terminal)
         record["response_model"] = self.parser.response_model
         record["usage"] = self.parser.usage
         record["usage_status"] = status
@@ -1684,6 +1735,29 @@ _STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
 _INTERESTING = re.compile(rb'["{}\[\]]')
 _SPACE = re.compile(rb"[ \t\r\n]*")
 _LITERAL = re.compile(rb"true|false|null|-?[0-9][0-9eE.+-]*")
+
+
+def _scan_prefix(body: bytes, encodings: list[str] | None) -> bytes:
+    """The start of the request body as JSON text: decoded when it came
+    compressed in one coding the gateway can undo, at most SCAN_LIMIT bytes.
+    Empty when it cannot be decoded. The body forwarded is never this."""
+    coding = ", ".join(encodings or []).strip(OWS).lower()
+    if coding in ("", "identity"):
+        return body
+    from .usage import DecodeError, Decoder
+
+    decoder = Decoder(coding)
+    if not decoder.supported or "," in coding:
+        return b""
+    out = bytearray()
+    try:
+        for piece in decoder.feed(body):
+            out.extend(piece)
+            if len(out) >= SCAN_LIMIT:
+                break
+    except DecodeError:
+        return b""
+    return bytes(out[:SCAN_LIMIT])
 
 
 def _request_model(body: bytes, content_type: str) -> tuple[str | None, bool | None]:

@@ -16,7 +16,15 @@ from typing import Iterator
 
 from .screen import sse_data
 
-DECODABLE = ("gzip", "x-gzip", "deflate", "identity")
+try:  # the standard library has zstd from Python 3.14
+    from compression import zstd as _zstd
+except ImportError:  # pragma: no cover - depends on the interpreter
+    _zstd = None
+
+# Codex sends its request bodies zstd-compressed; the gateway decodes them
+# for the log and the body store only where the interpreter can.
+ZSTD_AVAILABLE = _zstd is not None
+DECODABLE = ("gzip", "x-gzip", "deflate", "identity", *(("zstd",) if ZSTD_AVAILABLE else ()))
 PIECE = 1024 * 1024
 
 # (usage format, method, route-relative path) -> inference kind.
@@ -24,6 +32,9 @@ INFERENCE = {
     ("anthropic", "POST", "/v1/messages"): "anthropic_messages",
     ("openai", "POST", "/v1/chat/completions"): "openai_chat",
     ("openai", "POST", "/v1/responses"): "openai_responses",
+    # Codex CLI on a ChatGPT subscription: the Responses API under the
+    # ChatGPT backend, same request and event shapes.
+    ("openai", "POST", "/backend-api/codex/responses"): "openai_responses",
 }
 
 # OpenAI Responses output items that the provider executes itself.
@@ -46,7 +57,8 @@ class DecodeError(Exception):
 
 
 class Decoder:
-    """Undoes gzip (all members) or deflate (zlib or raw) incrementally.
+    """Undoes gzip (all members), deflate (zlib or raw) or zstd (all frames,
+    Python 3.14 or later) incrementally.
 
     Used for request bodies kept in the body store. Responses are always
     requested uncompressed.
@@ -56,8 +68,8 @@ class Decoder:
         enc = (content_encoding or "").strip(" \t").lower()
         self.encoding = enc or "identity"
         self.supported = self.encoding in DECODABLE
-        self._kind = {"gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate"}.get(self.encoding)
-        self._z = zlib.decompressobj(47) if self._kind == "gzip" else None
+        self._kind = {"gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate", "zstd": "zstd"}.get(self.encoding) if self.supported else None
+        self._z = zlib.decompressobj(47) if self._kind == "gzip" else (_zstd.ZstdDecompressor() if self._kind == "zstd" else None)
         self._head = b""
         self.complete = self._kind is None
 
@@ -82,11 +94,36 @@ class Decoder:
             if not data and not out:
                 return
 
+    def _zstd_pieces(self, data: bytes) -> Iterator[bytes]:
+        z = self._z
+        while True:
+            try:
+                out = z.decompress(data, PIECE)
+            except _zstd.ZstdError as exc:
+                raise DecodeError(str(exc)) from None
+            if out:
+                yield out
+            data = b""
+            if z.eof:
+                rest = z.unused_data
+                if not rest:
+                    return
+                # The next frame.
+                self._z = z = _zstd.ZstdDecompressor()
+                data = rest
+                continue
+            if z.needs_input:
+                return
+
     def feed(self, data: bytes) -> Iterator[bytes]:
         if not data:
             return
         if self._kind is None:
             yield data
+            return
+        if self._kind == "zstd":
+            yield from self._zstd_pieces(data)
+            self.complete = self._z.eof
             return
         if self._kind == "deflate" and self._z is None:
             self._head += data
@@ -108,6 +145,9 @@ class Decoder:
 
     def finish(self) -> Iterator[bytes]:
         if self._kind is None:
+            return
+        if self._kind == "zstd":
+            self.complete = self._z.eof
             return
         if self._z is None:
             if self._head:

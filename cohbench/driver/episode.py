@@ -741,7 +741,7 @@ class Episode:
         """Every outbound user text is checked for the upstream credential
         before anything is sent."""
         for t in texts:
-            if t and any(k.secret in t for k in self._keys()):
+            if t and any(k.found_in(t) for k in self._keys()):
                 raise EpisodeError("refused: the text holds the upstream credential; nothing was sent")
 
 
@@ -1127,7 +1127,7 @@ class Episode:
                 raise EpisodeError("an empty secret")
             answer = {"type": "save", "secret": values}
             given = [values]
-        if any(k.secret in str(v) for k in self._keys() for v in given):
+        if any(k.found_in(str(v)) for k in self._keys() for v in given):
             raise EpisodeError("refused: the value holds the upstream credential; nothing was sent")
         s = self._new_sent("secret", secret.thread_id, with_message=False)
         s.request_id, s.run_id = secret.item_id, secret.raw.get("runId")

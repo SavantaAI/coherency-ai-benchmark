@@ -38,6 +38,36 @@
       ]
     },
     {
+      "name": "chatgpt",
+      "prefix": "/chatgpt",
+      "upstream": "https://chatgpt.com",
+      "hosts": ["chatgpt.com"],
+      "blocked_hosts": {"auth.openai.com": "token_refresh_blocked"},
+      "credential": {"kind": "chatgpt_auth", "auth_file": "/run/secrets/chatgpt_auth", "account_header": "chatgpt-account-id"},
+      "usage": "openai",
+      "projections": {"GET /backend-api/wham/accounts/check": "chatgpt_accounts_check"},
+      "allow": [
+        {"method": "POST", "path": "/backend-api/codex/responses", "match": "exact"},
+        {"method": "GET", "path": "/backend-api/codex/models", "match": "exact"},
+        {"method": "GET", "path": "/backend-api/wham/accounts/check", "match": "exact"}
+      ]
+    },
+    {
+      "name": "anthropic_oauth",
+      "prefix": "/anthropic-oauth",
+      "upstream": "https://api.anthropic.com",
+      "hosts": ["api.anthropic.com"],
+      "blocked_hosts": {"console.anthropic.com": "token_refresh_blocked", "platform.claude.com": "token_refresh_blocked"},
+      "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": "/run/secrets/anthropic_oauth_token"},
+      "usage": "anthropic",
+      "allow": [
+        {"method": "POST", "path": "/v1/messages", "match": "exact"},
+        {"method": "POST", "path": "/v1/messages/count_tokens", "match": "exact"},
+        {"method": "GET", "path": "/api/claude_code/settings", "match": "exact"},
+        {"method": "GET", "path": "/api/claude_code/policy_limits", "match": "exact"}
+      ]
+    },
+    {
       "name": "openai",
       "prefix": "/openai",
       "upstream": "https://api.openai.com",

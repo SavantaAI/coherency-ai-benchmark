@@ -366,9 +366,41 @@ class KeySource:
 
     path: Path
     secret: str = field(repr=False)
+    # "api_key": the file is the key alone. "chatgpt_auth": the file is a
+    # Codex CLI auth.json (gateway/credentials.py); `secret` is its whole
+    # text and `extra` holds its tokens and account id.
+    kind: str = "api_key"
+    # Values that must not leak besides `secret` (scanned for like it).
+    extra: tuple[str, ...] = field(default=(), repr=False)
+    # Facts about the credential that are not secret (plan type, expiry).
+    meta: tuple[tuple[str, Any], ...] = ()
 
     def __repr__(self) -> str:  # never print the key
-        return f"KeySource(path={str(self.path)!r})"
+        return f"KeySource(path={str(self.path)!r}, kind={self.kind!r})"
+
+    @property
+    def needles(self) -> tuple[str, ...]:
+        """Every value a scan looks for. For an auth.json, its tokens and its
+        account id: each is a leak on its own."""
+        values = self.extra if self.kind == "chatgpt_auth" else (self.secret, *self.extra)
+        return tuple(dict.fromkeys(v for v in values if v))
+
+    def needle_map(self, name: str = "key") -> dict[str, bytes]:
+        """The needles for a StreamScanner: `name`, then `name.2`, `name.3`."""
+        return {(name if i == 0 else f"{name}.{i + 1}"): v.encode() for i, v in enumerate(self.needles)}
+
+    def found_in(self, text: str | bytes) -> bool:
+        if isinstance(text, bytes):
+            return any(v.encode() in text for v in self.needles)
+        return any(v in text for v in self.needles)
+
+    def info(self, field_name: str) -> Any:
+        return dict(self.meta).get(field_name)
+
+
+def needle_hits(hits: dict[str, int], name: str = "key") -> int:
+    """Hits of every needle of one KeySource (`needle_map`)."""
+    return sum(n for k, n in hits.items() if k == name or k.startswith(name + "."))
 
 
 def load_key(path: str | Path, *, repo_root: Path | None = None) -> KeySource:
@@ -384,6 +416,29 @@ def load_key(path: str | Path, *, repo_root: Path | None = None) -> KeySource:
     if any(ch in secret for ch in "\r\n\t "):
         raise ValueError(f"key file {p} must hold the key alone on one line")
     return KeySource(p, secret)
+
+
+def load_chatgpt_auth(path: str | Path, *, repo_root: Path | None = None, now: float | None = None) -> KeySource:
+    """Read and check a Codex CLI auth.json in ChatGPT mode, outside the
+    repository. Raises ValueError, never naming a value, when it is unusable
+    or its access token has expired: the benchmark never refreshes a login
+    (gateway/credentials.py)."""
+    from gateway.credentials import RENEW_HINT, parse_chatgpt_auth
+
+    p = Path(path).expanduser().resolve()
+    if repo_root is not None and (p == repo_root or repo_root in p.parents):
+        raise ValueError(f"auth file {p} is inside the repository")
+    if not p.is_file():
+        raise ValueError(f"auth file {p} does not exist or is not a regular file")
+    text = p.read_text()
+    auth, reason = parse_chatgpt_auth(text)
+    if auth is None:
+        raise ValueError(f"{reason} ({p})")
+    now = time.time() if now is None else now
+    if auth.expires_at is not None and now >= auth.expires_at - 600:
+        raise ValueError(f"the ChatGPT login in {p} has expired or expires within 10 minutes; {RENEW_HINT}")
+    extra = (auth.access_token, auth.account_id, *auth.other_secrets)
+    return KeySource(p, text, kind="chatgpt_auth", extra=extra, meta=(("plan_type", auth.plan_type), ("expires_at", auth.expires_at)))
 
 
 class StreamScanner:
@@ -476,7 +531,7 @@ def scan_image_save(image: str, key: KeySource) -> dict:
                 f = tar.extractfile(member)
                 if f is None:
                     continue
-                scanner = StreamScanner({"key": key.secret.encode()})
+                scanner = StreamScanner(key.needle_map())
                 head = f.read(4)
                 raw_bytes += len(head)
                 if head[:2] == b"\x1f\x8b":
@@ -513,7 +568,7 @@ def scan_image_save(image: str, key: KeySource) -> dict:
                         raw_bytes += len(chunk)
                         decoded_bytes += len(chunk)
                         scanner.feed(chunk)
-                hits += scanner.hits["key"]
+                hits += needle_hits(scanner.hits)
     except BaseException as exc:
         # Stop `docker save` before waiting on it: a writer blocked on a full
         # pipe that nobody reads would never exit.
@@ -598,8 +653,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
     import lzma
     import zipfile
 
-    needle = key.secret.encode()
-    found = [name] if needle in data else []
+    found = [name] if key.found_in(data) else []
     decoded: list[tuple[str, bytes]] = []
     try:
         if data[:2] == b"\x1f\x8b":
@@ -619,7 +673,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
             try:
                 with zipfile.ZipFile(io.BytesIO(blob)) as z:
                     for i, info in enumerate(z.infolist()):
-                        if key.secret in info.filename:
+                        if key.found_in(info.filename):
                             found.append(f"{name}!member {i} (its name)")
                         elif needle in z.read(info):
                             found.append(f"{name}!{info.filename}")
@@ -629,7 +683,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
             try:
                 with tarfile.open(fileobj=io.BytesIO(blob)) as t:
                     for i, m in enumerate(t.getmembers()):
-                        if key.secret in m.name or ((m.issym() or m.islnk()) and key.secret in m.linkname):
+                        if key.found_in(m.name) or ((m.issym() or m.islnk()) and key.found_in(m.linkname)):
                             found.append(f"{name}!member {i} (its name or link target)")
                         elif m.isfile() and needle in t.extractfile(m).read():
                             found.append(f"{name}!{m.name}")
@@ -642,9 +696,9 @@ def _name_hit(n: int, m: tarfile.TarInfo, key: KeySource) -> list[str]:
     """A member whose name or link target holds the key, named by its
     position only (the name itself would carry the key)."""
     out = []
-    if key.secret in m.name:
+    if key.found_in(m.name):
         out.append(f"member {n} (its name)")
-    if (m.issym() or m.islnk()) and key.secret in m.linkname:
+    if (m.issym() or m.islnk()) and key.found_in(m.linkname):
         out.append(f"member {n} (its link target)")
     return out
 
@@ -663,7 +717,7 @@ def tar_member_hits(tar_bytes: bytes, key: KeySource) -> list[str]:
                 f = t.extractfile(m)
                 found += decoded_key_hits(m.name, f.read() if f else b"", key)
             elif m.issym() or m.islnk():
-                if key.secret in m.linkname:
+                if key.found_in(m.linkname):
                     found.append(f"{m.name} (link target)")
     return found
 
@@ -716,7 +770,7 @@ def scan_tar_stream(args: list[str], key: KeySource, *, timeout: float = 1800) -
 
 def scan_ok(result: dict, name: str = "key") -> bool:
     """A scan passes only if it completed, read bytes and found nothing."""
-    return result["exit"] == 0 and not result.get("killed") and result["bytes"] > 0 and result["hits"].get(name, 0) == 0
+    return result["exit"] == 0 and not result.get("killed") and result["bytes"] > 0 and needle_hits(result["hits"], name) == 0
 
 
 def copy_bytes(container: str, src: str, *, timeout: float = 900) -> tuple[bytes | None, str | None]:
@@ -730,9 +784,9 @@ def copy_bytes(container: str, src: str, *, timeout: float = 900) -> tuple[bytes
 def key_hits(data: bytes, key: KeySource | None) -> int:
     if key is None:
         return 0
-    s = StreamScanner({"key": key.secret.encode()})
+    s = StreamScanner(key.needle_map())
     s.feed(data)
-    return s.hits["key"]
+    return needle_hits(s.hits)
 
 
 def write_scanned(path: Path, data: str | bytes, keys) -> Path:
