@@ -122,8 +122,14 @@ class ProjectionError(ValueError):
     """The upstream body could not be projected; the message names no value."""
 
 
+# The projected fields take only the shapes their values are known to take
+# (A2-S4): words of letters and underscores (`plus`, `prolite`, `personal`,
+# `workspace`), never an id: no digit, no dash, no dot.
+_WORD = re.compile(r"^[A-Za-z][A-Za-z_]{0,31}$")
+
+
 def _enum(value):
-    return value if isinstance(value, str) and _ENUM.match(value) else None
+    return value if isinstance(value, str) and _WORD.match(value) else None
 
 
 def project_accounts_check(body: bytes, real_account: str, client_account: str | None) -> bytes:

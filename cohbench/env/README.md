@@ -152,20 +152,32 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
 
   The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
-  `env/placeholder.py`) is a fresh `auth.json` per container with the form
-  of an ordinary login. Its shape comes from the real login: the same
-  fields, claims and value lengths (`placeholder.shape_of` keeps kinds and
-  lengths, never a value). Its identity is invented per container: a
-  first.last name with two digits at a common mail domain, a random account
-  id and user id. Its JWT signatures have the real length. It was signed in
-  weeks ago, its access token issued hours to days ago, and that token
-  expires ten days after issue. A generated login is drawn again if any of
-  dev, local, test, example, placeholder, fake or the like appears in it,
-  decoded payloads included. Only the plan type is copied, so Codex behaves
-  as on that plan; the values every ChatGPT login shares (issuer, audience,
-  scopes, `auth_mode`) are written from code. `Provider.load` reads the login
-  with `docker.load_chatgpt_auth`, which refuses one that has expired or
-  expires within 10 minutes, with the hint to run `codex` once on the host.
+  `env/placeholder.py`) is an `auth.json` with the form of an ordinary
+  login, one per episode: `Upstream` holds a per-episode secret
+  (`placeholder_seed`, random, never the task seed, never written) and an
+  instant, and every container of the episode (after a reset, in a snapshot
+  copy, in a probe copy) gets the same login; another episode gets another.
+  Its shape comes from the real login: the same fields, claims and value
+  lengths (`placeholder.shape_of` keeps kinds and lengths, never a value),
+  and only claim names on the known list (`KNOWN_CLAIMS`, those of the
+  logins seen on 2026-11-23); any other name is dropped, so no
+  account-indexed key passes through. It is internally consistent: the ID
+  token's `at_hash` is the left half of the access token's SHA-256, the
+  subject, user, account and session ids repeat across both tokens, and both
+  tokens have one issue time. Its identity is invented: an address in one of
+  several patterns and lengths at one of twenty mail domains, a random
+  account id and user id. Its JWT signatures have the real length. It was
+  signed in weeks ago, its access token issued hours to days ago, and that
+  token expires ten days after issue. A generated login is drawn again if
+  any of dev, local, test, example, placeholder, fake or the like appears in
+  it, decoded payloads included, at most 64 times, then a clear
+  `ValueError`. The plan type is the one value copied from the real login,
+  the one exception to "shape only": Codex behaves by it (the models and
+  limits it shows). The values every ChatGPT login shares (issuer,
+  audience, scopes, `auth_mode`) are written from code. `Provider.load` reads the login
+  with `docker.load_chatgpt_auth`, which refuses one that has expired, expires
+  within 10 minutes, or has no readable expiry, with the hint to run `codex`
+  once on the host.
   The driver's `Episode.open` then refuses a login whose access token will
   not outlast the episode's time budget plus 30 minutes (6 hours plus 30
   minutes for an episode with no budget), with the same hint. The `KeySource` of a login holds its whole text (what the
@@ -178,8 +190,11 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   path set to `-`) and started attached (`docker.start_with_stdin`): the
   snapshot's bytes go down the pipe, stdin closes, the gateway reads them
   into memory, and the attach client is stopped once the gateway's CA
-  appears. The credential is never in an image, in the container's writable
-  layer or on a mount, and the host file is never bind-mounted. Every key
+  appears. The write cannot block the launcher: a container that does not
+  read its stdin within the timeout is killed (`DockerError`). The
+  credential is never in an image, in the container's writable layer or on
+  a mount, and the host file is never bind-mounted. The gateway container
+  starts with `--ulimit core=0`. Every key
   scan uses the same bytes, so a key rotated during an episode cannot make
   the two differ. The API key route and the scripted upstream's placeholder
   key go the same way. The key file may not lie inside, or be, the

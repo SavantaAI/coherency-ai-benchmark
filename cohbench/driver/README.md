@@ -392,13 +392,24 @@ profile.
   under `~/.codex/sessions`, question tool `request_user_input_async` (it
   returns at once; T3 shows a pending `user_input` request whose
   `responseCapability` is `message` and delivers the answer to Codex as a
-  message). Such a question stays pending after its run ended: observed on
-  2026-11-23, the agent may stop right after asking, and T3 keeps the
-  request pending and starts the next run with the answer.
-  `turns.pending_requests` therefore counts a message-capability question
-  as pending whatever its run's status, so `wait` hands it back and
-  `answer` answers it; a question that blocks its run ends with the run, as
-  before. `send_to_user` named
+  message). Such a question does not block the agent (round 2, B-2): it is
+  a mid-run output, given out once in `outputs` when it appears, and it
+  never ends a `wait` or makes the tree busy (`turns.non_blocking_questions`,
+  `busy_state` `non_blocking`), so an interrupt or a reset's cleanup finds
+  the tree quiet once the runs have ended. T3 keeps the request pending
+  after its run ended (observed on 2026-11-23). When the agent stops with
+  one or more still pending, that is the hand-back: `wait` returns state
+  `question` with the first in `question` and all of them in
+  `non_blocking`, closed by the final message when there is one and dated
+  when the agent stopped. The runner's one reply answers every one (the
+  adapter calls `answer` once per request), and T3's answer message starts
+  the next run. `answer` records when T3 resolved the request
+  (`Sent.delivered_utc`), which is the answer's delivery instant for the
+  runner's records and the trajectory alike (R2-B4). A question that
+  blocks its run is a hand-back while the run lives, as before. When the
+  hand-back's last runs are silent wake runs T3 started itself, its closing
+  output is the final message of the run they follow
+  (`turns.closing_final_item`, R2-S3). `send_to_user` named
   `t3-code.send_to_user` (from inside Codex's `exec`) or
   `t3-code-direct.send_to_user`. T3 reports native steering
   (`supportsActiveSteering`). Exercised in the driver proof on 2026-11-23
@@ -444,6 +455,23 @@ profile.
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking
 dialog). It is not part of the reference harness; the tests use it to
 exercise `answer`.
+
+### What T3 adds that the agent sees
+
+T3 Code is visible to the agent (SPEC, "Driver overhead and isolation").
+What it adds, as seen in the runs of 2026-11-21 to 2026-11-23:
+
+- its own instructions in the prompt (Pi: the system prompt; Codex: the
+  developer messages, repeated every turn) and its helper tools
+  (`send_to_user`, `request_secret`, `delegate_task` and the rest);
+- the answer to a question that does not block the agent (Codex's
+  `request_user_input_async`): a user message holding the question's text,
+  a line break, then the answer (round 2, R2-V2);
+- the note a declined secret request returns (`SECRET_REQUEST_UNSAVED_NOTE`,
+  under `refuse_secret` above);
+- its wake when a command ends after the turn that started it ("Background
+  command completed (exit N): ...", Codex) and a delegated child's
+  completion ("Subagent completed: ...").
 
 ## The export
 

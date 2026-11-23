@@ -52,6 +52,8 @@ CLIENT_CREDENTIALS = {"x-api-key", "authorization"}
 # Response headers a subscription route never relays (A-S4).
 SUBSCRIPTION_DROPPED = {"set-cookie", "set-cookie2", "location", "content-location"}
 # Headers that vouch for the upstream's body; a projected body is another one (A-B4).
+# Request headers that describe a body: dropped with a dropped body (A2-B6).
+BODY_HEADERS = {"content-type", "content-encoding", "content-md5", "digest", "content-digest", "repr-digest", "content-language", "content-location"}
 INTEGRITY_HEADERS = {"content-md5", "digest", "content-digest", "repr-digest", "etag"}
 READ_CHUNK = 64 * 1024
 MAX_LINE = 8192
@@ -1007,9 +1009,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if route is None or host != sni or effective != bound:
                 raise BadRequest(421, "misdirected_request")
             self._route_path = path
-            if self._wants_upgrade():
+            if self._wants_upgrade() and route.credential_kind != "api_key":
                 # WebSockets are not relayed (screening works on HTTP units).
-                # 426 is the answer Codex takes as "use HTTP" at once.
+                # 426 is the answer Codex takes as "use HTTP" at once. A
+                # subscription route only (A2-B7): an API key route drops the
+                # hop-by-hop Upgrade header and goes on, as on main.
                 raise BadRequest(426, "websocket_not_relayed")
             blocked = route.blocked_hosts.get(sni or "")
             if blocked is not None:
@@ -1036,7 +1040,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._route = route
         rest = path[len(route.prefix):] or "/"
         self._route_path = rest
-        if self._wants_upgrade():
+        if self._wants_upgrade() and route.credential_kind != "api_key":
             raise BadRequest(426, "websocket_not_relayed")
         if not route.allows(self.command, rest):
             raise BadRequest(403, "path_not_allowed")
@@ -1074,12 +1078,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     # -- forwarding ----------------------------------------------------------
 
-    def _upstream_headers(self, route: Route, body: bytes, framing: str) -> tuple[list[tuple[str, str]], str]:
-        """Headers for the upstream, and the client's Accept-Encoding as sent (or "(none)")."""
+    def _upstream_headers(self, route: Route, body: bytes, framing: str, *, body_dropped: bool = False) -> tuple[list[tuple[str, str]], str]:
+        """Headers for the upstream, and the client's Accept-Encoding as sent
+        (or "(none)"). A dropped body takes the headers describing it along."""
         connection_tokens = {
             token.strip(OWS).lower() for value in self.headers.get_all("Connection", []) for token in value.split(",")
         }
         drop = HOP_BY_HOP | CLIENT_CREDENTIALS | connection_tokens | {"host", "content-length"} | route.replaced_headers()
+        if body_dropped:
+            drop = drop | BODY_HEADERS
         headers: list[tuple[str, str]] = [("Host", route.upstream_host_header)]
         ae_values = self.headers.get_all("Accept-Encoding")
         client_ae = ", ".join(ae_values) if ae_values else "(none)"
@@ -1144,18 +1151,22 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._refuse(401, "credential_expired", {"request_bytes": len(body), "credential_problem": "expired"})
             return
-        model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
         narrowed = route.query_keys.get((self.command, rest))
         narrowing: dict = {}
         if narrowed is not None:
             # An allowed GET with a known query: only the keys Codex was seen
-            # to send go on, and no body (A-S6).
+            # to send go on, and no body (A-S6). Nothing is read from a dropped
+            # body, and the headers that describe it go with it (A2-B6).
             query, dropped = _filter_query(query, narrowed)
             if dropped:
                 narrowing["query_dropped"] = dropped
             if body or framing != "none":
                 narrowing["body_dropped"] = len(body)
                 body, framing = b"", "none"
+        if narrowing.get("body_dropped") is not None:
+            model, req_stream = None, None
+        else:
+            model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1172,7 +1183,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         conv = _conversation(self.headers)
         if conv is not None:
             record["conversation"] = conv
-        headers, client_ae = self._upstream_headers(route, body, framing)
+        headers, client_ae = self._upstream_headers(route, body, framing, body_dropped=narrowing.get("body_dropped") is not None)
         if client_ae != "identity":
             record["client_accept_encoding"] = client_ae
 
@@ -1289,7 +1300,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "upstream_path": record.get("upstream_path"),
             "request_headers_sent": [[n, "[credential]" if n.lower() in masked else v] for n, v in sent_headers],
             "status": record.get("status"),
-            "response_headers": [[n, v] for n, v in resp.getheaders()] if resp is not None and relay.head_clean else None,
+            "response_headers": ([[n, v] for n, v in resp.getheaders() if n.lower() not in (relay.client_drop() if relay is not None else set())]
+                                 if resp is not None and relay.head_clean else None),
             "request_body": _note(record.get("request_body_withheld")),
             "response_body": _note(record.get("response_body_withheld")),
             "outcome": {
@@ -1369,6 +1381,16 @@ class Relay:
         record["stream"] = streaming
         return framing, streaming
 
+    def client_drop(self) -> set[str]:
+        """Response headers the client never gets on this route: on a
+        subscription route cookies and redirects (A-S4), on a projected
+        answer the upstream body's type and integrity headers (A-B4). The
+        stored metadata holds the same filtered list (A2-S2)."""
+        drop = set(SUBSCRIPTION_DROPPED) if self.route.credential_kind != "api_key" else set()
+        if getattr(self, "projection", None) is not None:
+            drop |= INTEGRITY_HEADERS | {"content-type"}
+        return drop
+
     def _send_head(self, resp, framing: str) -> None:
         """framing for the client: "none", "length:N", "chunked" or "close"."""
         h = self.h
@@ -1377,9 +1399,8 @@ class Relay:
         # A subscription route sets no cookie and redirects nowhere in the
         # agent's client (A-S4); a projected body has its own type and no
         # integrity header of the upstream's body (A-B4).
-        drop = SUBSCRIPTION_DROPPED if self.route.credential_kind != "api_key" else set()
+        drop = self.client_drop()
         if getattr(self, "projection", None) is not None:
-            drop = drop | INTEGRITY_HEADERS | {"content-type"}
             h.send_header("Content-Type", "application/json")
         for name, value in resp.getheaders():
             lname = name.lower()

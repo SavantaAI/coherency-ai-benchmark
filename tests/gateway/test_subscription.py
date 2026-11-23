@@ -608,14 +608,51 @@ def test_allowed_gets_forward_only_the_observed_query_and_no_body(tmp_path, upst
     _start(server, started)
     try:
         gw = Gateway(server, tmp_path / "logs")
-        gw.request("GET", "/chatgpt/backend-api/codex/models?client_version=0.171.0&who=me&x=1", body=b"hidden", headers=CLIENT)
+        body = json.dumps({"model": "gpt-hidden", "stream": True}).encode()
+        gw.request("GET", "/chatgpt/backend-api/codex/models?client_version=0.171.0&who=me&x=1", body=body,
+                   headers={**CLIENT, "Content-Encoding": "identity", "Content-MD5": "x"})
         seen = upstream.seen[-1]
         assert seen.path == "/backend-api/codex/models?client_version=0.171.0" and seen.body == b""
         line = gw.log_lines(1)[-1]
-        assert line["query_dropped"] == ["who", "x"] and line["body_dropped"] == 6
+        assert line["query_dropped"] == ["who", "x"] and line["body_dropped"] == len(body)
+        # A2-B6: nothing read from the dropped body, and its headers went with it.
+        assert line.get("model") is None and line.get("request_stream") is None
+        sent = {k.lower() for k, _ in seen.headers}
+        assert not sent & {"content-type", "content-encoding", "content-md5", "content-length"}
         gw.request("GET", "/chatgpt/backend-api/wham/accounts/check?account=1", headers=CLIENT)
         assert upstream.seen[-1].path == "/backend-api/wham/accounts/check"
     finally:
         for s in started:
             s.shutdown()
             s.server_close()
+
+
+def test_an_api_key_route_treats_an_upgrade_header_as_on_main(gateway_factory, upstream):
+    """A2-B7: the 426 answer is the subscription routes'; an API key route
+    drops the hop-by-hop Upgrade header and goes on."""
+    gw = gateway_factory()
+    resp, _ = gw.request("POST", "/anthropic/v1/messages", body=b"{}", headers={"x-api-key": "x", "Connection": "Upgrade", "Upgrade": "websocket"})
+    assert resp.status != 426 and upstream.seen and "upgrade" not in {k.lower() for k, _ in upstream.seen[-1].headers}
+
+
+def test_stored_metadata_on_a_subscription_route_holds_the_filtered_headers(chatgpt_factory, upstream):
+    """A2-S2: the meta file holds what the client got, not the upstream's cookies."""
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(200, b"{}", [("Content-Type", "application/json"), ("Set-Cookie", "__cf_bm=abc"), ("Location", "https://x.invalid/")])
+    gw.request("GET", "/chatgpt/backend-api/codex/models", headers=CLIENT)
+    gw.log_lines(1)  # the request's line, written once its meta file is
+    (meta,) = [json.loads(p.read_text()) for p in sorted(gw.log_dir.rglob("*.meta.json"))]
+    names = {n.lower() for n, _ in meta["response_headers"]}
+    assert "set-cookie" not in names and "location" not in names and "content-type" in names
+
+
+@pytest.mark.parametrize("field, value", [("plan_type", "pro-4f1c2a9e"), ("structure", "acct_123"), ("account_routing_override", "4f1c2a9e-0000")])
+def test_projected_fields_take_only_their_known_shapes(field, value):
+    """A2-S4: a value that could carry an id never passes through."""
+    from gateway.credentials import project_accounts_check
+
+    entry = {**ACCOUNTS["accounts"][0], field: value}
+    out = json.loads(project_accounts_check(json.dumps({**ACCOUNTS, "accounts": [entry]}).encode(), REAL_ACCOUNT, PLACEHOLDER_ACCOUNT))
+    assert out["accounts"][0][field] in (None, "")
+    ok = json.loads(project_accounts_check(json.dumps(ACCOUNTS).encode(), REAL_ACCOUNT, PLACEHOLDER_ACCOUNT))
+    assert ok["accounts"][0]["plan_type"] == ACCOUNTS["accounts"][0].get("plan_type")

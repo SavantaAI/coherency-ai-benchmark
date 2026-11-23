@@ -92,8 +92,10 @@ another provider through the gateway.
    `identity`**, whatever the client offered. The client's value is logged as
    `client_accept_encoding` (`(none)` if it sent none). Every other header and
    the body pass unchanged.
-   A request that asks for a WebSocket (`Upgrade: websocket`) gets 426
-   (`websocket_not_relayed`) and is not forwarded, in both modes.
+   On a subscription route a request that asks for a WebSocket (`Upgrade:
+   websocket`) gets 426 (`websocket_not_relayed`) and is not forwarded, in
+   both modes. An API key route drops `Upgrade` as a hop-by-hop header and
+   goes on, as on `main`.
 7. **Response head.** Interim 1xx responses other than 100 (for example 103
    Early Hints) are skipped and logged as `interim_statuses`. The gateway
    answers 502 itself, relaying nothing of the upstream response, when:
@@ -171,7 +173,8 @@ token, which would sign the owner's own Codex out. So:
 - When the access token's `exp` claim is less than 60 seconds away, the
   gateway answers 401 itself (`credential_expired`) and prints "run `codex`
   once on the host to renew the ChatGPT login". Nothing is forwarded, and
-  no body is stored.
+  no body is stored. A login whose `exp` cannot be read starts its route
+  disabled ("the login's access token has no readable expiry").
 - An upstream 401 on a subscription route prints the same hint, on any
   request of the route (the account lookup included), and even when
   screening then replaces the answer (a 502, say).
@@ -197,8 +200,15 @@ backend is not `chatgpt.com` or `NO_CONSTRAINT`, gets 502
 its answer from an allowlist of fields, whatever the upstream's content type
 or transfer coding (an event stream or a chunked body is buffered whole
 first), and sends it as `application/json`. The gateway asks every upstream
-for an uncoded body and refuses a compressed one, as on every route. A non-2xx account answer becomes
-a generic error body of the same status (`projected: generic_error`).
+for an uncoded body and refuses a compressed one, as on every route. The
+projected fields take only the shapes their values are known to take:
+`plan_type`, `structure` and `account_routing_override` are words of letters
+and underscores (`plus`, `personal`), never an id, else null or empty. Which
+answers get a generic body: every non-2xx answer to `GET
+/backend-api/wham/accounts/check` (the one projected path), whatever its
+content, becomes `error_body` of the same status (`projected:
+generic_error`); a 2xx answer that cannot be projected gets 502
+(`projection_failed`).
 
 **Headers a subscription route drops.** On every response of a subscription
 route the gateway drops `Set-Cookie`, `Set-Cookie2`, `Location` and
@@ -211,7 +221,9 @@ before.
 **Query keys.** A route's `query_keys` maps `"METHOD /path"` to the query
 parameter names the gateway forwards; any other key is dropped (logged as
 `query_dropped`), and such a request's body is never forwarded
-(`body_dropped`). The `chatgpt` route forwards `client_version` on `GET
+(`body_dropped`): nothing is read from it (no `model` or `request_stream`
+in the log line), and the headers that describe it (`Content-Type`,
+`Content-Encoding`, `Content-MD5`, digests) are not sent either. The `chatgpt` route forwards `client_version` on `GET
 /backend-api/codex/models` and nothing on `GET
 /backend-api/wham/accounts/check`, which is what Codex 0.171.0 was seen to
 send.
@@ -387,6 +399,11 @@ query or fragment), `hosts`, `credential` (`header`, `format` containing
 non-empty list of `{method, path, match}`), and the optional `blocked_hosts`,
 `projections` and `query_keys` (below).
 
+**No core file.** The gateway process holds the real credential in memory,
+so it sets its own core limit to 0 at start, and the benchmark starts its
+container with `--ulimit core=0`. Stored response metadata on a subscription
+route holds the filtered header list, what the client got.
+
 **The credential on stdin.** A `key_file` or `auth_file` of `-` means the
 credential comes on the gateway's standard input, read once at start (at
 most 1 MiB, with `GATEWAY_CREDENTIAL_STDIN=1`) and held in memory only. The
@@ -473,6 +490,7 @@ Headers are not in it; with `store_bodies` on they go to the meta files.
 | `client_disconnected`, `gateway_error`, `upstream_error` | What went wrong |
 | `closed_by`, `closed_at` | Set when the client closed its connection before the response ended: `client`, and when (UTC). `client_closed_after_terminal` marks a client that closed only after the last event. The driver settles a call cut by a steer from these (cohbench/driver/README.md) |
 | `credential_kind`, `credential_problem` | Subscription routes only (above) |
+| `conversation` | The conversation the request names, when the harness names one: Codex's `thread-id` (else `session-id`) header, its own thread id, recorded as is (it is neither a credential nor an account detail). The driver settles a call cut by a steer only in the steered conversation |
 | `query_dropped`, `body_dropped`, `projected` | A request narrowed by `query_keys`; a projected answer |
 
 The request's `model` and `stream` are found without parsing the body: a scan
