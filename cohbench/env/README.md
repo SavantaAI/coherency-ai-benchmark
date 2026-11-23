@@ -19,6 +19,17 @@ the images that record says its call built or pulled.
 An episode removes its own containers, networks, volumes and snapshot
 (probe copy) images, by exact name.
 
+Harness images (`images.HARNESS_BUILD_ARGS`, each on `docker/base`):
+
+| Harness | Recipe | Pinned version | Settings in the image |
+|---|---|---|---|
+| `pi` | `docker/pi` | `@earendil-works/pi-coding-agent` 1.6.0 | `PI_OFFLINE=1`, no version check, no telemetry |
+| `claude` | `docker/claude` | `@anthropic-ai/claude-code` 2.1.330 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `codex` | `docker/codex` | `@openai/codex` 0.171.0 (published 2026-11-20; `codex --version` prints `codex-cli 0.171.0`) | `/etc/codex/config.toml` (Codex's system layer, root-owned): analytics, ChatGPT apps and the plugin catalog off. Every other setting at Codex's defaults |
+
+The gateway and scripted server images run Python 3.14 (`python:3.14.4-slim-bookworm`)
+for `compression.zstd`: Codex compresses its request bodies.
+
 ### Image input fingerprints
 
 Every locally built image carries a SHA-256 recipe fingerprint in the
@@ -126,17 +137,36 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   `Site.copy_logs(role, dest, keys)` copies a service's log directory out of
   its container through Docker into memory, scans it for every key, and
   unpacks it into a private (0700) directory.
-- **Provider.** `Upstream.real(key_file, provider=ANTHROPIC)` or
-  `Upstream.scripted(script)`. A `Provider` names the gateway route, the
-  API host the harness resolves to the gateway, the upstream URL, and the
-  placeholder credential's variable and shape in the harness container.
-  Only Anthropic is defined and exercised; another vendor needs a
-  `Provider`, a gateway route of that name and the harness's model slug.
+- **Provider.** `Upstream.real(credential_file, provider=...)` or
+  `Upstream.scripted(script, provider=...)`. A `Provider` names the gateway
+  route, the API host the harness resolves to the gateway, the hosts the
+  gateway only refuses (a token refresh endpoint, also resolved to the
+  gateway), the upstream URL, the credential kind and its path in the
+  gateway, how the harness finds the gateway's CA, and the placeholder in
+  the harness container. Three are defined (`site.PROVIDERS`):
+
+  | Provider | Gateway route | Credential | Placeholder in the harness container | Exercised |
+  |---|---|---|---|---|
+  | `ANTHROPIC` | `anthropic` | an API key file | `ANTHROPIC_API_KEY` | Pi, live and scripted |
+  | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | `/home/node/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
+  | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
+
+  The `CHATGPT` placeholder (`placeholder_chatgpt_auth`) is a fresh
+  `auth.json` per container: random access, refresh and id tokens (JWTs with
+  random signatures), a random account id and user id, a neutral email.
+  Only the plan type and the access token's expiry are copied from the real
+  login, so Codex starts and behaves as on that plan. `Provider.load` reads
+  the login with `docker.load_chatgpt_auth`, which refuses one that has
+  expired or expires within 10 minutes, with the hint to run `codex` once on
+  the host. The `KeySource` of a login holds its whole text (what the
+  gateway gets) and scans for each token and the account id separately
+  (`KeySource.needles`); every scan in this package uses all of them.
 - **Real upstream.** The gateway reaches the upstream URL over a plain
   egress network. `Upstream.real` reads the key file once into a
   `KeySource` snapshot. The gateway container is created first, the
   snapshot's bytes are copied into it from memory (`docker cp` of a one-file
-  tar) as `/run/secrets/anthropic_key`, owned by the gateway's uid 10001 with
+  tar) as the provider's credential path (`/run/secrets/anthropic_key`,
+  `/run/secrets/chatgpt_auth`), owned by the gateway's uid 10001 with
   mode 0400, and only then is it started. So the gateway can read it whatever
   the host user and uid mapping (a bind mount of a host file owned by
   another uid would be unreadable on native Linux), no copy is left on the
@@ -156,7 +186,8 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   container mounts it at `/work/project` with `volume-nocopy`. The path is
   fixed: the harness image's entrypoint starts T3 there, so another path is
   refused. There is no bind mount into the harness container: the CA
-  certificate is copied in with `docker cp` before its first start.
+  certificate, and a provider's placeholder file, are copied in with
+  `docker cp` before its first start.
 - **Watcher** (cohbench/watcher). Started before the harness container, as
   cohbench/watcher/README.md ("Docker") and docker/watcher/Dockerfile
   require: started as root with `--cap-drop ALL --cap-add SETUID --cap-add

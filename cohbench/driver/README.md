@@ -362,10 +362,12 @@ What the driver does not handle, by design or for now:
 ## Harness descriptions
 
 `harness.py` holds everything harness-specific: T3 provider instance, the
-model slug per provider, options, version command, home and session
-directories, T3's status cache, the project instruction file, the question
-tool, the exact `send_to_user` tool names, whether it is the reference
-harness, and the trajectory profile.
+model API account it runs on (`provider`, a `cohbench/env/site.py`
+provider), the model slug per provider, options, version command, home and
+session directories, T3's status cache, the project instruction file, the
+question tool, the exact `send_to_user` tool names, files this project puts
+in its image, whether it is the reference harness, and the trajectory
+profile.
 
 - **Pi 1.6.0**, the reference harness: `anthropic/<model>`, `thinking: off`,
   instruction file `AGENTS.md` (Pi loads it from the working directory
@@ -382,6 +384,29 @@ harness, and the trajectory profile.
   driver proof, D-002): its instruction file, question tool and steering are
   from the proof's notes and T3's adapter. T3 can compact an idle Claude
   thread on its own (`IdleCompactionService`, beta); not handled.
+
+- **Codex 0.171.0**, a native harness on the owner's ChatGPT subscription
+  (provider `chatgpt`): model names as Codex has them (`gpt-6-luna`), no
+  option sent by default (a caller may send T3's `reasoningEffort`),
+  instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
+  under `~/.codex/sessions`, question tool `request_user_input_async` (it
+  returns at once; T3 shows a pending `user_input` request and delivers the
+  answer to Codex as a message), `send_to_user` named
+  `t3-code.send_to_user` (from inside Codex's `exec`) or
+  `t3-code-direct.send_to_user`. T3 reports native steering
+  (`supportsActiveSteering`). Exercised in the driver proof on 2026-11-23
+  (all eight operations) and under the scripted model API through the
+  runner. Codex's model writes JavaScript for one `exec` tool that calls the
+  shell and other tools; T3's records show the nested calls, not the
+  program (cohbench/trajectory/README.md). When a command started in a turn
+  ends after the turn, T3 wakes Codex with a message of its own
+  ("Background command completed ...") that starts a run the runner did
+  not send; it reaches the hand-back as a T3-started run.
+
+  The login is never refreshed. A run whose model calls the gateway refused
+  for the credential (expired, or rejected by the upstream with 401) ends
+  `wait` with a fatal `DriverFailure` that says to run `codex` once on the
+  host; every later call raises again.
 
 `diagnostic_question_tool=True` installs the driver proof's diagnostic Pi
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking

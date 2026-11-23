@@ -1181,20 +1181,20 @@ the text in `user_text`.
 
 ### Tool calls
 
-| Neutral tool | Class | Pi 1.6.0 | Claude Code 2.1.330 (unverified) |
-|---|---|---|---|
-| `shell` | shell | `bash` (observed) | `Bash` |
-| `file_read` | file_read | `read` (observed) | `Read` |
-| `file_write` | file_write | `write` (observed) | `Write` |
-| `file_edit` | file_edit | `edit` | `Edit`, `MultiEdit`, `NotebookEdit` |
-| `search` | search | `grep`, `find`, `ls` | `Glob`, `Grep` |
-| `web_fetch`, `web_search` | web | none | `WebFetch`, `WebSearch` |
-| `subagent` | subagent | T3's `delegate_task` (observed) | `Agent`, `Task`, T3's `delegate_task` |
-| `ask_user` | question | the driver proof's diagnostic `ask_user` (observed) | `AskUserQuestion` |
-| `request_secret`, `send_to_user` | question, message | T3's (observed) | T3's |
-| `tool_discovery` | other | `tool_search` (observed) | `ToolSearch` |
-| `harness_other` | other | none | 16 other built-ins |
-| any other T3 tool, unprefixed | other | `orchestrator_capabilities` (observed) | the same names |
+| Neutral tool | Class | Pi 1.6.0 | Claude Code 2.1.330 (unverified) | Codex 0.171.0 |
+|---|---|---|---|---|
+| `shell` | shell | `bash` (observed) | `Bash` | a `command_execution` with no title (observed); `/bin/bash -lc '<script>'` becomes `<script>`, the wrapper withheld |
+| `file_read` | file_read | `read` (observed) | `Read` | `view_image` (unverified) |
+| `file_write` | file_write | `write` (observed) | `Write` | a titleless `file_change` whose `changes` are all `add`, its `diffStr` the new text (observed) |
+| `file_edit` | file_edit | `edit` | `Edit`, `MultiEdit`, `NotebookEdit` | any other titleless `file_change` (unverified) |
+| `search` | search | `grep`, `find`, `ls` | `Glob`, `Grep` | none |
+| `web_fetch`, `web_search` | web | none | `WebFetch`, `WebSearch` | `web_search` (unverified) |
+| `subagent` | subagent | T3's `delegate_task` (observed) | `Agent`, `Task`, T3's `delegate_task` | T3's `delegate_task` (observed), `spawn_agent` (unverified) |
+| `ask_user` | question | the driver proof's diagnostic `ask_user` (observed) | `AskUserQuestion` | none: `request_user_input_async` leaves only T3's request item (observed) |
+| `request_secret`, `send_to_user` | question, message | T3's (observed) | T3's | T3's, named `t3-code.<tool>` or `t3-code-direct.<tool>` (observed) |
+| `tool_discovery` | other | `tool_search` (observed) | `ToolSearch` | none (Codex filters `ALL_TOOLS` inside `exec`, which T3 does not show) |
+| `harness_other` | other | none | 16 other built-ins | `exec`, `wait`, `sleep` and Codex's agent helpers (unverified) |
+| any other T3 tool, unprefixed | other | `orchestrator_capabilities` (observed) | the same names | `orchestrator_capabilities` (observed) |
 
 The stored request bodies list 26 Claude Code built-ins: 10 map to shared
 names and 16 to `harness_other`. The profile also lists `Glob`, `Grep`,
@@ -1227,7 +1227,8 @@ profile's shell tool, or a file change whose title is not one of its file
 tools, is an `unknown` item, so a wrong profile fails. Lost: the native name.
 Observed for `bash`, `write`, `read`, `tool_search`, `ask_user`.
 
-**R4. T3's tool prefixes are removed** (`mcp__t3-code__`, `mcp__t3_code__`),
+**R4. T3's tool prefixes are removed** (`mcp__t3-code__`, `mcp__t3_code__`,
+and for Codex `t3-code.` and `t3-code-direct.`),
 and `delegate_task` becomes the neutral `subagent` call. A prefixed name not
 on the format's list is `unknown`. Lost: the prefix. Observed for one prefix,
 tested for both.
@@ -1475,6 +1476,50 @@ user's command `printf '%s-%s\n' END T005522` prints `END-T005522`; the user
 never typed the hyphenated form, so each of the agent's 24 replies counts as
 a private identifier sent to the user.
 
+## Codex
+
+The Codex profile (`adapters/codex.py`) was written against the Codex driver
+proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5051).
+
+- **What T3 records is what Codex's app server reports, not what the model
+  wrote.** Codex's model calls one tool, `exec`, with a JavaScript program
+  that calls the shell and other tools, and reads only what the program
+  returns with `text()`. T3 shows each nested call as its own item, with the
+  command's whole output. In the proof's export the model's programs printed
+  only the last line of each 1,000-line output, so the trajectory's tool
+  output for Codex is what the command printed, which the model may not have
+  read. The identifier registry built from it can count an identifier as
+  seen that the model never saw. Pi's tool output is what the model read.
+  Not corrected here; see Open questions.
+- **Questions.** `request_user_input_async` returns at once. T3 records a
+  `user_input_request` item and, once answered, a `user_message` with message
+  id `async-answer:<request id>` that carries `<question>\n<answer>` to
+  Codex. The normaliser drops that message (manifest `dropped`, reason "a
+  question's answer, delivered to the harness as a message") because the
+  answer event already holds the answer; a second user message would tell
+  which harness asked. The answer's text comes from the runner, a question
+  tool's output, or, new for an async question, T3's own record on the item
+  (`questionAnswer.answers`, manifest `answer_source` "T3's record of the
+  answer").
+- **T3's wake notices.** When a command ends after the turn that started it,
+  T3 starts a run of its own for Codex with a `notification` item; it maps
+  as before (no user message).
+- **Sessions.** The cross-check reads Codex's rollout file: the app
+  server's `item_completed` records, by the ids T3 uses. A long command
+  output is kept there cut in the middle ("... command output truncated for
+  persistence ...") while T3 holds it whole.
+- **Byte identity.** `tests/trajectory/test_identity_codex.py` rewrites
+  three saved Pi records into these Codex shapes (subagent through
+  `delegate_task`, a secret request, a question answered by message) and
+  requires byte-identical trajectories and a passing blindness scan. Pi's
+  `tool_search` and the proof's diagnostic `ask_user` call, which Codex has no
+  counterpart for, are taken out of both sides first.
+- **Blindness tells added:** `chatgpt` and Codex call and item ids in
+  structure; Codex's rollout file name, `~/.codex`, `CODEX_*` variables,
+  `request_user_input`, `spawn_agent`, `exec_command`, `apply_patch`, the
+  `t3-code.` prefix and the `/bin/bash -lc` wrapper as counted content tells;
+  Codex's `exec` result header as a decoration.
+
 ## The adapter interface
 
 `normalise(segments, profile, hints)` takes the episode's sources in order
@@ -1564,6 +1609,11 @@ The messaging operation saved no thread record, only its `send_to_user`
 item. The pending operation's first round, with stock Pi, saved none either.
 
 ## Open questions
+
+- Codex: should the trajectory's tool output be what the model read (the
+  `exec` program's result in Codex's rollout) rather than what the command
+  printed (T3's record)? The two differ whenever the program filters the
+  output. Only the rollout has the first, and it keeps long outputs cut.
 
 - The real watcher fixture was regenerated on 2026-11-22 with the watcher's
   fifth round (D-036, D-037). Its blob limit is 4,096 bytes, so from the

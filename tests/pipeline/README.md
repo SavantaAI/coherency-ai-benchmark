@@ -92,6 +92,10 @@ selected those log observations.
 uv run --isolated --python 3.12 python -m tests.pipeline.real runs/self-check-ROOT/suite runs/self-check-ROOT/first runs/self-check-live
 ```
 
+`--harness codex` runs the same five cases under Codex 0.171.0, still on the
+scripted model API (its Responses front, cohbench/scripted/README.md), with
+model name `gpt-6-luna`. No live model is called either way.
+
 Replace `ROOT` with the directory from a passing pytest run. The module
 checks the reference expectations, reports and determinism before opening
 Docker. Its output directory must be new. It uses only the scripted API,

@@ -13,6 +13,7 @@ Python 3.12, standard library only. Files:
 | `script.py` | The script format, its validator, templates, conditions and the regular expression check |
 | `engine.py` | Episode state, how a request finds its handler and step, the policy |
 | `wire.py` | Request parsing and checks, the event stream and response bodies, token estimates |
+| `codex.py` | The OpenAI Responses front for Codex: a Codex request as a Messages request, the engine's reply as Codex code-mode calls |
 | `server.py` | The API listener, the admin listener, the request log |
 | `ids.py` | Message, request and tool call ids in the real format |
 | `schema.json` | The script format as a JSON Schema, for editors |
@@ -571,6 +572,52 @@ without the deferred ones (`defer_loading: true`), plus every
 In the stored runs T3's tools such as `send_to_user` reach Pi this way after
 a `tool_search` call. A script that calls them must call `tool_search` first,
 as the real model did.
+
+## Codex: the Responses front
+
+`POST /backend-api/codex/responses` takes the requests Codex 0.171.0 sends
+on a ChatGPT login (the gateway's `chatgpt` route points there on a
+scripted site). `codex.py` turns each into the Messages request the engine
+already answers, and the engine's reply into Responses output items. The
+engine does not change, and a script written for Pi runs under Codex as it
+is.
+
+| Codex sends | The engine sees |
+|---|---|
+| developer messages before the first user message | the system prompt. Later developer messages (T3 repeats its instructions every turn) are left out |
+| user messages | user text, except Codex's own context (`<environment_context>`, the AGENTS.md block, abort notices) and T3's wake notices to Codex ("Background command completed", "Subagent completed:"), which are left out so handler numbering is the user's |
+| an `exec` call this front wrote | the engine's own `tool_use` (its name and input ride on a `// ref: <hex>` line of the program), with Codex's call id `call_<hex of the engine's id>` |
+| that call's output | the `tool_result`, Codex's `Script completed ... Output:` header removed, `is_error` when the program printed `Command exited with code N` (N not 0) |
+| a yielded cell (`Script running with cell ID N`, when a steer arrives during a command) | nothing yet: the front alone answers with Codex's `wait` on the cell, and when the cell ends the engine gets the call's result followed by the steer, as Pi delivers a steer |
+| `request_user_input_async`, its `{"accepted":true}`, then the answer message `<question>\n<answer>` | `ask_user` and one tool result holding the answer |
+| a history with nothing after the engine's last reply | nothing: an empty reply (a turn T3 started with its own notice) |
+
+| The engine replies | Codex gets |
+|---|---|
+| text | an assistant message, `phase` commentary before a call and final_answer otherwise |
+| `bash` | `exec` running the command through `tools.exec_command`, polling `write_stdin` past Codex's 30 s yield, printing the output and `Command exited with code N` on failure (Pi's result text) |
+| `write`, `edit`, `read` | `exec` running one `python3` command (arguments base64, no shell quoting) that does what Pi's tool does and prints Pi's result text |
+| `tool_search` | `exec` filtering Codex's `ALL_TOOLS` by the query |
+| T3's `mcp__t3-code__<tool>` | `exec` calling `tools.mcp__t3_code__<tool>` and printing its text |
+| `ask_user` | `request_user_input_async` |
+
+The tools the engine checks calls against are Pi's (`codex.OFFERED`) plus
+T3's, fixed in the front: Codex lists its nested tools only inside the
+`exec` description. Usage goes out in the Responses shape. Responses are
+sent with no `Content-Type`, as the ChatGPT backend sends them. Request
+bodies may be zstd (Codex compresses them), which needs Python 3.14; the
+image runs 3.14.
+
+The server also answers Codex's two other calls: `GET
+/backend-api/wham/accounts/check` with one account, the id the gateway
+sends in `chatgpt-account-id` (which the gateway then projects onto the
+placeholder), and `GET /backend-api/codex/models` with 404, so Codex uses the
+model information it ships with.
+
+Limits of the front: a file write, edit or read is a shell command in T3's
+record, not a file change; Codex's own subagents (`spawn_agent`) and
+`apply_patch` are not scripted; delegation goes through T3's
+`delegate_task`, untested under Codex.
 
 ## What Pi sends and needs
 
