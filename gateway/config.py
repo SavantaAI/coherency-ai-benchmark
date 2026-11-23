@@ -127,6 +127,9 @@ class Route:
         return {self.credential_header} | ({self.account_header} if self.account_header else set())
 
     def expired(self, now: float, skew: float = 60.0) -> bool:
+        """A subscription login with no readable expiry counts as expired (A2-B3)."""
+        if self.credential_kind == "chatgpt_auth" and self.expires_at is None:
+            return True
         return self.expires_at is not None and now >= self.expires_at - skew
 
     @property
@@ -362,6 +365,10 @@ def load_credential(route: "Route", stdin_credential: bytes | None = None) -> No
         auth, reason = read_chatgpt_auth(route.key_file, data)
         if auth is None:
             route.key, route.disabled_reason = None, reason
+            return
+        if auth.expires_at is None:
+            # An expiry that cannot be read is refused, never assumed (A2-B3).
+            route.key, route.disabled_reason = None, "the login's access token has no readable expiry (exp)"
             return
         route.key, route.account_id, route.other_secrets, route.expires_at = auth.access_token, auth.account_id, auth.other_secrets, auth.expires_at
         route.disabled_reason = None

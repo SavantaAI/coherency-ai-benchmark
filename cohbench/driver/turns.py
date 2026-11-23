@@ -494,13 +494,18 @@ def _gateway_records(lines: Any, log_dir: Path, deadline: float | None) -> list[
             continue
         rec = json.loads(line)
         rec["error_type"], rec["error_message"] = None, None
+        # The credential flag is the record's own, read before any body; a
+        # record carrying it needs no body, and no body can hide it (A2-B5).
+        if credential_refused(rec):
+            out.append(rec)
+            continue
         if isinstance(rec.get("status"), int) and rec["status"] >= 400 and rec.get("id"):
             try:
                 err = json.loads((Path(log_dir) / "bodies" / f"{rec['id']}.response").read_text()).get("error")
                 if isinstance(err, dict):
                     # OpenAI and the ChatGPT backend may name the kind in `code`.
                     rec["error_type"], rec["error_message"] = err.get("type") or err.get("code"), err.get("message")
-            except (OSError, json.JSONDecodeError, AttributeError):
+            except (OSError, ValueError, AttributeError):  # ValueError: undecodable text or JSON
                 pass
         out.append(rec)
     return out
@@ -575,7 +580,7 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
         _check(deadline)
         try:
             body = (Path(log_dir) / "bodies" / f"{r['id']}.request").read_text()
-        except (OSError, KeyError):
+        except (OSError, KeyError, ValueError):  # ValueError: a body that is not text (zstd, say)
             body = None
         blocks = _last_user_blocks(body)
         if blocks and any(t in blocks for t in message_texts if t):

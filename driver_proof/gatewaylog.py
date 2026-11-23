@@ -76,12 +76,15 @@ def load(log_dir: Path) -> list[dict[str, Any]]:
 
 
 def _error(log_dir: Path, rec: dict[str, Any]) -> tuple[str | None, str | None]:
+    # The credential flag is the record's own (A2-B5): no body is read for it.
+    if rec.get("credential_problem") in CREDENTIAL_PROBLEMS:
+        return None, None
     if not isinstance(rec.get("status"), int) or rec["status"] < 400 or not rec.get("id"):
         return None, None
     body = log_dir / "bodies" / f"{rec['id']}.response"
     try:
         data = json.loads(body.read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):  # ValueError: undecodable text or JSON
         return None, None
     err = data.get("error") if isinstance(data, dict) else None
     if not isinstance(err, dict):
@@ -114,7 +117,7 @@ def in_window(records: list[dict[str, Any]], start: str | None, end: str | None,
 def request_body(log_dir: Path, rec: dict[str, Any]) -> str | None:
     try:
         return (log_dir / "bodies" / f"{rec['id']}.request").read_text()
-    except (OSError, KeyError):
+    except (OSError, KeyError, ValueError):
         return None
 
 

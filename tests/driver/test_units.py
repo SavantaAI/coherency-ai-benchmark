@@ -1622,3 +1622,23 @@ def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(t
     src = inspect.getsource(Episode.wait)
     assert "if handed_back:\n            # Whatever the runs' status" in src and "self._check_credential(fin)" in src
     assert "self._check_credential(" in inspect.getsource(Episode.export)
+
+
+def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
+    """A2-B5: the flag is read from the record before any body; a stored body
+    that is not text (a zstd request, a binary answer) breaks nothing."""
+    from driver_proof import gatewaylog
+
+    (tmp_path / "bodies").mkdir()
+    (tmp_path / "bodies" / "r1.response").write_bytes(b"\x28\xb5\x2f\xfd\xff\xfe")
+    (tmp_path / "bodies" / "r2.response").write_bytes(b"\xff\xfe\x00")
+    (tmp_path / "bodies" / "r2.request").write_bytes(b"\x28\xb5\x2f\xfd\xff")
+    lines = [{"id": "r1", "time": "2026-11-23T10:00:01Z", "method": "POST", "path": "/backend-api/codex/responses", "status": 401, "credential_problem": "rejected"},
+             {"id": "r2", "time": "2026-11-23T10:00:02Z", "method": "POST", "path": "/backend-api/codex/responses", "status": 500}]
+    (tmp_path / "requests.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    recs = turns.load_gateway_log(tmp_path)
+    assert [turns.credential_refused(r) for r in recs] == [True, False]
+    assert [gatewaylog.refused(r) for r in gatewaylog.load(tmp_path)] == [True, False]
+    run = {"id": "run", "status": "failed", "startedAt": "2026-11-23T10:00:00Z", "completedAt": "2026-11-23T10:00:03Z"}
+    assert turns.refusal(tmp_path, run, [], ["hi"])["credential"] is True
+    assert gatewaylog.request_body(tmp_path, {"id": "r2"}) is None

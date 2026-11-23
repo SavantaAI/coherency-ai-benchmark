@@ -111,12 +111,18 @@ def check_credential_lifetime(upstream: Upstream, time_budget_s: float | None, *
     the episode could end. Raises EpisodeError with the renew hint; never
     refreshes."""
     key = upstream.key
-    exp = key.info("expires_at") if key is not None and key.kind == "chatgpt_auth" else None
-    if exp is None:
+    if key is None or key.kind != "chatgpt_auth":
         return
+    exp = key.info("expires_at")
+    from gateway.credentials import RENEW_HINT
+
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+        # A login whose expiry cannot be read is refused (A2-B3).
+        raise EpisodeError(f"the ChatGPT login has no readable expiry; {RENEW_HINT}")
     need = (time_budget_s if time_budget_s is not None else NO_BUDGET_S) + CREDENTIAL_MARGIN_S
     left = exp - (time.time() if now is None else now)
-    if left < need:
+    # The remaining lifetime must exceed the budget plus margin: equal is too little (A2-B3).
+    if left <= need:
         from gateway.credentials import RENEW_HINT
 
         raise EpisodeError(f"the ChatGPT login expires in {max(left, 0) / 3600:.1f} h, less than the episode's time budget plus margin "

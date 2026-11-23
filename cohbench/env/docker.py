@@ -480,7 +480,10 @@ def load_chatgpt_auth(path: str | Path, *, repo_root: Path | None = None, now: f
     if auth is None:
         raise ValueError(f"{reason} ({p})")
     now = time.time() if now is None else now
-    if auth.expires_at is not None and now >= auth.expires_at - 600:
+    if auth.expires_at is None:
+        # Refused, never assumed good (A2-B3).
+        raise ValueError(f"the ChatGPT login in {p} has no readable expiry; {RENEW_HINT}")
+    if now >= auth.expires_at - 600:
         raise ValueError(f"the ChatGPT login in {p} has expired or expires within 10 minutes; {RENEW_HINT}")
     extra = (auth.access_token, auth.account_id, *auth.other_secrets)
     from .placeholder import shape_of

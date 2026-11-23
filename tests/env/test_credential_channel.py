@@ -158,3 +158,33 @@ def test_the_stdin_write_cannot_block_the_launcher(monkeypatch):
     with pytest.raises(edk.DockerError, match="in time"):
         edk.start_with_stdin("never-reads", b"x" * (8 << 20), timeout=1)
     assert time.monotonic() - t0 < 15
+
+
+def test_an_unreadable_expiry_is_refused_and_the_comparison_is_strict(tmp_path):
+    """A2-B3: a login whose expiry cannot be read is refused at load, by the
+    episode and by the gateway; a lifetime exactly equal to the budget plus
+    margin is too little."""
+    from cohbench.driver.episode import CREDENTIAL_MARGIN_S, EpisodeError, check_credential_lifetime
+    from cohbench.env.docker import load_chatgpt_auth
+
+    now = 1_800_000_000.0
+    key = KeySource(tmp_path / "x", "{}", kind="chatgpt_auth", meta=(("expires_at", now + 3 * 3600),))
+    with pytest.raises(EpisodeError):
+        check_credential_lifetime(Upstream("real", key=key, provider=CHATGPT), 3 * 3600 - CREDENTIAL_MARGIN_S, now=now)
+    none = KeySource(tmp_path / "x", "{}", kind="chatgpt_auth", meta=(("expires_at", None),))
+    with pytest.raises(EpisodeError, match="no readable expiry"):
+        check_credential_lifetime(Upstream("real", key=none, provider=CHATGPT), 60, now=now)
+    tokens = {"id_token": _jwt({"x": 1}), "access_token": _jwt({"sub": "s"}), "refresh_token": "rt_made-up-0123456789abcdef", "account_id": "acct-made-up-0001"}
+    path = tmp_path / "auth.json"
+    path.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": tokens}))
+    with pytest.raises(ValueError, match="no readable expiry"):
+        load_chatgpt_auth(path)
+    from gateway.config import load_config
+
+    doc = {"transparent": {"enabled": True, "port": 0},
+           "routes": [{"name": "r", "prefix": "/r", "upstream": "https://chatgpt.com", "hosts": ["chatgpt.com"], "credential": {"kind": "chatgpt_auth", "auth_file": "-"},
+                       "allow": [{"method": "POST", "path": "/x"}]}]}
+    cfgp = tmp_path / "g.json"
+    cfgp.write_text(json.dumps(doc))
+    (r,) = load_config(cfgp, env={}, stdin_credential=path.read_bytes()).routes
+    assert not r.enabled and "no readable expiry" in r.disabled_reason
