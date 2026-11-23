@@ -204,11 +204,13 @@ for an uncoded body and refuses a compressed one, as on every route. The
 projected fields take only the shapes their values are known to take:
 `plan_type`, `structure` and `account_routing_override` are words of letters
 and underscores (`plus`, `personal`), never an id, else null or empty. Which
-answers get a generic body: every non-2xx answer to `GET
+answers get a generic body: every buffered non-2xx answer to `GET
 /backend-api/wham/accounts/check` (the one projected path), whatever its
 content, becomes `error_body` of the same status (`projected:
 generic_error`); a 2xx answer that cannot be projected gets 502
-(`projection_failed`).
+(`projection_failed`). Only an answer with a body is buffered: a bodyless
+one (a 304, a 204) passes as it is, with no body and no `projected` field,
+its head filtered as above.
 
 **Headers a subscription route drops.** On every response of a subscription
 route the gateway drops `Set-Cookie`, `Set-Cookie2`, `Location` and

@@ -656,3 +656,49 @@ def test_projected_fields_take_only_their_known_shapes(field, value):
     assert out["accounts"][0][field] in (None, "")
     ok = json.loads(project_accounts_check(json.dumps(ACCOUNTS).encode(), REAL_ACCOUNT, PLACEHOLDER_ACCOUNT))
     assert ok["accounts"][0]["plan_type"] == ACCOUNTS["accounts"][0].get("plan_type")
+
+
+def test_a_dropped_body_takes_its_encoding_from_the_store_and_meta_holds_the_relayed_headers(tmp_path, upstream):
+    """Round 3 minors: a GET whose body is dropped passes no Content-Encoding
+    or Content-Range on to the body store, and the stored response metadata
+    holds the header list the client got, hop-by-hop headers removed."""
+    from gateway.config import DEFAULT_CONFIG_PATH
+
+    text, _ = auth_json()
+    cfg = json.loads(DEFAULT_CONFIG_PATH.read_text())
+    route = next(r for r in cfg["routes"] if r["name"] == "chatgpt")
+    route.update(upstream=upstream.url, credential={"kind": "chatgpt_auth", "auth_file": str(tmp_path / "a")})
+    (tmp_path / "a").write_text(text)
+    cfg.update(routes=[route], listen={"host": "127.0.0.1", "port": 0, "prefix_routes": True}, insecure_allow_http_upstream=True,
+               log_dir=str(tmp_path / "logs"), transparent={"enabled": False}, store_bodies=True)
+    (tmp_path / "g.json").write_text(json.dumps(cfg))
+
+    def hop(handler, seen):
+        data = b'{"models":[]}'
+        handler.send_response_only(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.send_header("Connection", "keep-alive, X-Hop")
+        handler.send_header("Keep-Alive", "timeout=5")
+        handler.send_header("X-Hop", "1")
+        handler.send_header("X-Kept", "1")
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    upstream.behavior = hop
+    server = GatewayServer(load_config(tmp_path / "g.json", env={}))
+    started: list = []
+    _start(server, started)
+    try:
+        gw = Gateway(server, tmp_path / "logs")
+        gw.request("GET", "/chatgpt/backend-api/codex/models?client_version=0.171.0", body=b"\x28\xb5\x2f\xfd-not-zstd",
+                   headers={**CLIENT, "Content-Encoding": "zstd", "Content-Range": "bytes 0-9/10"})
+        line = gw.log_lines(1)[-1]
+        assert line["body_dropped"] > 0 and "request_body_withheld" not in line
+        meta = json.loads((tmp_path / "logs" / "bodies" / f"{line['id']}.meta.json").read_text())
+        names = [n.lower() for n, _ in meta["response_headers"]]
+        assert "x-kept" in names and not {"connection", "keep-alive", "x-hop"} & set(names)
+    finally:
+        for s in started:
+            s.shutdown()
+            s.server_close()

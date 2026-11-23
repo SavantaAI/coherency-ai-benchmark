@@ -47,6 +47,14 @@ HOP_BY_HOP = {
     "upgrade",
     "expect",
 }
+def _relayed_drop(resp, relay) -> set[str]:
+    """Response header names the client does not get (Relay._send_head):
+    hop-by-hop ones, those the response's Connection header names, and the
+    route's own (`Relay.client_drop`)."""
+    named = {t.strip(" \t").lower() for v in (resp.msg.get_all("Connection") or []) for t in v.split(",")}
+    return HOP_BY_HOP | named | (relay.client_drop() if relay is not None else set())
+
+
 # Credentials a client might send. They are dropped and replaced by the route's.
 CLIENT_CREDENTIALS = {"x-api-key", "authorization"}
 # Response headers a subscription route never relays (A-S4).
@@ -1196,7 +1204,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
         if store is not None:
             try:
-                encoding = ", ".join(self.headers.get_all("Content-Encoding") or []) or None
+                # A dropped body is stored as the empty body it now is: the
+                # headers that described it (its encoding, its range) are not
+                # passed on to the store (round 3).
+                encoding = None if narrowing.get("body_dropped") is not None else (", ".join(self.headers.get_all("Content-Encoding") or []) or None)
                 name, withheld = store.write_request(self._request_id, body, encoding)
                 record["request_body_file"] = name
                 if withheld:
@@ -1308,7 +1319,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "upstream_path": record.get("upstream_path"),
             "request_headers_sent": [[n, "[credential]" if n.lower() in masked else v] for n, v in sent_headers],
             "status": record.get("status"),
-            "response_headers": ([[n, v] for n, v in resp.getheaders() if n.lower() not in (relay.client_drop() if relay is not None else set())]
+            # The header list the client got: hop-by-hop headers, those the
+            # response's Connection names, and the route's dropped ones removed (round 3).
+            "response_headers": ([[n, v] for n, v in resp.getheaders() if n.lower() not in _relayed_drop(resp, relay)]
                                  if resp is not None and relay.head_clean else None),
             "request_body": _note(record.get("request_body_withheld")),
             "response_body": _note(record.get("response_body_withheld")),
