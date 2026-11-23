@@ -32,13 +32,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import ids
+from . import codex, ids
 from .engine import Episode, ImportRefused, Outcome, _system_text
 from .script import ScriptError, load_script
 from .wire import (MAX_BODY_BYTES, ApiError, encode_event, message_body, parse_request, prompt_tokens,
                    sse_events)
 
-API_PATHS = ("/v1/messages", "/v1/messages/count_tokens")
+API_PATHS = ("/v1/messages", "/v1/messages/count_tokens", codex.PATH)
+# Codex's two other calls on a ChatGPT login, answered so it starts as it
+# would on the real backend (cohbench/scripted/codex.py).
+CODEX_GETS = ("/backend-api/wham/accounts/check", "/backend-api/codex/models")
 # The admin listener's body limit for /import. A script is at most
 # MAX_BODY_BYTES (32 MiB, the /script limit). An export holds the script and a
 # replacement script as JSON strings (escaping can double them) plus the
@@ -232,6 +235,17 @@ class App:
         attempted = False
         try:
             try:
+                if path in CODEX_GETS and h.command == "GET":
+                    if path.endswith("/accounts/check"):
+                        record.update(kind="accounts_check", status=200)
+                        flush()
+                        h._json(200, codex.accounts_check(h.headers.get("chatgpt-account-id")))
+                    else:
+                        # No catalog: Codex uses the model information it ships with.
+                        record.update(kind="models", status=404)
+                        flush()
+                        h._json(404, {"detail": "Not Found"})
+                    return
                 if path not in API_PATHS:
                     h.close_connection = True
                     raise ApiError(404, "not_found_error", "Not found.")
@@ -242,7 +256,14 @@ class App:
                 if not (h.headers.get("x-api-key") or h.headers.get("authorization")):
                     raise ApiError(401, "authentication_error", "x-api-key header is required")
                 record["request_bytes"] = len(body)
+                body = _decoded(body, h.headers.get("Content-Encoding"))
                 raw = _parse_json(body)
+                if path == codex.PATH:
+                    try:
+                        raw = codex.to_messages(raw)
+                    except codex.FrontError as e:
+                        raise ApiError(400, "invalid_request_error", str(e)) from None
+                    record["front"] = "codex"
                 if path == "/v1/messages/count_tokens":
                     req = parse_request(raw, count_tokens=True)
                     total, _ = prompt_tokens(req.system, req.tools, req.messages)
@@ -269,7 +290,10 @@ class App:
             flush()
             self.episode.reply_attempt(outcome.msg_id)  # before the first byte
             attempted = True
-            self._send(h, req.stream, outcome, rid)
+            if path == codex.PATH:
+                self._send_codex(h, outcome, rid)
+            else:
+                self._send(h, req.stream, outcome, rid)
             self.episode.reply_sent(outcome.msg_id, True)
             self.log.state(self.episode.state)
         except OSError as e:
@@ -292,6 +316,19 @@ class App:
                 pass
         finally:
             flush()
+
+    def _send_codex(self, h: BaseHTTPRequestHandler, o: Outcome, rid: str) -> None:
+        """The reply as the Responses event stream, untyped as the ChatGPT
+        backend sends it to Codex."""
+        if o.delay > 0:
+            time.sleep(o.delay)
+        h._head(200, [("Transfer-Encoding", "chunked"), ("x-request-id", rid)])
+        for name, data in codex.events(o.model, "resp_" + o.msg_id.encode().hex(), codex.output_items(o.blocks), o.usage):
+            chunk = codex.encode(name, data)
+            h.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+            h.wfile.flush()
+        h.wfile.write(b"0\r\n\r\n")
+        h.wfile.flush()
 
     def _send(self, h: BaseHTTPRequestHandler, stream: bool, o: Outcome, rid: str) -> None:
         if o.delay > 0:
@@ -431,6 +468,24 @@ def _finite_float(text: str) -> float:
     if not math.isfinite(x):
         raise ValueError(f"{text} is too large for a number")
     return x
+
+
+def _decoded(body: bytes, encoding: str | None) -> bytes:
+    """A request body in the coding it came in: identity, or zstd (Codex's)
+    where the interpreter has it (Python 3.14 or later)."""
+    enc = (encoding or "").strip().lower()
+    if enc in ("", "identity"):
+        return body
+    if enc == "zstd":
+        try:
+            from compression import zstd
+        except ImportError:
+            raise ApiError(415, "invalid_request_error", "zstd request bodies need Python 3.14 or later") from None
+        try:
+            return zstd.decompress(body)
+        except zstd.ZstdError:
+            raise ApiError(400, "invalid_request_error", "the zstd request body could not be decoded") from None
+    raise ApiError(415, "invalid_request_error", f"unsupported Content-Encoding {enc[:40]}")
 
 
 def _parse_json(body: bytes) -> Any:

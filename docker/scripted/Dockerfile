@@ -6,7 +6,8 @@
 # The API listens on 0.0.0.0:8080 for the gateway. The admin listener binds
 # 127.0.0.1:8081 inside this container, so only `docker exec` from the host
 # reaches it; see cohbench/scripted/README.md.
-FROM python:3.12.16-slim-bookworm
+# 3.14 for compression.zstd: Codex sends its request bodies zstd-compressed.
+FROM python:3.14.4-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -20,7 +21,7 @@ RUN groupadd --system --gid 10002 app \
 
 WORKDIR /app
 # Only this package: the rest of cohbench belongs to other components.
-COPY cohbench/scripted/__init__.py cohbench/scripted/__main__.py cohbench/scripted/engine.py \
+COPY cohbench/scripted/__init__.py cohbench/scripted/__main__.py cohbench/scripted/codex.py cohbench/scripted/engine.py \
      cohbench/scripted/ids.py cohbench/scripted/script.py cohbench/scripted/server.py \
      cohbench/scripted/wire.py \
      /app/cohbench/scripted/

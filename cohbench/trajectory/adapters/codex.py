@@ -64,8 +64,8 @@ class CodexProfile(Profile):
     verified = True
     # Observed: T3 gives a Codex command no title.
     shell_titles = (None,)
-    # Unverified: no Codex run wrote a file through apply_patch while T3 watched.
-    file_change_titles = {None: "file_edit", "apply_patch": "file_edit"}
+    # Observed: a Codex file change has no title (see `file_change`).
+    file_change_titles: dict[str, str] = {}
     harness_tools = {
         "exec_command": "shell",
         "shell": "shell",
@@ -115,6 +115,18 @@ class CodexProfile(Profile):
             prompts, w = prompts_from(a)
             return ToolArgs(tool, {"prompts": prompts}, w)
         return ToolArgs("harness_other", {}, dict(a))
+
+    def file_change(self, item: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+        """Codex reports a patch's effect per file in `changes`. Observed: a
+        file the patch added carries its whole new text as `diffStr`, with
+        operation `add`, so it is a file write. Any other change is an edit
+        whose `diffStr` is the patch (unverified: no run edited a file)."""
+        if item.get("title") is not None:
+            return None, None
+        ops = [c.get("operation") for c in item.get("changes") or [] if isinstance(c, dict)]
+        if ops and all(op == "add" for op in ops) and item.get("newStr") is None:
+            return "file_write", {"newStr": item.get("diffStr"), "diffStr": None}
+        return "file_edit", None
 
     def clean_output(self, tool: str, text: str | None) -> Cleaned:
         # Observed: Codex's command items carry the command's own output, with

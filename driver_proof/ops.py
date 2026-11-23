@@ -284,6 +284,15 @@ def _strip_note(native_text: str, t3_text: str) -> str | None:
     return None
 
 
+def _argv(command: Any) -> list[str] | None:
+    import shlex
+
+    try:
+        return shlex.split(command) if isinstance(command, str) else None
+    except ValueError:
+        return None
+
+
 # Codex's mark where it cut a long command output in its rollout file (observed, 0.171.0).
 CODEX_PERSIST_CUT = "\n... command output truncated for persistence ...\n"
 
@@ -346,13 +355,24 @@ def compare_to_native(export: dict[str, Any], sessions: list[dict[str, Any]]) ->
                 counts["file_change_result_not_carried"] = counts.get("file_change_result_not_carried", 0) + 1
                 continue
             want_input = args.get("command") if item["type"] == "command_execution" else args
-            if item.get("input") != want_input:
+            codex = "argv" in args or call.get("t3_type") is not None
+            if codex and item["type"] == "command_execution":
+                # T3 quotes Codex's argv its own way; the words must be equal.
+                same_input = _argv(item.get("input")) == args.get("argv")
+            else:
+                same_input = item.get("input") == want_input
+            if not same_input:
                 problems.append(f"{item['id'][-30:]}: input differs")
             else:
                 counts["tool_input"] += 1
             got = item.get("output") if item["type"] == "command_execution" else tool_text(item.get("output"))
+            if codex and item["type"] != "command_execution" and isinstance(item.get("output"), dict) and "content" not in item["output"]:
+                # T3 keeps a Codex MCP result as the structured value itself.
+                got = native.canonical(item["output"])
             native_text = result["text"] if result["text"] is not None else ""
-            if got == result["text"]:
+            # T3 keeps no output for a command that printed nothing; Codex's
+            # session has the empty string.
+            if got == result["text"] or (not got and not result["text"]):
                 counts["tool_output"] += 1
             elif isinstance(got, str) and CODEX_PERSIST_CUT in native_text:
                 # Codex keeps a long command output in its rollout cut in the

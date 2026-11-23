@@ -1,0 +1,187 @@
+"""The Responses front for Codex: a script written for Pi answered to
+Codex-shaped requests (Codex 0.171.0's shapes from the driver proof of
+2026-11-23), and the programs it hands Codex doing what Pi's tools do."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from cohbench.scripted import codex
+
+PATH = codex.PATH
+DEV = "You are a coding agent. Help the user."
+ENV = "<environment_context>\n  <cwd>/work/project</cwd>\n</environment_context>"
+
+
+def _sse(data: bytes) -> list[dict]:
+    text = data.decode()
+    assert text.endswith("\n\n")
+    out = []
+    for block in text[:-2].split("\n\n"):
+        name, payload = block.split("\n")
+        assert name.startswith("event: ") and payload.startswith("data: ")
+        d = json.loads(payload[6:])
+        assert d["type"] == name[7:]
+        out.append(d)
+    return out
+
+
+class Codex:
+    """One Codex conversation: the whole history in every request, as Codex
+    sends it over HTTP."""
+
+    def __init__(self, srv):
+        self.srv = srv
+        self.input: list[dict] = [{"type": "additional_tools", "role": "developer", "tools": []},
+                                  {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": DEV}]},
+                                  {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ENV}]}]
+
+    def send(self) -> list[dict]:
+        body = json.dumps({"model": "gpt-6-luna", "stream": True, "store": False, "input": self.input, "reasoning": {"effort": "low"}}).encode()
+        status, headers, data = self.srv.raw("POST", PATH, body, {"x-api-key": None, "authorization": "Bearer placeholder", "accept": "text/event-stream"})
+        assert status == 200, data
+        assert "Content-Type" not in headers  # untyped, as the ChatGPT backend sends it
+        events = _sse(data)
+        assert [e["type"] for e in events][0] == "response.created" and events[-1]["type"] == "response.completed"
+        assert [e["sequence_number"] for e in events] == list(range(len(events)))
+        items = events[-1]["response"]["output"]
+        assert items == [e["item"] for e in events if e["type"] == "response.output_item.done"]
+        self.input += [{**i, "content": i["content"]} if i["type"] == "message" else i for i in items]
+        return items
+
+    def user(self, text: str) -> list[dict]:
+        self.input.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
+        return self.send()
+
+    def output(self, item: dict, text: str) -> list[dict]:
+        self.input.append({"type": "custom_tool_call_output", "call_id": item["call_id"],
+                           "output": [{"type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"}, {"type": "input_text", "text": text}]})
+        return self.send()
+
+
+SCRIPT = {
+    "version": 1,
+    "handlers": [
+        {"steps": [{"do": "bash", "command": "echo job-{{n}}", "say": "Starting.", "capture": [{"var": "job", "regex": "(job-\\d+)"}]},
+                   {"do": "write", "path": "/work/project/out.txt", "content": "{{job}}\n"}],
+         "final": "Done with {{job}}."},
+        {"steps": [{"do": "tool", "name": "mcp__t3-code__send_to_user", "input": {"message": "Heads up: {{job}}"}}], "final": "Sent."},
+    ],
+    "vars": {"n": "7"},
+}
+
+
+def test_a_pi_script_answers_a_codex_conversation(server):
+    server.load(SCRIPT)
+    c = Codex(server)
+    first = c.user("Please run the job.")
+    assert [i["type"] for i in first] == ["message", "custom_tool_call"]
+    assert first[0]["phase"] == "commentary" and first[0]["content"][0]["text"] == "Starting."
+    call = first[1]
+    assert call["name"] == "exec" and re.fullmatch(r"call_[0-9a-f]+", call["call_id"]) and "toolu_" not in json.dumps(first)
+    assert 'tools.exec_command({cmd: "echo job-7"' in call["input"]
+    second = c.output(call, "job-7\n")
+    assert second[0]["type"] == "custom_tool_call" and "tools.exec_command" in second[0]["input"]
+    third = c.output(second[0], "Successfully wrote 6 bytes to /work/project/out.txt")
+    assert [i["type"] for i in third] == ["message"] and third[0]["phase"] == "final_answer"
+    assert third[0]["content"][0]["text"] == "Done with job-7."
+    # The second user message is handler 1: Codex's context message was not counted.
+    nxt = c.user("Anything else?")
+    assert "tools.mcp__t3_code__send_to_user" in nxt[0]["input"] and '"message": "Heads up: job-7"' in nxt[0]["input"]
+    done = c.output(nxt[0], '{"sentMessage":"Heads up: job-7","message":"Shown to the user."}')
+    assert done[0]["content"][0]["text"] == "Sent."
+    log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
+    assert {r.get("front") for r in log if r.get("path") == PATH} == {"codex"}
+
+
+def test_usage_is_in_the_responses_shape(server):
+    server.load({"version": 1, "handlers": [{"steps": [], "final": "ok"}]})
+    c = Codex(server)
+    body = json.dumps({"model": "gpt-6-luna", "stream": True, "input": c.input + [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}]}).encode()
+    _, _, data = server.raw("POST", PATH, body, {"authorization": "Bearer x"})
+    u = _sse(data)[-1]["response"]["usage"]
+    assert set(u) == {"input_tokens", "input_tokens_details", "output_tokens", "output_tokens_details", "total_tokens"}
+    assert u["input_tokens"] > 0 and u["output_tokens"] > 0 and u["total_tokens"] == u["input_tokens"] + u["output_tokens"]
+
+
+@pytest.mark.skipif(not __import__("gateway.usage", fromlist=["ZSTD_AVAILABLE"]).ZSTD_AVAILABLE, reason="zstd needs Python 3.14 or later")
+def test_a_zstd_body_is_read(server):
+    from compression import zstd
+
+    server.load({"version": 1, "handlers": [{"steps": [], "final": "ok"}]})
+    c = Codex(server)
+    body = json.dumps({"model": "m", "stream": True, "input": c.input + [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}]}).encode()
+    status, _, data = server.raw("POST", PATH, zstd.compress(body), {"authorization": "Bearer x", "content-encoding": "zstd"})
+    assert status == 200 and _sse(data)[-1]["response"]["output"][0]["content"][0]["text"] == "ok"
+
+
+def test_the_accounts_and_models_calls(server):
+    status, _, data = server.raw("GET", "/backend-api/wham/accounts/check", None, {"authorization": "Bearer x", "chatgpt-account-id": "acct-123"})
+    got = json.loads(data)
+    assert status == 200 and got["default_account_id"] == "acct-123" and got["accounts"][0]["workspace_backend_origin"] == "NO_CONSTRAINT"
+    status, _, _ = server.raw("GET", "/backend-api/codex/models?client_version=0.171.0", None, {"authorization": "Bearer x"})
+    assert status == 404
+
+
+def test_an_async_question_and_its_answer_message_are_one_tool_result():
+    calls = codex.output_items([{"type": "tool_use", "id": "toolu_01abc", "name": "ask_user", "input": {"question": "Red or blue?", "options": ["red", "blue"]}}])
+    (fc,) = calls
+    assert fc["type"] == "function_call" and fc["name"] == "request_user_input_async" and json.loads(fc["arguments"]) == {"questions": [{"title": "Red or blue?", "options": ["red", "blue"]}]}
+    raw = {"model": "m", "input": [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Pick a color."}]}, fc,
+        {"type": "function_call_output", "call_id": fc["call_id"], "output": '{"accepted":true}'},
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Red or blue?\nblue"}]}]}
+    msgs = codex.to_messages(raw)["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
+    assert msgs[2]["content"] == [{"type": "tool_result", "tool_use_id": "toolu_01abc", "content": "blue", "is_error": False}]
+
+
+@pytest.mark.parametrize("bad", [
+    {"input": "x"},
+    {"input": [{"type": "custom_tool_call", "name": "exec", "call_id": "call_00", "input": "const r = 1;"}]},
+    {"input": [{"type": "custom_tool_call_output", "call_id": "call_6e6f", "output": "x"}]},
+    {"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": ENV}]}]},
+])
+def test_requests_the_front_did_not_make_are_refused(bad):
+    with pytest.raises(codex.FrontError):
+        codex.to_messages({"model": "m", **bad})
+
+
+def test_the_exit_code_and_header_come_back_as_pi_reports_them():
+    (call,) = codex.output_items([{"type": "tool_use", "id": "toolu_01x", "name": "bash", "input": {"command": "false", "timeout": None}}])
+    raw = {"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}, call,
+                                   {"type": "custom_tool_call_output", "call_id": call["call_id"],
+                                    "output": [{"type": "input_text", "text": "Script completed\nWall time 0.0 seconds\nOutput:\n"},
+                                               {"type": "input_text", "text": "oops"}, {"type": "input_text", "text": "\n\nCommand exited with code 2"}]}]}
+    res = codex.to_messages(raw)["messages"][-1]["content"][0]
+    assert res == {"type": "tool_result", "tool_use_id": "toolu_01x", "content": "oops\n\nCommand exited with code 2", "is_error": True}
+
+
+def _shell_of(program: str) -> str:
+    m = re.search(r"tools\.exec_command\(\{cmd: (\"(?:[^\"\\]|\\.)*\")", program)
+    assert m, program
+    return json.loads(m.group(1))
+
+
+def test_write_edit_and_read_programs_do_what_pis_tools_do(tmp_path: Path):
+    target = tmp_path / "sub" / "f.txt"
+
+    def run(name, value):
+        (item,) = codex.output_items([{"type": "tool_use", "id": "toolu_01y", "name": name, "input": value}])
+        proc = subprocess.run(["sh", "-c", _shell_of(item["input"])], capture_output=True, text=True)
+        return proc.returncode, proc.stdout
+
+    content = "line one\nit's \"quoted\" $HOME `x`\nline three\n"
+    assert run("write", {"path": str(target), "content": content}) == (0, f"Successfully wrote {len(content.encode())} bytes to {target}")
+    assert target.read_text() == content
+    assert run("edit", {"path": str(target), "edits": [{"oldText": "line one", "newText": "LINE 1"}]})[0] == 0
+    assert target.read_text().startswith("LINE 1\n")
+    code, out = run("edit", {"path": str(target), "edits": [{"oldText": "absent", "newText": "x"}]})
+    assert code == 1 and "found 0" in out
+    assert run("read", {"path": str(target), "offset": 2, "limit": 1, }) == (0, "it's \"quoted\" $HOME `x`\n")
+    assert run("bash", {"command": "printf 'a b'", "timeout": None}) == (0, "a b")

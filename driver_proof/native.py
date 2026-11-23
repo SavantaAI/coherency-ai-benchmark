@@ -181,6 +181,24 @@ def codex_command(item: dict[str, Any]) -> str:
     return str(argv or "")
 
 
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def codex_tool_result(result: Any) -> str | None:
+    """An MCP call's result as T3 keeps it for Codex: the structured value,
+    canonical JSON (from `structuredContent`, else the JSON in the text)."""
+    if not isinstance(result, dict):
+        return None if result is None else canonical(result)
+    if isinstance(result.get("structuredContent"), dict):
+        return canonical(result["structuredContent"])
+    text = "".join(c.get("text", "") for c in result.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
+    try:
+        return canonical(json.loads(text))
+    except ValueError:
+        return text
+
+
 def codex_session(path: Path) -> dict[str, Any]:
     """A Codex rollout file. Codex writes two records of a turn: the model's
     own items (`response_item`: messages, calls of its code-mode `exec` tool
@@ -237,13 +255,18 @@ def codex_session(path: Path) -> dict[str, Any]:
                     out["assistant_texts"].append(text)
                     out["assistant_text_parts"].append(text)
             elif it in CODEX_TOOL_ITEMS:
-                args: dict[str, Any] = {k: v for k, v in item.items() if k not in ("type", "id", "aggregated_output")}
                 if it == "CommandExecution":
-                    args["command"] = codex_command(item)
-                    args["argv"] = item.get("command")
-                out["tool_calls"].append({"id": item.get("id"), "name": it, "t3_type": CODEX_TOOL_ITEMS[it], "arguments": args})
-                out["tool_results"].append({"toolCallId": item.get("id"), "isError": item.get("exit_code") not in (0, None) if it == "CommandExecution" else None,
-                                            "text": item.get("aggregated_output") if it == "CommandExecution" else json.dumps(item.get("result", item.get("output")))})
+                    args: dict[str, Any] = {"command": codex_command(item), "argv": item.get("command")}
+                    text = item.get("aggregated_output")
+                elif it in ("McpToolCall", "DynamicToolCall"):
+                    args = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                    text = codex_tool_result(item.get("result"))
+                else:
+                    args = {k: v for k, v in item.items() if k not in ("type", "id")}
+                    text = None
+                out["tool_calls"].append({"id": item.get("id"), "name": it, "t3_type": CODEX_TOOL_ITEMS[it], "server": item.get("server"), "tool": item.get("tool"), "arguments": args})
+                out["tool_results"].append({"toolCallId": item.get("id"), "isError": item.get("exit_code") not in (0, None) if it == "CommandExecution" else item.get("status") == "failed",
+                                            "text": text})
         elif kind == "event_msg" and p.get("type") == "token_count":
             last = ((p.get("info") or {}).get("last_token_usage")) or {}
             out["assistant_usage"].append({"timestamp": e.get("timestamp"), "model": out["models"][-1] if out["models"] else None, **last})

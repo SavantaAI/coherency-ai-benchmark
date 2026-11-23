@@ -134,7 +134,7 @@ HARNESSES: dict[str, Harness] = {
         # arrives as the next user message of the same turn (observed).
         question_tool="request_user_input_async",
         # T3's Codex adapter names MCP tools <server>.<tool> (observed).
-        send_to_user_tools=("t3-code.send_to_user",),
+        send_to_user_tools=("t3-code.send_to_user", "t3-code-direct.send_to_user"),
         reference=False,
         image_files=("/etc/codex/config.toml",),
         exercised=True,

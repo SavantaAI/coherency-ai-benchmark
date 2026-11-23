@@ -196,7 +196,7 @@ def test_special_file_refused(context):
 @pytest.fixture
 def fake_docker(tmp_path, monkeypatch):
     root = tmp_path / "repo"
-    for name in ("base", "pi", "claude", "gateway", "scripted", "watcher"):
+    for name in ("base", "pi", "claude", "codex", "gateway", "scripted", "watcher"):
         write(root, f"docker/{name}/Dockerfile", "FROM scratch\n")
     write(root, "docker/base/entrypoint.sh", "echo ready\n", 0o755)
     monkeypatch.setattr(images, "REPO_ROOT", root)
@@ -232,7 +232,7 @@ def fake_docker(tmp_path, monkeypatch):
     return state
 
 
-@pytest.mark.parametrize("harness", ["pi", "claude"])
+@pytest.mark.parametrize("harness", ["pi", "claude", "codex"])
 def test_harness_reuse_change_and_force(fake_docker, harness):
     tag, built = images.harness_image(harness)
     assert len(built) == 2

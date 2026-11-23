@@ -13,17 +13,17 @@ from cohbench.env import images
 from cohbench.env.build_inputs import _context_paths, _ignore_rules, inputs_digest
 
 ROOT = Path(__file__).resolve().parents[2]
-ROLES = ("base", "pi", "claude", "gateway", "scripted", "watcher")
+ROLES = ("base", "pi", "claude", "codex", "gateway", "scripted", "watcher")
 
 
 def recipe(root, role):
     dockerfile = root / "docker" / role / "Dockerfile"
-    context = root / "docker" if role in ("base", "pi", "claude") else root
+    context = root / "docker" if role in ("base", "pi", "claude", "codex") else root
     args = {}
     parents = {}
     if role == "base":
         args = {"T3_VERSION": images.T3_VERSION, "NODE_IMAGE": images.NODE_IMAGE}
-    elif role in ("pi", "claude"):
+    elif role in ("pi", "claude", "codex"):
         base = f"t3-harness-base:{images.T3_VERSION}"
         args = {"BASE_IMAGE": base, **images.HARNESS_BUILD_ARGS[role]}
         parents = {base: fingerprint(root, "base")}

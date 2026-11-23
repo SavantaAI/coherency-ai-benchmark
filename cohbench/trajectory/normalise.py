@@ -60,6 +60,20 @@ TOOL_ITEM_TYPES = ("command_execution", "dynamic_tool", "mcp_tool_call", "file_c
 # The message id T3 gives an async question's answer: "async-answer:<request id>".
 ASYNC_ANSWER = "async-answer:"
 
+
+def _qa_text(item: dict[str, Any]) -> str | None:
+    """The answer T3 stored on a question item (`questionAnswer.answers`,
+    by question id), for one question; None when it is not one string."""
+    qa = item.get("questionAnswer")
+    answers = qa.get("answers") if isinstance(qa, dict) else None
+    if isinstance(answers, dict) and len(answers) == 1:
+        (v,) = answers.values()
+        if isinstance(v, str):
+            return v
+        if isinstance(v, list) and all(isinstance(x, str) for x in v):
+            return ", ".join(v)
+    return None
+
 class NormaliseError(ValueError):
     """Raised on records the normaliser cannot interpret (fail closed)."""
 
@@ -781,7 +795,9 @@ class _Builder:
 
     def file_change(self, item: dict[str, Any], agent: int, ts: datetime, turn: int) -> None:
         title = item.get("title")
-        tool = self.p.file_change_titles.get(title)
+        tool, override = self.p.file_change(item)
+        if override:
+            item = {**item, **override}
         if tool is None:
             self.unknown(item, agent, ts, turn, f"file change title {title!r} is not one of this profile's file tools")
             return
@@ -966,6 +982,11 @@ class _Builder:
             elif status == "answered" and link is not None and link["output"]["available"]:
                 text = link["output"]["text"]
                 self.m["questions"][qe["_order"]]["answer_source"] = "the question tool's output"
+            elif status == "answered" and _qa_text(item) is not None:
+                # T3's own record of the answer on the request item (an async
+                # question has no tool output to read it from).
+                text = _qa_text(item)
+                self.m["questions"][qe["_order"]]["answer_source"] = "T3's record of the answer"
             if status != "answered":
                 text = None
         missing = kind == "question" and status == "answered" and text is None

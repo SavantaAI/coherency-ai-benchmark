@@ -112,6 +112,12 @@ class Profile:
     def tool_args(self, tool: str, args: Any) -> ToolArgs:
         raise NotImplementedError
 
+    def file_change(self, item: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+        """The neutral tool of a T3 `file_change` item, by its title, and any
+        of its text fields (`newStr`, `oldStr`, `diffStr`) the profile reads
+        differently. None for a title this harness does not use."""
+        return self.file_change_titles.get(item.get("title")), None
+
     # -- output text -------------------------------------------------------
 
     def clean_output(self, tool: str, text: str | None) -> Cleaned:

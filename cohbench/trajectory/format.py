@@ -108,8 +108,9 @@ del _name
 # T3 tool name (unprefixed) -> neutral tool name.
 DRIVER_TOOLS: dict[str, str] = {"send_to_user": "send_to_user", "request_secret": "request_secret", "delegate_task": "subagent", **{n: n for n in DRIVER_OTHER_TOOLS}}
 # T3's MCP tool names as each harness sees them: `mcp__t3-code__` and
-# `mcp__t3_code__` (Pi, Claude Code), `t3-code.` (T3's Codex adapter, observed).
-DRIVER_PREFIXES = ("mcp__t3-code__", "mcp__t3_code__", "t3-code.")
+# `mcp__t3_code__` (Pi, Claude Code); `t3-code.` from inside Codex's `exec`
+# and `t3-code-direct.` for a direct call (T3's Codex adapter, observed).
+DRIVER_PREFIXES = ("mcp__t3-code__", "mcp__t3_code__", "t3-code.", "t3-code-direct.")
 
 # Runner events (authored by the episode runner, not the harness export).
 VERDICT_LABELS = ("answerable", "already_given", "unanswerable", "no_request")

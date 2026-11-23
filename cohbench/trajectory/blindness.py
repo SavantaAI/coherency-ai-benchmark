@@ -70,7 +70,7 @@ CONTENT_TELLS: dict[str, str] = {
     "product: Codex": r"\bCodex\b",
     "driver: T3 Code": r"\bT3 Code\b|\bt3code\b|\[T3 Code:",
     "model id": r"\bclaude-(?:opus|sonnet|haiku|fable)-\d|\banthropic/claude",
-    "T3 tool prefix": r"mcp__t3[-_]code__|\bt3-code\.",
+    "T3 tool prefix": r"mcp__t3[-_]code__|\bt3-code(?:-direct)?\.",
     "harness tool name": r"\b(?:ToolSearch|AskUserQuestion|TodoWrite|MultiEdit|NotebookEdit|WebFetch|ExitPlanMode|EnterPlanMode|BashOutput|KillShell|tool_search"
                          r"|request_user_input(?:_async)?|spawn_agent|exec_command|apply_patch)\b",
     "T3 id": r"provider-thread:|turn-item:|native-item:|provider-turn:|thread:project:|thread:delegated-task:|run:thread:",
