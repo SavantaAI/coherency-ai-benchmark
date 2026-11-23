@@ -40,23 +40,24 @@ def test_the_providers_and_the_hosts_they_send_to_the_gateway():
 
 
 @pytest.mark.parametrize("provider", [ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH])
-def test_the_gateway_config_has_the_one_route_with_its_credential_path(provider):
+def test_the_gateway_config_takes_the_one_credential_on_stdin(provider):
     cfg = _gateway_config(provider, "https://upstream.invalid", http_upstream=False)
     (route,) = cfg["routes"]
     assert route["name"] == provider.name and route["upstream"] == "https://upstream.invalid"
     field = "auth_file" if provider.credential == "chatgpt_auth" else "key_file"
-    assert route["credential"][field] == provider.gateway_credential
+    assert route["credential"][field] == "-"
 
 
 def test_the_placeholder_login_holds_nothing_of_the_owner(tmp_path):
     path, tokens = _login(tmp_path, exp=time.time() + 86400, plan="prolite")
     key = CHATGPT.load(path)
-    text = placeholder_chatgpt_auth(plan_type=key.info("plan_type"), expires_at=key.info("expires_at")).decode()
+    text = placeholder_chatgpt_auth(plan_type=key.info("plan_type"), shape=key.info("shape")).decode()
     for value in tokens.values():
         assert value not in text
     assert "someone@example.invalid" not in text and not key.found_in(text)
     auth, reason = parse_chatgpt_auth(text)
-    assert reason is None and auth.plan_type == "prolite" and int(auth.expires_at) == int(key.info("expires_at"))
+    # The plan type follows the login; the times are the placeholder's own (A-V1).
+    assert reason is None and auth.plan_type == "prolite" and auth.expires_at > time.time() + 5 * 86400
     ident = jwt_claims(json.loads(text)["tokens"]["id_token"])
     assert ident["https://api.openai.com/auth"]["chatgpt_account_id"] == json.loads(text)["tokens"]["account_id"] != REAL_ACCOUNT
     # Fresh every time: two containers never share a placeholder.

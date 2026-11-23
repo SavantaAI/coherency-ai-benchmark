@@ -98,6 +98,8 @@ class Route:
     # a buffered 2xx body the gateway rewrites before screening, because the
     # real one names the account behind the credential.
     projections: dict[tuple[str, str], str] = field(default_factory=dict)
+    # The credential path is "-": it comes on stdin (STDIN_PATH).
+    from_stdin: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -304,18 +306,32 @@ def valid_path(path: str) -> bool:
     return all(SEGMENT_RE.match(s) and s not in (".", "..") for s in segments)
 
 
-def read_key(path: str | None) -> tuple[str | None, str | None]:
-    """Return (key, reason_if_missing). The key is never logged."""
-    if not path:
+# A credential path of "-" means the credential arrives on the gateway's
+# standard input at start (GATEWAY_CREDENTIAL_STDIN=1): held in memory only,
+# never in a file the container's filesystem keeps.
+STDIN_PATH = "-"
+
+
+def read_key(path: str | None, data: bytes | None = None) -> tuple[str | None, str | None]:
+    """Return (key, reason_if_missing). The key is never logged. `data` is the
+    credential's bytes when it came on stdin."""
+    if data is not None:
+        try:
+            raw = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, "the key on stdin is not UTF-8 text"
+        path = "on stdin"
+    elif not path:
         return None, "no key file configured"
-    try:
-        raw = Path(path).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None, f"key file {path} not found"
-    except UnicodeDecodeError:
-        return None, f"key file {path} is not UTF-8 text"
-    except OSError as exc:
-        return None, f"key file {path} unreadable ({exc.__class__.__name__})"
+    else:
+        try:
+            raw = Path(path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None, f"key file {path} not found"
+        except UnicodeDecodeError:
+            return None, f"key file {path} is not UTF-8 text"
+        except OSError as exc:
+            return None, f"key file {path} unreadable ({exc.__class__.__name__})"
     key = raw.strip()
     if not key:
         return None, f"key file {path} is empty"
@@ -326,19 +342,28 @@ def read_key(path: str | None) -> tuple[str | None, str | None]:
     return key, None
 
 
-def load_credential(route: "Route") -> None:
-    """Read the route's credential file into the route, or record why not."""
+def load_credential(route: "Route", stdin_credential: bytes | None = None) -> None:
+    """Read the route's credential into the route, or record why not. A route
+    whose path is "-" takes `stdin_credential`, the bytes the gateway read
+    from its standard input."""
+    data = None
+    if route.key_file == STDIN_PATH:
+        route.from_stdin = True
+        if stdin_credential is None:
+            route.key, route.disabled_reason = None, "credential expected on stdin, none given"
+            return
+        data = stdin_credential
     if route.credential_kind == "chatgpt_auth":
         from .credentials import read_chatgpt_auth
 
-        auth, reason = read_chatgpt_auth(route.key_file)
+        auth, reason = read_chatgpt_auth(route.key_file, data)
         if auth is None:
             route.key, route.disabled_reason = None, reason
             return
         route.key, route.account_id, route.other_secrets, route.expires_at = auth.access_token, auth.account_id, auth.other_secrets, auth.expires_at
         route.disabled_reason = None
         return
-    route.key, route.disabled_reason = read_key(route.key_file)
+    route.key, route.disabled_reason = read_key(route.key_file, data)
 
 
 def valid_allow_path(path: str) -> bool:
@@ -460,7 +485,7 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
     )
 
 
-def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | None = None) -> Config:
+def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | None = None, stdin_credential: bytes | None = None) -> Config:
     """Load the JSON config, apply environment overrides, and read key files.
 
     Environment variables (all optional):
@@ -586,7 +611,7 @@ def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | Non
         override = env.get(f"GATEWAY_KEY_FILE_{route.name.upper()}")
         if override is not None:
             route.key_file = override or None
-        load_credential(route)
+        load_credential(route, stdin_credential)
         cfg.routes.append(route)
     all_hosts = [h for r in cfg.routes for h in [*r.hosts, *r.blocked_hosts]]
     if cfg.transparent and not all_hosts:

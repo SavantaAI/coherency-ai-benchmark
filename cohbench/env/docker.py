@@ -227,6 +227,34 @@ def cp_in(name: str, dest_dir: str, tar_bytes: bytes) -> None:
         raise DockerError(f"docker cp into {name}:{dest_dir} failed: {proc.stderr.decode(errors='replace')[:300]}")
 
 
+def start_with_stdin(name: str, data: bytes, *, timeout: float = 60) -> subprocess.Popen:
+    """Start a container created with `-i` and hand it `data` on its stdin,
+    which then closes (Docker sets StdinOnce for `create -i`). Nothing is
+    written to a file. Returns the attach client, which the caller stops
+    (`stop_attach`) once the container has read the data; stopping it leaves
+    the container running."""
+    proc = subprocess.Popen(["docker", "start", "-a", "-i", name], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert proc.stdin is not None
+    try:
+        proc.stdin.write(data)
+        proc.stdin.close()
+    except (BrokenPipeError, OSError):
+        proc.kill()
+        proc.wait(timeout=timeout)
+        raise DockerError(f"could not hand {name} its input on stdin")
+    return proc
+
+
+def stop_attach(proc: subprocess.Popen | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    proc.kill()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def one_file_tar(name: str, data: bytes, *, mode: int = 0o644, uid: int = 0, gid: int = 0) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -438,7 +466,12 @@ def load_chatgpt_auth(path: str | Path, *, repo_root: Path | None = None, now: f
     if auth.expires_at is not None and now >= auth.expires_at - 600:
         raise ValueError(f"the ChatGPT login in {p} has expired or expires within 10 minutes; {RENEW_HINT}")
     extra = (auth.access_token, auth.account_id, *auth.other_secrets)
-    return KeySource(p, text, kind="chatgpt_auth", extra=extra, meta=(("plan_type", auth.plan_type), ("expires_at", auth.expires_at)))
+    from .placeholder import shape_of
+
+    # The shape is claim names, kinds and lengths only: what the placeholder
+    # copies (A-V1). No value of the login is in it.
+    return KeySource(p, text, kind="chatgpt_auth", extra=extra,
+                     meta=(("plan_type", auth.plan_type), ("expires_at", auth.expires_at), ("shape", shape_of(text))))
 
 
 class StreamScanner:

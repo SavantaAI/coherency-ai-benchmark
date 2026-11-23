@@ -269,6 +269,9 @@ class EpisodeSpec:
     metric_timeout_s: float | None
     out_dir: Path  # the driver's working directory inside the episode's staging directory
     collect: tuple[dict[str, str], ...] = ()
+    # The task's elapsed budget in seconds (None: none set). A subscription
+    # login must outlive it, with a margin, before the episode starts.
+    time_budget_s: float | None = None
 
 
 class EpisodePort(Protocol):

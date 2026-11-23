@@ -90,7 +90,14 @@ def parse_chatgpt_auth(text: str) -> tuple[ChatGPTAuth | None, str | None]:
     return ChatGPTAuth(access, account, others, expires_at, plan if isinstance(plan, str) else None), None
 
 
-def read_chatgpt_auth(path: str | None) -> tuple[ChatGPTAuth | None, str | None]:
+def read_chatgpt_auth(path: str | None, data: bytes | None = None) -> tuple[ChatGPTAuth | None, str | None]:
+    """From a file, or from `data` (the bytes the gateway read on stdin)."""
+    if data is not None:
+        try:
+            auth, reason = parse_chatgpt_auth(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            return None, "the auth file on stdin is not UTF-8 text"
+        return auth, (f"{reason} (on stdin)" if reason else None)
     if not path:
         return None, "no auth file configured"
     try:

@@ -382,20 +382,22 @@ CREDIT_MESSAGE = "credit balance is too low"
 
 # A subscription's own refusal: the ChatGPT backend's usage-limit error.
 USAGE_LIMIT_TYPES = {"usage_limit_reached", "usage_not_included"}
-# The gateway's own refusals about the credential (gateway/credentials.py).
-CREDENTIAL_ERRORS = {"credential_expired", "token_refresh_blocked"}
+# What the gateway writes on a subscription route's request when its login
+# is spent (gateway/README.md, "Subscription credentials").
+CREDENTIAL_PROBLEMS = {"expired", "rejected", "refresh_attempted"}
 
 
 def credential_refused(rec: dict[str, Any]) -> bool:
-    """The gateway refused a request for its credential (expired), or the
-    upstream rejected the credential it sent (401)."""
-    return rec.get("gateway_error") in CREDENTIAL_ERRORS or (rec.get("status") == 401 and bool(rec.get("credential_rejected")))
+    """The gateway's explicit record that a subscription login was expired,
+    rejected by the upstream, or that the client tried to refresh it: on
+    any request of the route, whatever its kind or stored body (A-B1)."""
+    return rec.get("credential_problem") in CREDENTIAL_PROBLEMS
 
 
 def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
     if rec is not None and credential_refused(rec):
         return True
-    if status == 429 and error_type in USAGE_LIMIT_TYPES:
+    if status == 429 and error_type in USAGE_LIMIT_TYPES and (rec or {}).get("credential_kind") == "chatgpt_auth":
         return True
     if not isinstance(status, int) or status not in (400, 401, 402, 403):
         return False
@@ -494,6 +496,13 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
     start, end = _ts(run.get("startedAt")), _ts(run.get("completedAt"))
     if start is None or end is None or run.get("status") not in TERMINAL:
         return {"refused": False, "reason": "run not terminal with both times"}
+    # One explicit credential record during the turn decides, on any
+    # request, with no stored body needed (A-B1).
+    spent = [r for r in records if credential_refused(r) and (t := _ts(r.get("time"))) is not None
+             and start - dt.timedelta(seconds=slack_s) <= t <= end + dt.timedelta(seconds=slack_s)]
+    if spent:
+        return {"refused": True, "credential": True, "bound": 0, "ambiguous": 0, "confirmed": 0, "unreadable_threads": unreadable_threads or [],
+                "refusals": [{k: r.get(k) for k in ("time", "status", "path", "gateway_error", "credential_problem")} for r in spent[:5]]}
     own = []
     for r in records:
         _check(deadline)
@@ -536,7 +545,5 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
         "confirmed": len(confirmed),
         "unreadable_threads": unreadable_threads or [],
         "refusals": [{k: r.get(k) for k in ("time", "status", "error_type", "error_message", "gateway_error")} for r in refused[:5]],
-        # The login behind the gateway was rejected or has expired: no later
-        # turn can work, and only the owner can renew it.
-        "credential": any(credential_refused(r) for r in bound),
+        "credential": False,
     }

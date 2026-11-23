@@ -99,9 +99,30 @@ FINISH_S = 15.0
 # second read covers a child whose end and that reservation are written
 # separately, which I have not confirmed either way.
 SETTLE_S = 1.0
-# How long after a steer is sent a model call the harness cut counts as
-# cancelled by it (the usage settling of interrupts, cohbench/driver/usage.py).
-STEER_CANCEL_S = 10.0
+# A subscription login must outlive the episode: its time budget (or
+# NO_BUDGET_S when it has none) plus this margin, which covers the intervals
+# the episode clock leaves out (handoffs, probes, exports).
+CREDENTIAL_MARGIN_S = 1800.0
+NO_BUDGET_S = 6 * 3600.0
+
+
+def check_credential_lifetime(upstream: Upstream, time_budget_s: float | None, *, now: float | None = None) -> None:
+    """Refuse to start when the login snapshot's access token expires before
+    the episode could end. Raises EpisodeError with the renew hint; never
+    refreshes."""
+    key = upstream.key
+    exp = key.info("expires_at") if key is not None and key.kind == "chatgpt_auth" else None
+    if exp is None:
+        return
+    need = (time_budget_s if time_budget_s is not None else NO_BUDGET_S) + CREDENTIAL_MARGIN_S
+    left = exp - (time.time() if now is None else now)
+    if left < need:
+        from gateway.credentials import RENEW_HINT
+
+        raise EpisodeError(f"the ChatGPT login expires in {max(left, 0) / 3600:.1f} h, less than the episode's time budget plus margin "
+                           f"({need / 3600:.1f} h); {RENEW_HINT}")
+
+
 # A target `interrupt` sent a stop to and still finds busy is sent again
 # after this long.
 RETRY_S = 1.5
@@ -502,6 +523,7 @@ class Episode:
         workspace_path: str = WORKSPACE,
         driver_events: tuple[str, ...] = DRIVER_EVENTS,
         collect: tuple[dict[str, str], ...] = (),
+        time_budget_s: float | None = None,
     ):
         if mode not in ("default", "coached"):
             raise ValueError("mode is default or coached")
@@ -521,6 +543,7 @@ class Episode:
         if self.harness_default_model and not self.h.reference:
             raise ValueError(f"{self.h.name} is a native harness; it runs at its defaults")
         self.diagnostic_question_tool = diagnostic_question_tool
+        self.time_budget_s = time_budget_s
         self.mode = mode
         self.coached_sentence = coached_sentence
         self.title = title
@@ -569,6 +592,7 @@ class Episode:
         from cohbench.trajectory.collection import Collector
         self.collector = Collector(collect)
         self._usage_interrupts: list[dict[str, str]] = []
+        self._usage_steers: list[str] = []  # when each steer was sent (UTC)
         self._usage_snapshot: dict[str, Any] | None = None
         self._interrupted = False  # interrupt stopped something; the next hand-back is interrupted
         self._last_interrupt = ""  # the receipt of the interrupt-then-queue path's interrupt
@@ -610,13 +634,17 @@ class Episode:
         """Gateway tokens, with calls canceled by this driver settled at their interrupt."""
         if self.env is None:
             return {}
-        if not self._usage_interrupts:
+        if not self._usage_interrupts and not self._usage_steers:
             return self.env.usage()
         if getattr(self.env, "final_usage", None) is None:
             self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
             return self.env.usage()
-        return settled_usage(self._usage_snapshot, self._usage_interrupts)
+        settled = settled_usage(self._usage_snapshot, self._usage_interrupts, self._usage_steers)
+        if not self._usage_interrupts and not settled["runner_cancelled_calls"]:
+            # Steers that cut nothing leave the gateway's own totals.
+            return self.env.usage()
+        return settled
 
     def collect(self):
         from .collection import read
@@ -664,6 +692,7 @@ class Episode:
         the project. `start` calls this when it has not run."""
         if self.env is not None:
             return
+        check_credential_lifetime(self.upstream, self.time_budget_s)
         instruction = (self.h.instruction_file, self.coached_sentence) if self.mode == "coached" else None
         text_files = tuple(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else ()
         text_files += self.h.image_files
@@ -928,11 +957,9 @@ class Episode:
                    self._message_check(s), "the message")
         if mode == "steer":
             # A harness may cancel the model call it is receiving when a steer
-            # arrives (Codex does, and asks again with the steer). A call
-            # whose outcome stayed unknown and that overlaps this window was
-            # cancelled by the driver's own send, as with an interrupt.
-            end = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=STEER_CANCEL_S)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            self._usage_interrupts.append({"start": started, "end": end, "by": "steer"})
+            # arrives (Codex does, and asks again with the steer). The
+            # gateway's close record decides which call (usage.cut_by_steer).
+            self._usage_steers.append(started)
 
     def _launch(self, s: Sent, at: float) -> dict[str, Any] | None:
         assert self.t3 is not None
@@ -1713,7 +1740,7 @@ class Episode:
             else:
                 res.refusal = self._refusal(tree, proj, latest, fin)
                 res.state = "refused" if res.refusal["refused"] else "failed"
-                if res.refusal.get("refused") and res.refusal.get("credential"):
+                if res.refusal.get("refused") and res.refusal.get("credential") and self.upstream.provider.credential != "api_key":
                     # Never refreshed by the benchmark (gateway/credentials.py).
                     from gateway.credentials import RENEW_HINT
 

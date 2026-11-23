@@ -542,16 +542,25 @@ def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path
     log_dir.mkdir(parents=True, exist_ok=True)
     cleanup.insert(0, ("container", gw_name))
     run([
-        "run", "-d", "--name", gw_name, "--network", egress,
-        # The provider's credential file, read-only: the one route it
-        # activates is the gateway's only route (single_provider).
-        "-v", f"{key.path}:{provider_of(provider).gateway_credential}:ro",
+        "create", "-i", "--name", gw_name, "--network", egress,
         "-v", f"{log_dir}:{GATEWAY_LOG}",
         "-e", "GATEWAY_STORE_BODIES=1",
+        # The provider's route takes its credential on stdin, the one
+        # snapshot every scan uses; it is the gateway's only active route
+        # (single_provider). The host file is never mounted.
+        "-e", "GATEWAY_CREDENTIAL_STDIN=1",
+        "-e", f"GATEWAY_KEY_FILE_{provider_of(provider).name.upper()}=-",
         gateway_image,
     ])
+    from cohbench.env.docker import start_with_stdin, stop_attach
+
+    attach = start_with_stdin(gw_name, key.secret.encode())
     gateway = Container(gw_name, gateway_image)
-    run(["network", "connect", "--ip", gw_ip, internal, gw_name])
+    try:
+        run(["network", "connect", "--ip", gw_ip, internal, gw_name])
+    except BaseException:
+        stop_attach(attach)
+        raise
     # The CA certificate is screened in memory before it is written (copy_out_scanned).
     ca_dir = log_dir.parent / f"{label}-ca"
     deadline = time.time() + 30
@@ -561,10 +570,13 @@ def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path
             ca_file = res["files"][0]
             break
         if res.get("key_hits"):
+            stop_attach(attach)
             raise KeyLeak("the gateway's CA certificate held the key")
         if time.time() > deadline:
+            stop_attach(attach)
             raise DockerError(f"gateway {gw_name} wrote no CA certificate: {res['error']}\n{gateway.logs()[-1500:]}")
         time.sleep(0.5)
+    stop_attach(attach)
     names = {"internal_network": internal, "egress_network": egress, "gateway_container": gw_name}
     p = provider_of(provider)
     placeholder = p.placeholder() if p.key_env else ""

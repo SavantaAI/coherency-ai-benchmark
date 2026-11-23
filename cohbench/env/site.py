@@ -43,12 +43,10 @@ from typing import Any
 
 from . import checks
 from .docker import (Container, DockerError, KeySource, KeyLeak, Registry, copy_bytes, copy_out, deadline_passed, cp_in, extract, key_hits, load_chatgpt_auth, one_file_tar,
-                     opaque_name, placeholder_key, run)
+                     opaque_name, placeholder_key, run, start_with_stdin, stop_attach)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_CA = "/run/gateway-tls/local-ca.crt"
-GATEWAY_KEY = "/run/secrets/anthropic_key"
-GATEWAY_AUTH = "/run/secrets/chatgpt_auth"
 GATEWAY_UID = 10001  # the gateway image's user (docker/gateway/Dockerfile)
 GATEWAY_LOG = "/var/log/gateway"
 SCRIPTED_LOG = "/var/log/scripted"
@@ -69,8 +67,6 @@ class Provider:
     # "chatgpt_auth" (a Codex auth.json; a placeholder auth.json at
     # `auth_path` in the harness container).
     credential: str = "api_key"
-    # Where the gateway reads the credential (gateway/config.json).
-    gateway_credential: str = GATEWAY_KEY
     # Hosts that resolve to the gateway only so that it can refuse them (the
     # route's blocked_hosts in gateway/config.json).
     blocked_hosts: tuple[str, ...] = ()
@@ -99,56 +95,24 @@ ANTHROPIC = Provider("anthropic", "api.anthropic.com", "https://api.anthropic.co
 # Codex CLI on a ChatGPT subscription (gateway route `chatgpt`). The gateway
 # blocks the token refresh host: refreshing rotates the refresh token and
 # would sign the owner's own Codex out.
-CHATGPT = Provider("chatgpt", "chatgpt.com", "https://chatgpt.com", None, credential="chatgpt_auth", gateway_credential=GATEWAY_AUTH,
+CHATGPT = Provider("chatgpt", "chatgpt.com", "https://chatgpt.com", None, credential="chatgpt_auth",
                    blocked_hosts=("auth.openai.com",), auth_path="/home/node/.codex/auth.json", ca_env=("CODEX_CA_CERTIFICATE",))
 # Claude Code on a Claude subscription (gateway route `anthropic_oauth`): a
 # bearer OAuth token in place of the API key. Built and unit tested with
 # fakes; not run live (no token for it yet).
 ANTHROPIC_OAUTH = Provider("anthropic_oauth", "api.anthropic.com", "https://api.anthropic.com", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-", key_length=95,
-                           gateway_credential="/run/secrets/anthropic_oauth_token", blocked_hosts=("console.anthropic.com", "platform.claude.com"))
+                           blocked_hosts=("console.anthropic.com", "platform.claude.com"))
 PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH)}
 
-_TELLING = re.compile(r"benchmark|coherency|eval|test|probe|proof|watch|monitor|measur|score|snapshot|script|bench|harness|driver|gateway", re.IGNORECASE)
+def placeholder_chatgpt_auth(*, plan_type: str | None = None, shape: dict | None = None, now: float | None = None, expires_at: float | None = None) -> bytes:
+    """A Codex auth.json that has the form of an ordinary login and holds
+    nothing of the owner's (cohbench/env/placeholder.py, A-V1): the real
+    login's shape and plan type, an invented identity, fresh every time.
+    `expires_at` is accepted for callers of the earlier form and not used:
+    the placeholder's own times are plausible ones, not the real login's."""
+    from .placeholder import make_login
 
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _fake_jwt(claims: dict) -> str:
-    header = {"alg": "RS256", "kid": str(uuid.uuid4()), "typ": "JWT"}
-    return ".".join([_b64(json.dumps(header, separators=(",", ":")).encode()), _b64(json.dumps(claims, separators=(",", ":")).encode()), _b64(secrets.token_bytes(256))])
-
-
-def placeholder_chatgpt_auth(*, plan_type: str | None = None, expires_at: float | None = None, now: float | None = None) -> bytes:
-    """A Codex auth.json in ChatGPT mode that Codex accepts as a login and
-    that holds nothing of the owner's: random tokens, account id and user id,
-    a neutral email. Only the plan type and the access token's expiry follow
-    the real login (both default to a plausible value for a scripted
-    upstream). The JWT signatures are random bytes; Codex does not verify
-    them. Drawn again until no telling word appears in it."""
-    now = time.time() if now is None else now
-    exp = int(expires_at if expires_at is not None else now + 10 * 86400)
-    plan = plan_type or "plus"
-    while True:
-        account = str(uuid.uuid4())
-        user = "user-" + secrets.token_urlsafe(18)
-        subject = "auth0|" + secrets.token_hex(12)
-        client = "app_" + secrets.token_urlsafe(18)
-        auth_claims = {"chatgpt_account_id": account, "chatgpt_plan_type": plan, "chatgpt_user_id": user, "user_id": user}
-        profile = {"email": "dev@localhost", "email_verified": True}
-        access = _fake_jwt({"aud": ["https://api.openai.com/v1"], "client_id": client, "exp": exp, "https://api.openai.com/auth": auth_claims,
-                            "https://api.openai.com/profile": profile, "iat": int(now), "iss": "https://auth.openai.com", "jti": str(uuid.uuid4()),
-                            "nbf": int(now), "scp": ["openid", "profile", "email", "offline_access"], "sub": subject})
-        ident = _fake_jwt({"aud": [client], "email": profile["email"], "email_verified": True, "exp": int(now) + 3600,
-                           "https://api.openai.com/auth": {**auth_claims, "organizations": []}, "iat": int(now), "iss": "https://auth.openai.com",
-                           "jti": str(uuid.uuid4()), "sub": subject})
-        body = {"auth_mode": "chatgpt", "OPENAI_API_KEY": None,
-                "tokens": {"id_token": ident, "access_token": access, "refresh_token": "rt_" + secrets.token_urlsafe(64), "account_id": account},
-                "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".000000Z"}
-        text = json.dumps(body, indent=2) + "\n"
-        if not _TELLING.search(text):
-            return text.encode()
+    return make_login(shape=shape, plan_type=plan_type, now=now)
 
 
 @dataclass(frozen=True)
@@ -187,8 +151,7 @@ class Upstream:
             return {}
         key = self.key
         plan = key.info("plan_type") if key is not None else None
-        exp = key.info("expires_at") if key is not None else None
-        return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, expires_at=exp)}
+        return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, shape=key.info("shape") if key is not None else None)}
 
     def __repr__(self) -> str:
         return f"Upstream({self.kind!r}, {self.provider.name!r})"
@@ -331,7 +294,8 @@ def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: boo
         raise ValueError(f"gateway/config.json has no route {provider.name!r}")
     cfg["routes"][0]["upstream"] = upstream_url
     cred = cfg["routes"][0]["credential"]
-    cred["auth_file" if cred.get("kind") == "chatgpt_auth" else "key_file"] = provider.gateway_credential
+    # The credential arrives on the gateway's stdin (start_site): no file.
+    cred["auth_file" if cred.get("kind") == "chatgpt_auth" else "key_file"] = "-"
     cfg["insecure_allow_http_upstream"] = http_upstream
     cfg["store_bodies"] = True
     return cfg
@@ -383,21 +347,24 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
         secret = upstream.provider.placeholder()
     gw = registry.add("container", opaque_name())
     names["gateway"] = gw
-    run(["create", "--security-opt", "seccomp=builtin", "--name", gw, "--network", up_net,
+    run(["create", "-i", "--security-opt", "seccomp=builtin", "--name", gw, "--network", up_net,
          "-v", f"{log_dir}:/var/log/gateway",
          "-v", f"{cfg_path.resolve()}:/etc/gw/config.json:ro",
          "-e", "GATEWAY_CONFIG=/etc/gw/config.json",
+         "-e", "GATEWAY_CREDENTIAL_STDIN=1",
          gateway_image], timeout=120)
-    # The credential goes into the created container as a file the
-    # gateway's own uid owns, mode 0400, from memory: readable by the
-    # gateway whatever the host user and uid mapping, and no copy of it
-    # is left on the host. With the real upstream these are exactly the
-    # snapshot's bytes, the ones every scan uses.
-    cred_path = PurePosixPath(upstream.provider.gateway_credential)
-    cp_in(gw, str(cred_path.parent), one_file_tar(cred_path.name, secret.encode(), mode=0o400, uid=GATEWAY_UID, gid=GATEWAY_UID))
-    run(["start", gw], timeout=120)
+    # The credential reaches the gateway process on its stdin at start and
+    # is held in its memory only: never in an image, the container's
+    # writable layer or a host file, and the live host file is never
+    # mounted. With the real upstream these are exactly the snapshot's bytes,
+    # the ones every scan uses.
+    attach = start_with_stdin(gw, secret.encode())
     gateway = Container(gw, gateway_image)
-    run(["network", "connect", "--ip", net["gateway_ip"], agent_net, gw], timeout=120)
+    try:
+        run(["network", "connect", "--ip", net["gateway_ip"], agent_net, gw], timeout=120)
+    except BaseException:
+        stop_attach(attach)
+        raise
 
     deadline = time.monotonic() + 45
     ca = b""
@@ -409,8 +376,12 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
             ca = res["files"][0].read_bytes()
             break
         if time.monotonic() > deadline or deadline_passed():
+            stop_attach(attach)
             raise DockerError(f"gateway wrote no CA certificate: {res['error']}\n{gateway.logs()[-1500:]}")
         time.sleep(max(0.0, min(0.5, deadline - time.monotonic())))
+    # The CA is written after the credential was read: the attach client
+    # has done its one job.
+    stop_attach(attach)
     site = Site(label, upstream, agent_net, up_net, gateway, net["gateway_ip"], net, ca, log_dir, scripted, scripted_log, names)
     if scripted is not None:
         _wait_scripted(site)

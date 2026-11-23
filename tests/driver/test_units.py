@@ -178,16 +178,17 @@ def test_codex_send_to_user_and_refusals(tmp_path):
                                                         {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]}]})
     run = {"id": RUN, "status": "failed", "startedAt": "2026-11-22T00:00:00.000Z", "completedAt": "2026-11-22T00:00:05.000Z"}
     row = lambda rid, status, **kw: {"id": rid, "time": "2026-11-22T00:00:01.000Z", "method": "POST", "path": "/backend-api/codex/responses", "status": status, **kw}  # noqa: E731
-    rejected = _gateway_log(tmp_path / "a", [row("r1", 401, credential_rejected=True)], {"r1": (req, json.dumps({"error": {"code": "token_expired", "message": "expired"}}))})
+    rejected = _gateway_log(tmp_path / "a", [row("r1", 401, credential_problem="rejected", credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"code": "token_expired", "message": "expired"}}))})
     got = turns.refusal(rejected, run, [], ["hello"])
     assert got["refused"] and got["credential"]
-    expired = _gateway_log(tmp_path / "b", [row("r1", 401, gateway_error="credential_expired")], {"r1": (req, json.dumps({"error": {"message": "x"}}))})
+    expired = _gateway_log(tmp_path / "b", [row("r1", 401, gateway_error="credential_expired", credential_problem="expired", credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"message": "x"}}))})
     assert turns.refusal(expired, run, [], ["hello"])["credential"]
-    limit = _gateway_log(tmp_path / "c", [row("r1", 429)], {"r1": (req, json.dumps({"error": {"type": "usage_limit_reached", "message": "limit"}}))})
+    limit = _gateway_log(tmp_path / "c", [row("r1", 429, credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"type": "usage_limit_reached", "message": "limit"}}))})
     got = turns.refusal(limit, run, [], ["hello"])
     assert got["refused"] and not got["credential"]
-    # The run's message must be the last user message of the Responses input.
-    assert not turns.refusal(rejected, run, [], ["sys"])["refused"]
+    # A plain 429 on an API key route is not a refusal, as on main.
+    plain = _gateway_log(tmp_path / "d", [row("r1", 429)], {"r1": (req, json.dumps({"error": {"type": "usage_limit_reached", "message": "limit"}}))})
+    assert not turns.refusal(plain, run, [], ["hello"])["refused"]
 
 
 # ----- harness descriptions ----------------------------------------------------

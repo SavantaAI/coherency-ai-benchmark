@@ -24,7 +24,7 @@ calls = []
 for record in records:
     rows = summarize([record])
     if rows:
-        calls.append({"id": record.get("id"), **rows[0]})
+        calls.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"), **rows[0]})
 print(json.dumps({"summary": episode(records), "calls": calls}))
 '''
 
@@ -40,13 +40,26 @@ def instant(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def settled_usage(snapshot, interrupts):
-    """Unknown-outcome calls overlapping a confirmed interrupt are settled.
+def cut_by_steer(call, steers):
+    """The steer (an instant) that cut this call, or None: the call's
+    connection was open at the steer (it started before it), and the client
+    closed that connection after the steer, before the response ended
+    (outcome unknown). No time window decides it (A-B3)."""
+    if call.get("outcome") != "unknown" or call.get("closed_by") != "client" or not call.get("start") or not call.get("closed_at"):
+        return None
+    start, closed = instant(call["start"]), instant(call["closed_at"])
+    return next((s for s in steers if start <= instant(s) < closed), None)
+
+
+def settled_usage(snapshot, interrupts, steers=()):
+    """Unknown-outcome calls overlapping a confirmed interrupt, or cut by
+    the client after a steer the driver sent (`cut_by_steer`), are settled.
 
     A completed call with missing usage is still incomplete. So is an
-    unknown-outcome call that ended before, or started after, the interrupt.
-    Tokens remain exactly what the gateway recorded, with zero charged for
-    a canceled call that recorded none.
+    unknown-outcome call that ended before, or started after, the interrupt,
+    and one that started after a steer. Tokens remain exactly what the
+    gateway recorded, with zero charged for a canceled call that recorded
+    none.
     """
     summary, calls = snapshot["summary"], snapshot["calls"]
     cancelled = []
@@ -57,13 +70,16 @@ def settled_usage(snapshot, interrupts):
         end = start + timedelta(milliseconds=duration) if start is not None and isinstance(duration, (int, float)) else None
         window = next((w for w in interrupts if start is not None and end is not None
                        and start <= instant(w["end"]) and end >= instant(w["start"])), None)
+        steer = cut_by_steer(call, steers)
+        if steer is not None:
+            window = {"steer": steer}
         if window is not None and call.get("outcome") == "unknown":
             cancelled.append({"id": call.get("id"), "start": call["start"], "interrupt": window,
                               **{k: call.get(k) for k in TOKEN_FIELDS}})
         else:
             pending.append(call)
     out = {**summary, "recorded": dict(summary), "runner_cancelled_calls": cancelled,
-           "interrupts": list(interrupts)}
+           "interrupts": list(interrupts), "steers": list(steers)}
     out["calls_not_complete"] = sum(c.get("usage_status") != "complete" for c in pending)
     out["usage_status"] = "complete" if out["calls_not_complete"] == 0 else summary.get("usage_status", "unavailable")
     if cancelled and not pending:

@@ -1,0 +1,122 @@
+"""A-V1: the placeholder login has the form of an ordinary one and holds
+nothing traceable to the owner. The "real" login here is made up, with
+values that look like a real one's."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+
+import pytest
+
+from cohbench.env.placeholder import BANNED, DEFAULT_SHAPE, _decoded_text, make_login, shape_of
+from gateway.credentials import parse_chatgpt_auth
+
+NOW = 1_795_400_000.0
+# Values every login of this kind shares, written by the module, not copied.
+SHARED = {"chatgpt", "https://auth.openai.com", "https://api.openai.com/v1", "openid", "profile", "email", "offline_access", "no_constraint",
+          "RS256", "JWT", "owner", "Personal", "google", "pwd", "prolite"}
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _jwt(claims: dict, kid: str = "Kx7_qPz1RcV3mN8bT5wY0uI2oE6aS9dF4gH7jL1kZ3c") -> str:
+    return ".".join([_b64(json.dumps({"alg": "RS256", "kid": kid, "typ": "JWT"}).encode()), _b64(json.dumps(claims).encode()), _b64(b"\x01" * 256)])
+
+
+def real_login() -> tuple[str, set[str]]:
+    acct, user, org = "5d3e2c1b-a0f9-4e8d-9c7b-6a5f4e3d2c1b", "user-Qw8eRt6yUi4oP2aS0dF9gH7j", "org-Zx1cVb3nM5qW7eR9tY2uI4oP6a"
+    auth = {"chatgpt_account_id": acct, "chatgpt_account_user_id": f"{user}__{acct}", "chatgpt_compute_residency": "no_constraint",
+            "chatgpt_plan_type": "prolite", "chatgpt_user_id": user, "user_id": user, "amr": ["pwd"], "poid": org}
+    access = _jwt({"aud": ["https://api.openai.com/v1"], "client_id": "app_K9jH8gF7dS6aP5oI4uY3tR2e", "exp": int(NOW + 200 * 3600),
+                   "https://api.openai.com/auth": auth, "https://api.openai.com/profile": {"email": "jordan.whitfield@hey.com", "email_verified": True},
+                   "iat": int(NOW - 40 * 3600), "iss": "https://auth.openai.com", "pwd_auth_time": int((NOW - 9e6) * 1000),
+                   "scp": ["openid", "profile", "email", "offline_access"], "session_id": "authsess_Mn4Bv6Cx8Zl0Kj2Hg5Fd7Sa9Q",
+                   "sl": True, "sub": "google-oauth2|104857392010293847561", "jti": "0f1e2d3c-4b5a-4968-8776-655443322110", "nbf": int(NOW - 40 * 3600)})
+    ident = _jwt({"aud": ["app_K9jH8gF7dS6aP5oI4uY3tR2e"], "auth_provider": "google", "auth_time": int(NOW - 9e6), "email": "jordan.whitfield@hey.com",
+                  "email_verified": True, "https://api.openai.com/auth": {"chatgpt_account_id": acct, "chatgpt_plan_type": "prolite",
+                  "chatgpt_subscription_active_start": "2026-02-03T11:22:33+00:00", "chatgpt_subscription_active_until": "2027-02-03T11:22:33+00:00",
+                  "chatgpt_subscription_last_checked": "2026-11-21T10:00:00.123456+00:00", "chatgpt_user_id": user,
+                  "groups": ["api-Rt5Yu7Io9Pa1Sd3Fg5Hj7Kl9Zx1Cv3b"],
+                  "organizations": [{"id": org, "is_default": True, "role": "owner", "title": "Personal"}], "user_id": user},
+                  "iss": "https://auth.openai.com", "rat": int(NOW - 9e6), "sid": "authsess_Mn4Bv6Cx8Zl0Kj2Hg5Fd7Sa9Q",
+                  "sub": "google-oauth2|104857392010293847561", "amr": ["pwd"], "iat": int(NOW - 40 * 3600), "exp": int(NOW - 39 * 3600),
+                  "jti": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "at_hash": "Hq2Wn4Er6Ty8Ui0Op1As3D"})
+    text = json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None,
+                       "tokens": {"id_token": ident, "access_token": access, "refresh_token": "rt_" + "Lm3Nb5Vc7Xz9" * 17, "account_id": acct},
+                       "last_refresh": "2026-11-22T10:50:12.123456Z"}, indent=2)
+    values = set()
+
+    def walk(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif isinstance(x, str):
+            values.add(x)
+
+    data = json.loads(text)
+    walk(data)
+    for t in (access, ident):
+        for part in t.split(".")[:2]:
+            walk(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))))
+    return text, values
+
+
+def test_no_value_of_the_real_login_and_no_telling_word_appears():
+    text, values = real_login()
+    for _ in range(25):
+        out = make_login(shape=shape_of(text), plan_type="prolite", now=NOW).decode()
+        dec = _decoded_text(out)
+        assert not BANNED.search(dec)
+        leaked = [v for v in values - SHARED if len(v) >= 4 and v in dec]
+        assert leaked == [], leaked
+
+
+def test_it_has_the_real_logins_form():
+    text, _ = real_login()
+    real, out = shape_of(text), shape_of(make_login(shape=shape_of(text), plan_type="prolite", now=NOW).decode())
+
+    def keys(s):
+        return {k: keys(v) for k, v in s[1].items()} if s[0] == "obj" else s[0]
+
+    for name in ("access_token", "id_token"):
+        assert keys(out[name]["claims"]) == keys(real[name]["claims"])
+        assert out[name]["signature"] == real[name]["signature"] == 342
+    for path in (("access_token", "https://api.openai.com/auth", "chatgpt_user_id"), ("access_token", "session_id"), ("access_token", "client_id"),
+                 ("access_token", "sub"), ("id_token", "at_hash")):
+        a, b = out[path[0]]["claims"], real[path[0]]["claims"]
+        for k in path[1:]:
+            a, b = a[1][k], b[1][k]
+        assert a == b, path  # same kind, length and id prefix
+    assert out["refresh_token"] == real["refresh_token"] and out["last_refresh"] == real["last_refresh"]
+
+
+def test_its_times_are_plausible_and_its_identity_differs_per_container():
+    a = json.loads(make_login(plan_type="plus", now=NOW))
+    b = json.loads(make_login(plan_type="plus", now=NOW))
+    auth, _ = parse_chatgpt_auth(json.dumps(a))
+    claims = json.loads(base64.urlsafe_b64decode(a["tokens"]["access_token"].split(".")[1] + "=="))
+    assert NOW - 4 * 86400 < claims["iat"] < NOW - 3600 and auth.expires_at > NOW + 5 * 86400
+    assert a["last_refresh"].startswith(time.strftime("%Y-%m-%dT%H", time.gmtime(claims["iat"])))
+    assert claims["pwd_auth_time"] < claims["iat"] * 1000
+    email_a = claims["https://api.openai.com/profile"]["email"]
+    email_b = json.loads(base64.urlsafe_b64decode(b["tokens"]["access_token"].split(".")[1] + "=="))["https://api.openai.com/profile"]["email"]
+    assert re.fullmatch(r"[a-z]+\.[a-z]+\d\d@[a-z.]+", email_a) and (email_a != email_b or a["tokens"]["account_id"] != b["tokens"]["account_id"])
+    assert a["tokens"]["account_id"] != b["tokens"]["account_id"]
+
+
+@pytest.mark.parametrize("word", ["dev", "local", "test", "example", "placeholder", "fake"])
+def test_the_banned_words_are_caught(word):
+    assert BANNED.search(f"x{word.upper()}y")
+
+
+def test_the_default_shape_is_the_observed_form():
+    assert set(DEFAULT_SHAPE["access_token"]["claims"][1]) >= {"aud", "client_id", "exp", "iat", "iss", "jti", "nbf", "scp", "session_id", "sub"}
+    assert parse_chatgpt_auth(make_login().decode())[0] is not None

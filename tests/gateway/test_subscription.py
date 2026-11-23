@@ -282,7 +282,7 @@ def test_an_expired_token_is_refused_at_the_gateway_and_never_sent(chatgpt_facto
     assert resp.status == 401
     assert upstream.seen == []
     line = gw.log_lines(1)[-1]
-    assert line["gateway_error"] == "credential_expired"
+    assert line["gateway_error"] == "credential_expired" and line["credential_problem"] == "expired"
     assert "run `codex` once on the host" in capfd.readouterr().err and "codex" in RENEW_HINT
 
 
@@ -291,7 +291,7 @@ def test_an_upstream_401_marks_the_credential_rejected(chatgpt_factory, upstream
     upstream.behavior = lambda h, s: h.reply(401, json.dumps({"error": {"message": "token expired", "code": "token_expired"}}).encode())
     resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
     assert resp.status == 401
-    assert gw.log_lines(1)[-1]["credential_rejected"] is True
+    assert gw.log_lines(1)[-1]["credential_problem"] == "rejected"
     assert "rejected the chatgpt credential" in capfd.readouterr().err
 
 
@@ -501,3 +501,32 @@ def test_a_claude_subscription_token_is_a_route_away(tmp_path, sub_certs, sub_up
         for s in started:
             s.shutdown()
             s.server_close()
+
+
+def test_a_client_that_cuts_a_stream_is_recorded_with_when(chatgpt_factory, upstream):
+    """A-B3: who closed the connection, and when, per call."""
+    gw, _ = chatgpt_factory()
+    release = threading.Event()
+
+    def one_event_then_hold(handler, seen):
+        handler.send_response_only(200)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        handler.chunk(f"event: response.created\ndata: {json.dumps(EVENTS[0])}\n\n".encode())
+        release.wait(5)
+
+    upstream.behavior = one_event_then_hold
+    conn = gw.conn()
+    conn.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}', headers={**CLIENT, "Accept": "text/event-stream"})
+    resp = conn.getresponse()
+    resp.read1(65536)
+    before = time.time()
+    conn.sock.shutdown(socket.SHUT_RDWR)
+    conn.close()
+    line = gw.log_lines(1)[-1]
+    release.set()
+    assert line["closed_by"] == "client" and line["relay_complete"] is False
+    from datetime import datetime
+
+    closed = datetime.fromisoformat(line["closed_at"].replace("Z", "+00:00")).timestamp()
+    assert before - 1 <= closed <= time.time() + 1

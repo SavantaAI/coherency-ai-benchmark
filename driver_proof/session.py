@@ -434,7 +434,7 @@ class Workspace:
             return True
         refused = self.gateway_refusals(st["snap"], st["run_id"])
         if refused["refused"]:
-            if self.key.kind == "chatgpt_auth" and any(r.get("status") == 401 or r.get("gateway_error") for r in refused["gateway_refusals"]):
+            if self.key.kind == "chatgpt_auth" and any(r.get("credential_problem") for r in refused["gateway_refusals"]):
                 # The login was rejected or has expired. Never refreshed here.
                 from gateway.credentials import RENEW_HINT
 
@@ -478,7 +478,14 @@ class Workspace:
             if t not in {r["_thread"] for r in fresh}:
                 others += [dict(r, _thread=t) for r in sn["projection"]["runs"]]
         texts = [m["text"] for m in proj.get("messages", []) if m.get("runId") == run_id and m.get("role") == "user"]
-        bound = gatewaylog.bind_to_run(self.gateway_dir / "log", self.gateway_records(), run, others, texts)
+        records = self.gateway_records()
+        spent = [r for r in gatewaylog.in_window(records, run.get("startedAt"), run.get("completedAt")) if r.get("credential_problem")]
+        if spent and run.get("status") in TERMINAL:
+            # The gateway's explicit record that the login is spent decides alone (A-B1).
+            return {"refused": True, "run_terminal": True, "bound_requests": 0, "ambiguous_requests": 0, "unreadable_threads": [], "content_confirmed": 0,
+                    "gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]],
+                    "harness_native_errors": [], "t3_run_errors": self.run_errors(snap, run_id), "reason": "the login behind the gateway is spent"}
+        bound = gatewaylog.bind_to_run(self.gateway_dir / "log", records, run, others, texts)
         refused = gatewaylog.refusals(bound["bound"])
         terminal = run.get("status") in TERMINAL
         # An unreadable thread in the tree may hold a run that overlaps: no block.

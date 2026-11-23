@@ -32,6 +32,11 @@ from .ops import OPS, container_end
 from .session import Workspace
 
 DEFAULT_OUT = dk.REPO_ROOT / "runs" / "driver-proof"
+# The longest a full proof run of one harness has taken, with room: 25 min
+# on 2026-11-23 for Codex.
+PROOF_RUN_BUDGET_S = 2 * 3600.0
+
+
 def recorded_pin() -> str | None:
     """The pinned T3 version (decision D-003)."""
     return dk.DEFAULT_T3_VERSION
@@ -164,6 +169,15 @@ def main(argv: list[str] | None = None) -> int:
         provider = HARNESSES[name].provider
         if provider not in keys:
             keys[provider] = dk.load_auth(args.codex_auth) if provider == "chatgpt" else dk.load_key(args.key_file)
+            if provider == "chatgpt":
+                # One snapshot for the whole proof run, which must outlive it.
+                from cohbench.driver.episode import check_credential_lifetime
+                from cohbench.env.site import CHATGPT, Upstream
+
+                try:
+                    check_credential_lifetime(Upstream("real", key=keys[provider], provider=CHATGPT), PROOF_RUN_BUDGET_S)
+                except Exception as exc:  # EpisodeError
+                    raise SystemExit(str(exc)) from None
     pin = recorded_pin()
     if args.t3_version != pin and not args.allow_unpinned:
         raise SystemExit(f"--t3-version {args.t3_version} is not the D-003 pin ({pin}); pass --allow-unpinned to run it anyway")

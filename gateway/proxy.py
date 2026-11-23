@@ -528,6 +528,7 @@ class DisconnectWatch:
         self._upstream = upstream
         self._done = threading.Event()
         self.client_gone = False
+        self.gone_at: str | None = None  # when the client's side closed (UTC)
         self._thread = threading.Thread(target=self._run, name="gateway-watch", daemon=True)
 
     def start(self) -> "DisconnectWatch":
@@ -539,6 +540,8 @@ class DisconnectWatch:
         self._done.set()
 
     def _gone(self) -> None:
+        if self.gone_at is None:
+            self.gone_at = utc_now()
         self.client_gone = True
         self._upstream.abort()
 
@@ -797,6 +800,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def _refuse(self, status: int, kind: str, extra: dict | None = None) -> None:
         self.close_connection = True
+        if kind == "token_refresh_blocked":
+            # A client that tries to refresh thinks its login is spent (A-B1).
+            extra = {**(extra or {}), "credential_problem": "refresh_attempted"}
         try:
             sent = self._send_json(status, error_body(self._shape(), status), close=True)
         except OSError:
@@ -860,6 +866,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "route_path": self._route_path,
             "status": None,
         }
+        if route is not None and route.credential_kind != "api_key":
+            # Subscription routes say so on every line; API key lines are as before.
+            record["credential_kind"] = route.credential_kind
         record.update(fields)
         # From the first byte of the request to the last byte sent back.
         record["duration_ms"] = round((end - self._arrival) * 1000, 1)
@@ -1129,7 +1138,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
             print(f"gateway: the {route.name} credential has expired; {RENEW_HINT}", file=sys.stderr)
             self.close_connection = True
-            self._refuse(401, "credential_expired", {"request_bytes": len(body)})
+            self._refuse(401, "credential_expired", {"request_bytes": len(body), "credential_problem": "expired"})
             return
         model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
         upstream_target = route.upstream_base_path + rest + query
@@ -1181,6 +1190,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 if watch.client_gone or upstream.aborted:
                     self.close_connection = True
                     record["client_disconnected"] = True
+                    _mark_client_close(record, watch)
                     relay.finish_into(record, transport_complete=False)
                     self._log(record)
                     return
@@ -1196,6 +1206,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         except ClientGone:
             self.close_connection = True
             record["client_disconnected"] = True
+            _mark_client_close(record, watch)
             relay.finish_into(record, transport_complete=False)
             self._log(record)
         except UpstreamBroken as exc:
@@ -1304,13 +1315,14 @@ class Relay:
         """Validate the response head. Returns (framing, streaming)."""
         h, record = self.h, self.record
         record["status"] = resp.status
-        if resp.status == 401:
-            # The upstream rejected the credential the gateway sent.
-            record["credential_rejected"] = True
-            if self.route.credential_kind != "api_key":
-                from .credentials import RENEW_HINT
+        if resp.status == 401 and self.route.credential_kind != "api_key":
+            # The upstream rejected the subscription credential the gateway
+            # sent. Recorded on the request whatever it was, and kept when
+            # screening replaces the response (A-B1).
+            from .credentials import RENEW_HINT
 
-                print(f"gateway: the upstream rejected the {self.route.name} credential (401); {RENEW_HINT}", file=sys.stderr)
+            record["credential_problem"] = "rejected"
+            print(f"gateway: the upstream rejected the {self.route.name} credential (401); {RENEW_HINT}", file=sys.stderr)
         record["ttfb_ms"] = round((time.monotonic() - h._arrival) * 1000, 1)
         if resp.interim:
             record["interim_statuses"] = resp.interim
@@ -1737,6 +1749,14 @@ _STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
 _INTERESTING = re.compile(rb'["{}\[\]]')
 _SPACE = re.compile(rb"[ \t\r\n]*")
 _LITERAL = re.compile(rb"true|false|null|-?[0-9][0-9eE.+-]*")
+
+
+def _mark_client_close(record: dict, watch: "DisconnectWatch") -> None:
+    """The client closed its connection before the response ended: who and
+    when, per call (A-B3). The watcher's instant when it saw the close, else
+    the instant the handler found the client gone."""
+    record["closed_by"] = "client"
+    record["closed_at"] = watch.gone_at or utc_now()
 
 
 def _scan_prefix(body: bytes, encodings: list[str] | None) -> bytes:

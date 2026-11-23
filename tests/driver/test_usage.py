@@ -59,3 +59,31 @@ def test_unknown_outcome_without_an_interrupt_is_not_settled():
     effective = settled_usage(snapshot(call()), [])
     assert effective["calls_not_complete"] == 1 and effective["usage_status"] == "unavailable"
     assert effective["runner_cancelled_calls"] == []
+
+
+# ----- A-B3: a call the client cut after a steer -----------------------------
+
+STEER = "2026-11-22T12:00:33Z"
+
+
+def cut(name, *, start="2026-11-22T12:00:30Z", closed_at="2026-11-22T12:00:33.400Z", closed_by="client", duration_ms=1000):
+    # The gateway's logged duration can end before the steer even though the
+    # connection stayed open until the client cut it.
+    return {**call(name, start=start, duration_ms=duration_ms), "closed_by": closed_by, "closed_at": closed_at}
+
+
+def test_a_call_open_at_the_steer_and_closed_by_the_client_after_it_is_settled():
+    effective = settled_usage(snapshot(cut("cut")), [], [STEER])
+    assert effective["usage_status"] == "complete" and [c["id"] for c in effective["runner_cancelled_calls"]] == ["cut"]
+    assert effective["runner_cancelled_calls"][0]["interrupt"] == {"steer": STEER}
+
+
+@pytest.mark.parametrize("other", [
+    cut("started after the steer", start="2026-11-22T12:00:34Z", closed_at="2026-11-22T12:00:35Z"),
+    cut("closed before the steer", closed_at="2026-11-22T12:00:32Z"),
+    cut("closed by the gateway", closed_by=None),
+    {**call("no close record", duration_ms=600000)},
+])
+def test_no_time_window_settles_an_unrelated_call(other):
+    effective = settled_usage(snapshot(other), [], [STEER])
+    assert effective["runner_cancelled_calls"] == [] and effective["calls_not_complete"] == 1

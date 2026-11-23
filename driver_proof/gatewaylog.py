@@ -29,15 +29,15 @@ CREDIT_MESSAGE = "credit balance is too low"
 
 # A subscription's own refusals: the ChatGPT backend's usage-limit error.
 USAGE_LIMIT_TYPES = {"usage_limit_reached", "usage_not_included"}
-# Refusals the gateway makes itself about the credential (gateway/credentials.py).
-CREDENTIAL_ERRORS = {"credential_expired", "token_refresh_blocked"}
+# The gateway's explicit record on a subscription route (gateway/README.md).
+CREDENTIAL_PROBLEMS = {"expired", "rejected", "refresh_attempted"}
 
 
 def is_refusal(status: int | None, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
     rec = rec or {}
-    if rec.get("gateway_error") in CREDENTIAL_ERRORS or (status == 401 and rec.get("credential_rejected")):
+    if rec.get("credential_problem") in CREDENTIAL_PROBLEMS:
         return True
-    if status == 429 and error_type in USAGE_LIMIT_TYPES:
+    if status == 429 and error_type in USAGE_LIMIT_TYPES and rec.get("credential_kind") == "chatgpt_auth":
         return True
     if not isinstance(status, int) or status not in (400, 401, 402, 403):
         return False
@@ -177,7 +177,7 @@ def bind_to_run(log_dir: Path, records: list[dict[str, Any]], run: dict[str, Any
 
 def refusals(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
-        {k: r.get(k) for k in ("time", "id", "path", "status", "error_type", "error_message", "model", "gateway_error", "credential_rejected")}
+        {k: r.get(k) for k in ("time", "id", "path", "status", "error_type", "error_message", "model", "gateway_error", "credential_problem")}
         for r in records
         if is_inference(r) and refused(r)
     ]

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import threading
@@ -19,9 +20,28 @@ from .config import ConfigError, check_startup, load_config
 from .proxy import GatewayServer
 
 
+# The most the gateway reads on stdin: one credential.
+MAX_STDIN_CREDENTIAL = 1 << 20
+
+
+def read_stdin_credential() -> bytes | None:
+    """The credential on stdin when GATEWAY_CREDENTIAL_STDIN=1: read to its
+    end once at start and held in memory; stdin is closed after."""
+    if os.environ.get("GATEWAY_CREDENTIAL_STDIN") != "1":
+        return None
+    data = sys.stdin.buffer.read(MAX_STDIN_CREDENTIAL + 1)
+    try:
+        sys.stdin.close()
+    except OSError:
+        pass
+    if len(data) > MAX_STDIN_CREDENTIAL:
+        raise ConfigError("the credential on stdin is larger than 1 MiB")
+    return data
+
+
 def serve(config_path: str | None) -> int:
     try:
-        config = load_config(config_path)
+        config = load_config(config_path, stdin_credential=read_stdin_credential())
         for route in sorted(config.routes, key=lambda r: r.prefix):
             state = "active" if route.enabled else f"inactive: {route.disabled_reason}"
             print(f"gateway: route {route.name} -> {route.upstream_host} ({state})", file=sys.stderr)
@@ -105,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as exc:
             print(f"gateway: {exc}", file=sys.stderr)
             return 2
-        print(json.dumps({"transparent": config.transparent, "hosts": config.transparent_hosts()}))
+        # A route whose credential comes on stdin is the serving gateway's
+        # active one; this separate process does not have the credential.
+        hosts = config.transparent_hosts() + [h for r in sorted(config.routes, key=lambda r: r.prefix) if r.from_stdin and not r.enabled for h in [*r.hosts, *sorted(r.blocked_hosts)]]
+        print(json.dumps({"transparent": config.transparent, "hosts": hosts}))
         return 0
     if argv and argv[0] == "verify":
         from .verify_topology import main as verify_main
