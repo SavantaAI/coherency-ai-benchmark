@@ -1,0 +1,503 @@
+"""Subscription credentials: a Codex CLI login (ChatGPT) and a Claude bearer
+OAuth token, with made-up values only.
+
+The real login never enters a test. Every value here is random text shaped
+like the real one.
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import json
+import socket
+import ssl
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from gateway import tls
+from gateway.config import ConfigError, check_startup, load_config
+from gateway.credentials import RENEW_HINT, ProjectionError, parse_chatgpt_auth, project_accounts_check
+from gateway.proxy import GatewayServer
+from gateway.usage import ZSTD_AVAILABLE, Decoder
+
+from .conftest import ANY, FakeUpstream, Gateway
+from .test_transparent import TLSUpstream
+
+REAL_ACCOUNT = "4f1c2a9e-made-up0-acct-0123456789ab"
+ACCESS = None  # set per test by _auth()
+PLACEHOLDER_ACCOUNT = "9d0e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70"
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def fake_jwt(claims: dict) -> str:
+    return ".".join([_b64(b'{"alg":"RS256","typ":"JWT"}'), _b64(json.dumps(claims).encode()), _b64(b"made-up-signature" * 8)])
+
+
+def auth_json(*, exp: float | None = None, account: str = REAL_ACCOUNT, plan: str = "plus") -> tuple[str, dict]:
+    exp = time.time() + 86400 if exp is None else exp
+    access = fake_jwt({"exp": int(exp), "https://api.openai.com/auth": {"chatgpt_account_id": account, "chatgpt_plan_type": plan}})
+    tokens = {
+        "id_token": fake_jwt({"email": "someone@example.invalid", "exp": int(exp)}),
+        "access_token": access,
+        "refresh_token": "rt_made-up-refresh-token-0123456789abcdefghijklmnop",
+        "account_id": account,
+    }
+    return json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": "2026-11-22T10:00:00Z"}), tokens
+
+
+def _start(server: GatewayServer, started: list) -> None:
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    started.append(server)
+
+
+@pytest.fixture
+def chatgpt_factory(tmp_path, upstream):
+    started: list[GatewayServer] = []
+
+    def start(*, exp: float | None = None, store_bodies: bool = True, allow=None) -> tuple[Gateway, dict]:
+        text, tokens = auth_json(exp=exp)
+        (tmp_path / "chatgpt_auth").write_text(text)
+        cfg = {
+            "listen": {"host": "127.0.0.1", "port": 0, "prefix_routes": True},
+            "log_dir": str(tmp_path / "logs"),
+            "store_bodies": store_bodies,
+            "insecure_allow_http_upstream": True,
+            "routes": [
+                {
+                    "name": "chatgpt",
+                    "prefix": "/chatgpt",
+                    "upstream": upstream.url,
+                    "credential": {"kind": "chatgpt_auth", "auth_file": str(tmp_path / "chatgpt_auth")},
+                    "usage": "openai",
+                    "projections": {"GET /backend-api/wham/accounts/check": "chatgpt_accounts_check"},
+                    "allow": allow or ANY,
+                }
+            ],
+        }
+        path = tmp_path / "gateway.json"
+        path.write_text(json.dumps(cfg))
+        server = GatewayServer(load_config(path, env={}))
+        _start(server, started)
+        return Gateway(server, tmp_path / "logs"), tokens
+
+    yield start
+    for s in started:
+        s.shutdown()
+        s.server_close()
+
+
+CLIENT = {"Authorization": "Bearer placeholder-access-token", "ChatGPT-Account-Id": PLACEHOLDER_ACCOUNT, "Content-Type": "application/json"}
+
+
+def _all_written(log_dir: Path) -> bytes:
+    return b"".join(p.read_bytes() for p in sorted(log_dir.rglob("*")) if p.is_file())
+
+
+# -- reading the login -------------------------------------------------------
+
+
+def test_parse_reads_tokens_expiry_and_plan_and_never_shows_them():
+    text, tokens = auth_json(exp=2_000_000_000, plan="prolite")
+    auth, reason = parse_chatgpt_auth(text)
+    assert reason is None
+    assert (auth.access_token, auth.account_id) == (tokens["access_token"], tokens["account_id"])
+    assert set(auth.other_secrets) == {tokens["refresh_token"], tokens["id_token"]}
+    assert (auth.expires_at, auth.plan_type) == (2_000_000_000.0, "prolite")
+    shown = repr(auth)
+    assert all(v not in shown for v in tokens.values())
+
+
+@pytest.mark.parametrize(
+    "mutate, reason",
+    [
+        (lambda d: d.update(auth_mode="apikey"), "ChatGPT mode"),
+        (lambda d: d.pop("tokens"), "no tokens"),
+        (lambda d: d["tokens"].pop("access_token"), "access_token"),
+        (lambda d: d["tokens"].update(account_id=""), "account_id"),
+        (lambda d: d["tokens"].update(access_token="has a space in it.x.y"), "access_token"),
+    ],
+)
+def test_parse_refuses_an_unusable_login_without_naming_a_value(mutate, reason):
+    text, tokens = auth_json()
+    data = json.loads(text)
+    mutate(data)
+    auth, why = parse_chatgpt_auth(json.dumps(data))
+    assert auth is None and reason in why
+    assert all(v not in why for v in tokens.values() if v)
+
+
+def test_config_loads_a_chatgpt_route(tmp_path):
+    text, tokens = auth_json()
+    (tmp_path / "auth").write_text(text)
+    cfg = {
+        "transparent": {"enabled": True, "port": 0},
+        "routes": [{"name": "chatgpt", "prefix": "/chatgpt", "upstream": "https://chatgpt.com", "hosts": ["chatgpt.com"],
+                    "blocked_hosts": {"auth.openai.com": "token_refresh_blocked"},
+                    "credential": {"kind": "chatgpt_auth", "auth_file": str(tmp_path / "auth")}, "usage": "openai", "allow": ANY}],
+    }
+    (tmp_path / "g.json").write_text(json.dumps(cfg))
+    c = load_config(tmp_path / "g.json", env={})
+    check_startup(c)
+    r = c.routes[0]
+    assert r.enabled and r.credential_headers() == [("authorization", f"Bearer {tokens['access_token']}"), ("chatgpt-account-id", REAL_ACCOUNT)]
+    assert r.replaced_headers() == {"authorization", "chatgpt-account-id"}
+    assert set(c.secrets()) == set(tokens.values())
+    assert c.transparent_hosts() == ["chatgpt.com", "auth.openai.com"]
+    assert c.route_for_host("auth.openai.com") is r
+
+
+def test_config_refuses_a_host_both_served_and_blocked(tmp_path):
+    cfg = {"transparent": {"enabled": True, "port": 0},
+           "routes": [{"prefix": "/x", "upstream": "https://chatgpt.com", "hosts": ["chatgpt.com"], "blocked_hosts": {"chatgpt.com": "no"},
+                       "credential": {"kind": "chatgpt_auth", "auth_file": "/nonexistent"}, "allow": ANY}]}
+    (tmp_path / "g.json").write_text(json.dumps(cfg))
+    with pytest.raises(ConfigError, match="both served and blocked"):
+        load_config(tmp_path / "g.json", env={})
+
+
+def test_two_routes_may_share_a_host_while_one_is_active(tmp_path):
+    (tmp_path / "token").write_text("sk-ant-oat01-made-up-oauth-token-0123456789")
+    routes = [
+        {"name": "anthropic", "prefix": "/a", "upstream": "https://api.anthropic.com", "hosts": ["api.anthropic.com"],
+         "credential": {"header": "x-api-key", "key_file": str(tmp_path / "missing")}, "allow": ANY},
+        {"name": "anthropic_oauth", "prefix": "/b", "upstream": "https://api.anthropic.com", "hosts": ["api.anthropic.com"],
+         "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": str(tmp_path / "token")}, "allow": ANY},
+    ]
+    (tmp_path / "g.json").write_text(json.dumps({"transparent": {"enabled": True, "port": 0}, "routes": routes}))
+    c = load_config(tmp_path / "g.json", env={})
+    check_startup(c)
+    assert c.route_for_host("api.anthropic.com").name == "anthropic_oauth"
+    (tmp_path / "missing").write_text("sk-ant-api03-made-up-key-0123456789")
+    c = load_config(tmp_path / "g.json", env={})
+    with pytest.raises(ConfigError):
+        check_startup(c)  # two active routes: single_provider
+    c.single_provider = False
+    with pytest.raises(ConfigError, match="more than one active route"):
+        check_startup(c)
+
+
+def test_shipped_config_has_the_subscription_routes():
+    from gateway.config import DEFAULT_CONFIG_PATH
+
+    c = load_config(DEFAULT_CONFIG_PATH, env={})
+    routes = {r.name: r for r in c.routes}
+    g, o = routes["chatgpt"], routes["anthropic_oauth"]
+    assert (g.credential_kind, g.hosts, g.blocked_hosts) == ("chatgpt_auth", ["chatgpt.com"], {"auth.openai.com": "token_refresh_blocked"})
+    assert g.allows("POST", "/backend-api/codex/responses") and g.allows("GET", "/backend-api/codex/models")
+    assert g.allows("GET", "/backend-api/wham/accounts/check")
+    for method, path in [("GET", "/backend-api/codex/responses"), ("POST", "/backend-api/ps/mcp"), ("GET", "/backend-api/wham/usage"),
+                         ("POST", "/backend-api/codex/analytics-events/events"), ("GET", "/backend-api/ps/plugins/installed")]:
+        assert not g.allows(method, path), (method, path)
+    assert g.projections == {("GET", "/backend-api/wham/accounts/check"): "chatgpt_accounts_check"}
+    assert (o.credential_header, o.credential_format, o.hosts) == ("authorization", "Bearer {key}", ["api.anthropic.com"])
+    assert set(o.blocked_hosts) == {"console.anthropic.com", "platform.claude.com"}
+
+
+# -- forwarding --------------------------------------------------------------
+
+
+def test_the_real_token_and_account_go_upstream_and_the_placeholders_do_not(chatgpt_factory, upstream):
+    gw, tokens = chatgpt_factory()
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}', headers=CLIENT)
+    assert resp.status == 200
+    seen = upstream.seen[-1]
+    assert seen.all("authorization") == [f"Bearer {tokens['access_token']}"]
+    assert seen.all("chatgpt-account-id") == [REAL_ACCOUNT]
+    assert "placeholder-access-token" not in json.dumps(seen.headers) and PLACEHOLDER_ACCOUNT not in json.dumps(seen.headers)
+    line = gw.log_lines(1)[-1]
+    assert (line["model"], line["request_stream"]) == ("m1", True)
+    written = _all_written(gw.log_dir)
+    assert all(v.encode() not in written for v in tokens.values())
+
+
+def test_an_upstream_echo_of_the_account_id_is_refused(chatgpt_factory, upstream):
+    gw, tokens = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(200, json.dumps({"account": REAL_ACCOUNT}).encode())
+    resp, data = gw.request("GET", "/chatgpt/backend-api/codex/models", headers=CLIENT)
+    assert resp.status == 502 and REAL_ACCOUNT.encode() not in data
+    assert gw.log_lines(1)[-1]["gateway_error"] == "credential_in_response"
+
+
+def test_the_accounts_answer_is_projected_onto_the_placeholder(chatgpt_factory, upstream):
+    gw, tokens = chatgpt_factory()
+    real = {
+        "accounts": [
+            {"id": "other-account-0001", "name": "Someone Else", "structure": "workspace"},
+            {"id": REAL_ACCOUNT, "account_user_id": "user-made-up__" + REAL_ACCOUNT, "structure": "personal", "plan_type": "prolite",
+             "name": "Owner Name", "profile_picture_url": "https://example.invalid/p.png", "workspace_backend_origin": "NO_CONSTRAINT",
+             "account_routing_override": "NO_CONSTRAINT", "can_access_with_session": True, "is_deactivated": False},
+        ],
+        "default_account_id": REAL_ACCOUNT,
+        "account_ordering": [REAL_ACCOUNT, "other-account-0001"],
+    }
+    upstream.behavior = lambda h, s: h.reply(200, json.dumps(real).encode())
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 200
+    got = json.loads(data)
+    assert got["default_account_id"] == PLACEHOLDER_ACCOUNT and got["account_ordering"] == [PLACEHOLDER_ACCOUNT]
+    (entry,) = got["accounts"]
+    assert (entry["id"], entry["plan_type"], entry["structure"], entry["workspace_backend_origin"], entry["account_routing_override"]) == (
+        PLACEHOLDER_ACCOUNT, "prolite", "personal", "NO_CONSTRAINT", "NO_CONSTRAINT")
+    assert entry["name"] is None and entry["profile_picture_url"] is None
+    for leaked in (REAL_ACCOUNT, "Owner Name", "Someone Else", "other-account", "example.invalid"):
+        assert leaked.encode() not in data
+    assert gw.log_lines(1)[-1]["projected"] == "chatgpt_accounts_check"
+    assert REAL_ACCOUNT.encode() not in _all_written(gw.log_dir)
+
+
+def test_an_accounts_answer_without_the_signed_in_account_fails_closed(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(200, json.dumps({"accounts": [{"id": "someone-else"}]}).encode())
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 502 and b"someone-else" not in data
+    assert gw.log_lines(1)[-1]["gateway_error"] == "projection_failed"
+
+
+@pytest.mark.parametrize("origin", ["https://eu.chatgpt.com", "http://chatgpt.com", 7])
+def test_projection_refuses_a_backend_the_agent_cannot_reach(origin):
+    body = json.dumps({"accounts": [{"id": REAL_ACCOUNT, "workspace_backend_origin": origin}]}).encode()
+    with pytest.raises(ProjectionError):
+        project_accounts_check(body, REAL_ACCOUNT, PLACEHOLDER_ACCOUNT)
+
+
+def test_projection_reads_the_map_shape_and_needs_a_placeholder():
+    body = json.dumps({"accounts": {REAL_ACCOUNT: {"account": {"account_id": REAL_ACCOUNT, "plan_type": "plus", "name": "Owner"}, "can_access_with_session": True}},
+                       "account_ordering": [REAL_ACCOUNT]}).encode()
+    got = json.loads(project_accounts_check(body, REAL_ACCOUNT, PLACEHOLDER_ACCOUNT))
+    assert got["accounts"][0]["id"] == PLACEHOLDER_ACCOUNT and got["accounts"][0]["plan_type"] == "plus" and got["accounts"][0]["can_access_with_session"] is True
+    with pytest.raises(ProjectionError):
+        project_accounts_check(body, REAL_ACCOUNT, None)
+
+
+def test_an_expired_token_is_refused_at_the_gateway_and_never_sent(chatgpt_factory, upstream, capfd):
+    gw, _ = chatgpt_factory(exp=time.time() - 5)
+    resp, data = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
+    assert resp.status == 401
+    assert upstream.seen == []
+    line = gw.log_lines(1)[-1]
+    assert line["gateway_error"] == "credential_expired"
+    assert "run `codex` once on the host" in capfd.readouterr().err and "codex" in RENEW_HINT
+
+
+def test_an_upstream_401_marks_the_credential_rejected(chatgpt_factory, upstream, capfd):
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(401, json.dumps({"error": {"message": "token expired", "code": "token_expired"}}).encode())
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
+    assert resp.status == 401
+    assert gw.log_lines(1)[-1]["credential_rejected"] is True
+    assert "rejected the chatgpt credential" in capfd.readouterr().err
+
+
+def test_a_websocket_upgrade_gets_426_and_is_not_forwarded(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    resp, _ = gw.request("GET", "/chatgpt/backend-api/codex/responses", headers={**CLIENT, "Connection": "Upgrade", "Upgrade": "websocket",
+                                                                                 "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="})
+    assert resp.status == 426
+    assert upstream.seen == []
+    assert gw.log_lines(1)[-1]["gateway_error"] == "websocket_not_relayed"
+
+
+# -- the event stream Codex reads --------------------------------------------
+
+EVENTS = [
+    {"type": "response.created", "response": {"id": "resp_1", "model": "m1"}},
+    {"type": "response.output_text.delta", "delta": "hi"},
+    {"type": "response.completed", "response": {"id": "resp_1", "model": "m1", "usage": {"input_tokens": 12, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 3}}},
+]
+
+
+def _untyped_stream(handler, seen):
+    handler.send_response_only(200)
+    handler.send_header("Transfer-Encoding", "chunked")
+    handler.end_headers()
+    for ev in EVENTS:
+        handler.chunk(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+    handler.end_chunked()
+
+
+def test_an_untyped_stream_to_a_client_that_asked_for_events_is_relayed_as_events(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    upstream.behavior = _untyped_stream
+    resp, data = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}', headers={**CLIENT, "Accept": "text/event-stream"})
+    assert resp.status == 200 and data.count(b"data: ") == 3
+    line = gw.log_lines(1)[-1]
+    assert (line["stream"], line["inference"], line["usage_status"]) == (True, "openai_responses", "complete")
+    assert line["tokens"]["input_tokens"] == 8 and line["tokens"]["cached_input_tokens"] == 4 and line["tokens"]["output_tokens"] == 3
+
+
+def test_a_client_that_leaves_after_the_terminal_event_had_the_whole_response(chatgpt_factory, upstream):
+    gw, _ = chatgpt_factory()
+    release = threading.Event()
+
+    def stream_then_hold(handler, seen):
+        handler.send_response_only(200)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        for ev in EVENTS:
+            handler.chunk(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+        release.wait(5)  # the end of the HTTP stream never comes while the client reads
+
+    upstream.behavior = stream_then_hold
+    conn = gw.conn()
+    conn.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}', headers={**CLIENT, "Accept": "text/event-stream"})
+    resp = conn.getresponse()
+    got = b""
+    while b"response.completed" not in got:
+        got += resp.read1(65536)
+    conn.sock.shutdown(socket.SHUT_RDWR)
+    conn.close()
+    line = gw.log_lines(1)[-1]
+    release.set()
+    assert line["client_disconnected"] is True and line["client_closed_after_terminal"] is True
+    assert line["usage_status"] == "complete"
+    from gateway.summary import outcome
+
+    assert outcome(line) == "ok"
+
+
+@pytest.mark.skipif(not ZSTD_AVAILABLE, reason="the standard library has zstd from Python 3.14")
+def test_a_zstd_request_body_is_decoded_for_the_log_and_forwarded_unchanged(chatgpt_factory, upstream):
+    from compression import zstd
+
+    gw, _ = chatgpt_factory()
+    plain = json.dumps({"model": "m-zstd", "stream": True, "input": [{"role": "user", "content": [{"type": "input_text", "text": "hello"}]}]}).encode()
+    packed = zstd.compress(plain)
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=packed, headers={**CLIENT, "Content-Encoding": "zstd"})
+    assert resp.status == 200
+    assert upstream.seen[-1].body == packed
+    line = gw.log_lines(1)[-1]
+    assert (line["model"], line["request_stream"], line.get("request_body_withheld")) == ("m-zstd", True, None)
+    assert (gw.log_dir / "bodies" / f"{line['id']}.request").read_bytes() == plain
+
+
+@pytest.mark.skipif(not ZSTD_AVAILABLE, reason="the standard library has zstd from Python 3.14")
+def test_zstd_decoder_takes_several_frames_and_reports_a_cut():
+    from compression import zstd
+
+    d = Decoder("zstd")
+    out = b"".join(d.feed(zstd.compress(b"one ") + zstd.compress(b"two")))
+    assert out == b"one two" and d.complete
+    d = Decoder("zstd")
+    _ = b"".join(d.feed(zstd.compress(b"x" * 1000)[:-4]))
+    assert not d.complete
+
+
+def test_without_zstd_the_body_is_marked_not_decoded(monkeypatch, chatgpt_factory, upstream):
+    import gateway.usage as usage
+
+    monkeypatch.setattr(usage, "DECODABLE", tuple(x for x in usage.DECODABLE if x != "zstd"))
+    gw, _ = chatgpt_factory()
+    gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b"\x28\xb5\x2f\xfdnot really", headers={**CLIENT, "Content-Encoding": "zstd"})
+    line = gw.log_lines(1)[-1]
+    assert line["model"] is None and line["request_body_withheld"] == "content_encoding_not_decoded"
+
+
+# -- transparent mode: the blocked refresh host ---------------------------------
+
+SUB_HOSTS = ["chatgpt.com", "auth.openai.com", "api.anthropic.com", "console.anthropic.com"]
+
+
+@pytest.fixture(scope="module")
+def sub_certs(tmp_path_factory):
+    base = tmp_path_factory.mktemp("subcerts")
+    return {"gateway": tls.generate(base / "gateway", SUB_HOSTS), "upstream": tls.generate(base / "upstream", ["localhost"])}
+
+
+@pytest.fixture
+def sub_upstream(sub_certs):
+    crt, key = sub_certs["upstream"]["leaves"]["localhost"]
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(crt, key)
+    server = TLSUpstream(ctx)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def _transparent(tmp_path, sub_certs, route: dict, started: list):
+    cfg_path = tmp_path / "gateway.json"
+    cfg_path.write_text(json.dumps({"listen": {"host": "127.0.0.1", "port": 0}, "log_dir": str(tmp_path / "logs"),
+                                    "transparent": {"enabled": True, "host": "127.0.0.1", "port": 0}, "routes": [route]}))
+    config = load_config(cfg_path, env={})
+    check_startup(config)
+    plain = GatewayServer(config, ssl.create_default_context(cafile=str(sub_certs["upstream"]["ca.crt"])))
+    server = GatewayServer(config, tls_context=tls.server_context({h: sub_certs["gateway"]["leaves"][h] for h in config.transparent_hosts()}), state=plain.state)
+    _start(plain, started)
+    _start(server, started)
+    port = server.server_address[1]
+
+    def request(host, method, path, body=None, headers=None):
+        conn = http.client.HTTPSConnection(host, port, timeout=10, context=ssl.create_default_context(cafile=str(sub_certs["gateway"]["ca.crt"])))
+        conn._create_connection = lambda addr, *a, **k: socket.create_connection(("127.0.0.1", port), *a, **k)
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp, data
+
+    return request, tmp_path / "logs"
+
+
+def _lines(log_dir: Path, n: int) -> list[dict]:
+    path = log_dir / "requests.jsonl"
+    for _ in range(250):
+        lines = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+        if len(lines) >= n:
+            return lines
+        time.sleep(0.02)
+    return lines
+
+
+def test_the_refresh_host_answers_only_to_refuse(tmp_path, sub_certs, sub_upstream, capfd):
+    text, tokens = auth_json()
+    (tmp_path / "auth").write_text(text)
+    started: list = []
+    route = {"name": "chatgpt", "prefix": "/chatgpt", "upstream": sub_upstream.url, "hosts": ["chatgpt.com"],
+             "blocked_hosts": {"auth.openai.com": "token_refresh_blocked"},
+             "credential": {"kind": "chatgpt_auth", "auth_file": str(tmp_path / "auth")}, "usage": "openai", "allow": ANY}
+    try:
+        request, logs = _transparent(tmp_path, sub_certs, route, started)
+        resp, _ = request("auth.openai.com", "POST", "/oauth/token", body=b'{"grant_type":"refresh_token","refresh_token":"placeholder"}',
+                          headers={"Content-Type": "application/json"})
+        assert resp.status == 403
+        assert sub_upstream.seen == []
+        assert _lines(logs, 1)[-1]["gateway_error"] == "token_refresh_blocked"
+        assert "refused a request to auth.openai.com" in capfd.readouterr().err
+        resp, _ = request("chatgpt.com", "POST", "/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
+        assert resp.status == 200 and sub_upstream.seen[-1].all("chatgpt-account-id") == [REAL_ACCOUNT]
+    finally:
+        for s in started:
+            s.shutdown()
+            s.server_close()
+
+
+def test_a_claude_subscription_token_is_a_route_away(tmp_path, sub_certs, sub_upstream):
+    """Built with a made-up token; never run against the live API."""
+    token = "sk-ant-oat01-made-up-oauth-token-" + "x" * 60
+    (tmp_path / "token").write_text(token)
+    started: list = []
+    route = {"name": "anthropic_oauth", "prefix": "/anthropic-oauth", "upstream": sub_upstream.url, "hosts": ["api.anthropic.com"],
+             "blocked_hosts": {"console.anthropic.com": "token_refresh_blocked"},
+             "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": str(tmp_path / "token")}, "usage": "anthropic", "allow": ANY}
+    try:
+        request, logs = _transparent(tmp_path, sub_certs, route, started)
+        resp, _ = request("api.anthropic.com", "POST", "/v1/messages", body=b'{"model":"claude-x"}',
+                          headers={"Authorization": "Bearer sk-ant-oat01-placeholder", "x-api-key": "sk-ant-api03-placeholder", "anthropic-beta": "oauth-2025-04-20"})
+        assert resp.status == 200
+        seen = sub_upstream.seen[-1]
+        assert seen.all("authorization") == [f"Bearer {token}"] and seen.all("x-api-key") == [] and seen.all("anthropic-beta") == ["oauth-2025-04-20"]
+        resp, _ = request("console.anthropic.com", "POST", "/v1/oauth/token", body=b"{}")
+        assert resp.status == 403 and len(sub_upstream.seen) == 1
+        assert token.encode() not in b"".join(p.read_bytes() for p in logs.rglob("*") if p.is_file())
+    finally:
+        for s in started:
+            s.shutdown()
+            s.server_close()

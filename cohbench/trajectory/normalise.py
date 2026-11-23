@@ -57,6 +57,9 @@ CLASS_RE = re.compile(r"\A[a-z][a-z0-9_]{0,40}\Z")
 TOOL_ITEM_TYPES = ("command_execution", "dynamic_tool", "mcp_tool_call", "file_change", "file_read", "file_search", "web_search")
 
 
+# The message id T3 gives an async question's answer: "async-answer:<request id>".
+ASYNC_ANSWER = "async-answer:"
+
 class NormaliseError(ValueError):
     """Raised on records the normaliser cannot interpret (fail closed)."""
 
@@ -585,6 +588,13 @@ class _Builder:
         typ = item["type"]
         ts = _ts(item.get("startedAt")) or _ts(item.get("updatedAt"))
         turn = self.open_turn[agent]
+        if typ == "user_message" and str(item.get("messageId") or "").startswith(ASYNC_ANSWER):
+            # T3 hands an async question's answer to the harness as a message
+            # (the request's responseCapability is "message"). The answer
+            # event already carries it; a second user message would say
+            # which harness asked.
+            self.m["dropped"].append({"item": item["id"], "type": typ, "reason": "a question's answer, delivered to the harness as a message"})
+            return None
         if typ == "user_message":
             self.user_message(item, agent, ts, turn, ctx)
         elif typ == "assistant_message":

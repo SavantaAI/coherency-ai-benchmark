@@ -662,6 +662,7 @@ class Episode:
             return
         instruction = (self.h.instruction_file, self.coached_sentence) if self.mode == "coached" else None
         text_files = tuple(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else ()
+        text_files += self.h.image_files
         if self.diagnostic_question_tool:
             text_files += (f"/home/node/.pi/agent/extensions/{PI_DIALOG_EXTENSION_NAME}",)
         self.env = Environment(
@@ -1700,6 +1701,11 @@ class Episode:
             else:
                 res.refusal = self._refusal(tree, proj, latest, fin)
                 res.state = "refused" if res.refusal["refused"] else "failed"
+                if res.refusal.get("refused") and res.refusal.get("credential"):
+                    # Never refreshed by the benchmark (gateway/credentials.py).
+                    from gateway.credentials import RENEW_HINT
+
+                    raise self._fail(f"the model API rejected the subscription login, or it has expired; {RENEW_HINT}")
         if handed_back and rid:
             # The main thread's current run is the one that closed the hand-back
             # (a pending message cannot be outstanding here: it keeps the tree busy).

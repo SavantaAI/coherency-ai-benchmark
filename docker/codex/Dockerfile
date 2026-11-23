@@ -15,6 +15,7 @@ RUN npm install -g --ignore-scripts "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force \
  && rm -rf /root/.npm
 COPY codex/settings.json /etc/t3-settings.json
+COPY codex/config.toml /etc/codex/config.toml
 USER node
 RUN mkdir -p /home/node/.codex \
  && codex --version

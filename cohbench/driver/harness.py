@@ -40,6 +40,9 @@ class Harness:
     # own default model, a recorded run setting; a native harness runs at its
     # defaults and nothing is written.
     reference: bool = False
+    # Files this project puts in the harness image besides the shared ones
+    # (docker/<harness>), checked for telling words like them.
+    image_files: tuple[str, ...] = ()
     exercised: bool = False
     notes: tuple[str, ...] = ()
 
@@ -127,8 +130,13 @@ HARNESSES: dict[str, Harness] = {
         # Codex reads AGENTS.md from the project root (and its parents up to
         # the repository root) into the conversation.
         instruction_file="AGENTS.md",
-        question_tool="request_user_input",
+        # Codex's async question tool: it returns at once and the answer
+        # arrives as the next user message of the same turn (observed).
+        question_tool="request_user_input_async",
+        # T3's Codex adapter names MCP tools <server>.<tool> (observed).
+        send_to_user_tools=("t3-code.send_to_user",),
         reference=False,
+        image_files=("/etc/codex/config.toml",),
         exercised=True,
         notes=(
             "Runs on a ChatGPT subscription: the container holds a placeholder auth.json, the gateway the real login (gateway/credentials.py).",

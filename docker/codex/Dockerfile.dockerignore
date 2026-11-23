@@ -1,3 +1,4 @@
 # The shared docker context sends only this image's COPY inputs.
 *
 !codex/settings.json
+!codex/config.toml

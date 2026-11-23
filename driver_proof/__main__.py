@@ -130,7 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run operations")
     run.add_argument("--harness", choices=[*HARNESSES, "all"], default="all")
     run.add_argument("--op", choices=[*OPS, "all"], default="all")
-    run.add_argument("--key-file", help="file holding the Anthropic API key (or DRIVER_PROOF_KEY_FILE)")
+    run.add_argument("--key-file", help="file holding the Anthropic API key (or DRIVER_PROOF_KEY_FILE), for pi and claude")
+    run.add_argument("--codex-auth", help="the Codex CLI's ChatGPT login (or DRIVER_PROOF_CODEX_AUTH; default ~/.codex/auth.json), for codex. Read only: never refreshed")
     run.add_argument("--t3-version", default=dk.DEFAULT_T3_VERSION)
     run.add_argument("--seed", help="fixture seed (default: random, recorded in the manifest)")
     run.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -156,11 +157,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # A SIGTERM must leave through the cleanup scopes below, not past them.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    key = dk.load_key(args.key_file)
+    harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
+    # One credential per model API account; each is read once.
+    keys: dict[str, dk.KeySource] = {}
+    for name in harnesses:
+        provider = HARNESSES[name].provider
+        if provider not in keys:
+            keys[provider] = dk.load_auth(args.codex_auth) if provider == "chatgpt" else dk.load_key(args.key_file)
     pin = recorded_pin()
     if args.t3_version != pin and not args.allow_unpinned:
         raise SystemExit(f"--t3-version {args.t3_version} is not the D-003 pin ({pin}); pass --allow-unpinned to run it anyway")
-    harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
     ops = list(OPS) if args.op == "all" else [args.op]
     run_id = f"{now_iso()[:19].replace(':', '')}-{uuid.uuid4().hex[:6]}"
     args.out = args.out.resolve()
@@ -198,8 +204,13 @@ def main(argv: list[str] | None = None) -> int:
         for name in harnesses:
             img = {"base": images[name]["base_id"], "harness": images[name]["harness_id"], "gateway": gateway_id}
             for op in ops:
-                manifest["results"].append(run_op(name, op, key=key, images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin))
+                manifest["results"].append(run_op(name, op, key=keys[HARNESSES[name].provider], images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin))
                 (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+                cause = (manifest["results"][-1].get("blocked") or {}).get("cause") or ""
+                if "ChatGPT login" in cause:
+                    # Every later call would be refused the same way.
+                    print(f"driver_proof: {cause}; the remaining {name} operations are not run", file=sys.stderr)
+                    break
     finally:
         manifest["finished_at"] = now_iso()
         manifest["gateway_image_removed"] = dk.remove_image(gateway_tag)

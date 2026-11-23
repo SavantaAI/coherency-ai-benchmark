@@ -665,7 +665,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
     except Exception as exc:
         found.append(f"{name}: undecodable {type(exc).__name__}")
     for label, d in list(decoded):
-        if needle in d:
+        if key.found_in(d):
             found.append(label)
     blobs = [data] + [d for _, d in decoded]
     for blob in blobs:
@@ -675,7 +675,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
                     for i, info in enumerate(z.infolist()):
                         if key.found_in(info.filename):
                             found.append(f"{name}!member {i} (its name)")
-                        elif needle in z.read(info):
+                        elif key.found_in(z.read(info)):
                             found.append(f"{name}!{info.filename}")
             except Exception as exc:
                 found.append(f"{name}: unreadable zip {type(exc).__name__}")
@@ -685,7 +685,7 @@ def decoded_key_hits(name: str, data: bytes, key: KeySource) -> list[str]:
                     for i, m in enumerate(t.getmembers()):
                         if key.found_in(m.name) or ((m.issym() or m.islnk()) and key.found_in(m.linkname)):
                             found.append(f"{name}!member {i} (its name or link target)")
-                        elif m.isfile() and needle in t.extractfile(m).read():
+                        elif m.isfile() and key.found_in(t.extractfile(m).read()):
                             found.append(f"{name}!{m.name}")
             except Exception as exc:
                 found.append(f"{name}: unreadable tar {type(exc).__name__}")

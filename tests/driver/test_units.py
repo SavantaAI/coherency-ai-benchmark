@@ -179,9 +179,15 @@ def test_harness_descriptions():
     cc = harness("claude")
     assert cc.model_slug("claude-haiku-5-5") == "claude-haiku-5-5" and not cc.exercised and cc.instruction_file == "CLAUDE.md"
     assert cc.default_model_files("claude-haiku-5-5") == {}  # a native harness runs at its defaults
-    assert set(HARNESSES) == {"pi", "claude"}
+    cx = harness("codex")
+    assert cx.model_slug("gpt-6-luna", "chatgpt") == "gpt-6-luna" and cx.exercised and not cx.reference and cx.instruction_file == "AGENTS.md"
+    assert cx.model_selection("gpt-6-luna", {"reasoningEffort": "low"}, "chatgpt") == {"instanceId": "codex", "model": "gpt-6-luna", "options": [{"id": "reasoningEffort", "value": "low"}]}
+    assert cx.default_model_files("gpt-6-luna", provider="chatgpt") == {}  # native: its defaults
     with pytest.raises(ValueError):
-        harness("codex")
+        cx.model_slug("gpt-6-luna", "anthropic")
+    assert set(HARNESSES) == {"pi", "claude", "codex"}
+    with pytest.raises(ValueError):
+        harness("gemini")
 
 
 # ----- the workspace and its manifest ------------------------------------------

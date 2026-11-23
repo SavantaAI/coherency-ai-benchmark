@@ -84,7 +84,7 @@ class Workspace:
     # ----- lifecycle -------------------------------------------------------
 
     def start(self, *, from_image: str | None = None, add_project: bool = True) -> None:
-        self.topo = dk.start_topology(self.label, self.gateway_image, self.key, self.gateway_dir / "log", self.registered)
+        self.topo = dk.start_topology(self.label, self.gateway_image, self.key, self.gateway_dir / "log", self.registered, provider=self.harness.provider)
         self.rec.facts.setdefault("docker_names", {})[self.label] = dict(self.topo.names)
         self.rec.event("gateway started", label=self.label, gateway=self.topo.gateway.name, subnet=self.topo.subnet, gateway_ip=self.topo.gateway_ip)
         self.boot(from_image or self.image, add_project=add_project)
@@ -434,6 +434,11 @@ class Workspace:
             return True
         refused = self.gateway_refusals(st["snap"], st["run_id"])
         if refused["refused"]:
+            if self.key.kind == "chatgpt_auth" and any(r.get("status") == 401 or r.get("gateway_error") for r in refused["gateway_refusals"]):
+                # The login was rejected or has expired. Never refreshed here.
+                from gateway.credentials import RENEW_HINT
+
+                raise Blocked(f"the ChatGPT login was rejected or has expired; {RENEW_HINT}", {"what": what, "run_status": st["run_status"], **refused})
             raise Blocked("model API refused the harness's requests", {"what": what, "run_status": st["run_status"], **refused})
         return False
 
@@ -606,7 +611,17 @@ const s=require('node:sqlite');
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            return {}
+            data = {}
+        if not data.get("version"):
+            # Not every T3 provider caches its status in a file of its own
+            # name; the version is also in the server's provider list.
+            try:
+                cfg = self.api.rpc("server.getConfig", {}) if self.api is not None else {}
+                prov = next((p for p in (cfg.get("providers") or []) if p.get("instanceId") == self.harness.provider_instance), None) if isinstance(cfg, dict) else None
+                if prov:
+                    data = {**data, **prov}
+            except Exception:  # an observation; the check below says what was found
+                pass
         return {k: data.get(k) for k in ("displayName", "version", "status", "installed", "enabled", "auth")}
 
 

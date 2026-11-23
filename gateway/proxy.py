@@ -1023,6 +1023,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._route = route
         rest = path[len(route.prefix):] or "/"
         self._route_path = rest
+        if self._wants_upgrade():
+            raise BadRequest(426, "websocket_not_relayed")
         if not route.allows(self.command, rest):
             raise BadRequest(403, "path_not_allowed")
         self._run_forward(route, rest, query, framing, length)

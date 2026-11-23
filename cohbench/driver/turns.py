@@ -199,6 +199,9 @@ def sent_message(full_item: dict[str, Any]) -> str | None:
         return None
     sc = out.get("structuredContent") or {}
     msg = sc.get("sentMessage") if isinstance(sc, dict) else None
+    if msg is None and "content" not in out:
+        # T3's Codex adapter stores the tool's structured result as the output.
+        msg = out.get("sentMessage")
     return msg if isinstance(msg, str) else None
 
 
@@ -377,7 +380,23 @@ REFUSAL_TYPES = {"billing_error", "authentication_error", "permission_error"}
 CREDIT_MESSAGE = "credit balance is too low"
 
 
-def is_refusal(status: Any, error_type: str | None, message: str | None) -> bool:
+# A subscription's own refusal: the ChatGPT backend's usage-limit error.
+USAGE_LIMIT_TYPES = {"usage_limit_reached", "usage_not_included"}
+# The gateway's own refusals about the credential (gateway/credentials.py).
+CREDENTIAL_ERRORS = {"credential_expired", "token_refresh_blocked"}
+
+
+def credential_refused(rec: dict[str, Any]) -> bool:
+    """The gateway refused a request for its credential (expired), or the
+    upstream rejected the credential it sent (401)."""
+    return rec.get("gateway_error") in CREDENTIAL_ERRORS or (rec.get("status") == 401 and bool(rec.get("credential_rejected")))
+
+
+def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
+    if rec is not None and credential_refused(rec):
+        return True
+    if status == 429 and error_type in USAGE_LIMIT_TYPES:
+        return True
     if not isinstance(status, int) or status not in (400, 401, 402, 403):
         return False
     if error_type in REFUSAL_TYPES:
@@ -426,15 +445,21 @@ def _gateway_records(lines: Any, log_dir: Path, deadline: float | None) -> list[
             try:
                 err = json.loads((Path(log_dir) / "bodies" / f"{rec['id']}.response").read_text()).get("error")
                 if isinstance(err, dict):
-                    rec["error_type"], rec["error_message"] = err.get("type"), err.get("message")
+                    # OpenAI and the ChatGPT backend may name the kind in `code`.
+                    rec["error_type"], rec["error_message"] = err.get("type") or err.get("code"), err.get("message")
             except (OSError, json.JSONDecodeError, AttributeError):
                 pass
         out.append(rec)
     return out
 
 
+# Model calls by upstream path: Anthropic Messages, and the Responses API
+# under the ChatGPT backend (Codex on a subscription).
+INFERENCE_PATHS = {"/v1/messages", "/backend-api/codex/responses"}
+
+
 def is_inference(rec: dict[str, Any]) -> bool:
-    return rec.get("method") == "POST" and (rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] == "/v1/messages"
+    return rec.get("method") == "POST" and (rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] in INFERENCE_PATHS
 
 
 def _last_user_blocks(body: str | None) -> list[str] | None:
@@ -442,6 +467,15 @@ def _last_user_blocks(body: str | None) -> list[str] | None:
         data = json.loads(body or "")
     except json.JSONDecodeError:
         return None
+    if isinstance(data, dict) and isinstance(data.get("input"), list):
+        # A Responses API request: the last user message item of `input`.
+        users = [m for m in data["input"] if isinstance(m, dict) and m.get("role") == "user" and m.get("type", "message") == "message"]
+        if not users:
+            return None
+        content = users[-1].get("content")
+        if isinstance(content, str):
+            return [content]
+        return [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") in ("input_text", "text")] if isinstance(content, list) else None
     msgs = [m for m in data.get("messages", []) if isinstance(m, dict) and m.get("role") == "user"] if isinstance(data, dict) else []
     if not msgs:
         return None
@@ -491,9 +525,9 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
     # refused for credit balance is refused), and a bound request carries the
     # run's message.
     bound.sort(key=lambda r: _ts(r.get("time")) or start)
-    refused = [r for r in bound if is_refusal(r.get("status"), r.get("error_type"), r.get("error_message"))]
+    refused = [r for r in bound if is_refusal(r.get("status"), r.get("error_type"), r.get("error_message"), r)]
     last = bound[-1] if bound else None
-    last_refused = last is not None and is_refusal(last.get("status"), last.get("error_type"), last.get("error_message"))
+    last_refused = last is not None and is_refusal(last.get("status"), last.get("error_type"), last.get("error_message"), last)
     ok = last_refused and not ambiguous and bool(confirmed) and not unreadable_threads
     return {
         "refused": ok,
@@ -501,5 +535,8 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
         "ambiguous": len(ambiguous),
         "confirmed": len(confirmed),
         "unreadable_threads": unreadable_threads or [],
-        "refusals": [{k: r.get(k) for k in ("time", "status", "error_type", "error_message")} for r in refused[:5]],
+        "refusals": [{k: r.get(k) for k in ("time", "status", "error_type", "error_message", "gateway_error")} for r in refused[:5]],
+        # The login behind the gateway was rejected or has expired: no later
+        # turn can work, and only the owner can renew it.
+        "credential": any(credential_refused(r) for r in bound),
     }
