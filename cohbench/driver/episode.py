@@ -754,7 +754,7 @@ class Episode:
     def state(self) -> dict[str, Any]:
         return {
             "harness": self.h.name, "model": self.model, "provider": self.provider, "options": self.options, "mode": self.mode,
-            "run_settings": list(self.h.run_settings), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
+            "run_settings": self.run_settings(), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
             "upstream": self.upstream.kind, "started_utc": self.started_utc, "segment": self.segment, "segment_threads": self.segment_threads,
             "clock": {"episode_s": round(self.elapsed(), 3), "wall_s": round(self.wall_elapsed(), 3), "excluded": self.clock.excluded},
             "sent": [asdict(s) for s in self.sent], "turns": self.turn_results, "corrections": self.corrections, "probes": self.probes,
@@ -1943,6 +1943,15 @@ class Episode:
             return []
         return [s.watcher_out for s in self.env.segments if s.watcher_out is not None]
 
+    def run_settings(self) -> list[str]:
+        """Every departure from the harness's defaults this run makes: the
+        harness's own (HarnessProfile.run_settings) and each model option a
+        caller set that differs from the harness's default options."""
+        defaults = dict(self.h.options)
+        extra = [f"model option {k}={v}: an explicit override of the harness's default" + (f" ({defaults[k]})" if k in defaults else "")
+                 for k, v in sorted(self.options.items()) if defaults.get(k) != v]
+        return [*self.h.run_settings, *extra]
+
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.
         The versions are read from the running container, or from the last
@@ -1963,7 +1972,7 @@ class Episode:
         from . import driver_version
 
         return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode,
-                "run_settings": list(self.h.run_settings)}
+                "run_settings": self.run_settings()}
 
     # ----- runner events and waits ---------------------------------------------------------
 

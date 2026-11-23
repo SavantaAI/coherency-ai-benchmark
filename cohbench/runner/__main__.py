@@ -85,6 +85,8 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         r.add_argument(flag, default=None)
     r.add_argument("--settings", type=json.loads, default=None, help="the model settings, a JSON object")
     r.add_argument("--harness-settings", type=json.loads, default=None, help="the harness settings, a JSON object")
+    r.add_argument("--model-option", action="append", default=[], metavar="ID=VALUE",
+                   help="a model option sent to T3 as an explicit override of the harness's defaults (repeatable), e.g. reasoningEffort=low")
     c = sub.add_parser("check-task", help="validate a task instance")
     c.add_argument("dir", type=Path)
     c.add_argument("--policy", type=Path, default=None, help="the user policy file the run will use")
@@ -129,7 +131,14 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s)
+    opts = []
+    for o in a.model_option:
+        k, sep, v = o.partition("=")
+        if not sep or not k or not v:
+            print("error: --model-option takes ID=VALUE", file=sys.stderr)
+            return 2
+        opts.append((k, v))
+    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s, model_options=tuple(opts))
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.

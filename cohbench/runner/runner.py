@@ -47,6 +47,10 @@ class RunConfig:
     awareness_timeout_s: float = 600.0
     usage_grace_s: float = 60.0  # with a token limit: unavailable or incomplete usage for longer is a driver failure
     scorer_id: str | None = None  # test and replay identity; random when omitted
+    # Model options sent to T3 as an explicit override of the harness's
+    # defaults ((id, value) pairs, e.g. ("reasoningEffort", "low")); recorded
+    # in the export's run settings by the driver. Empty: the defaults.
+    model_options: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         import re

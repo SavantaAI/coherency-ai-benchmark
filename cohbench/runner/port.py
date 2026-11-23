@@ -274,6 +274,7 @@ class EpisodeSpec:
     # The task's elapsed budget in seconds (None: none set). A subscription
     # login must outlive it, with a margin, before the episode starts.
     time_budget_s: float | None = None
+    model_options: tuple[tuple[str, str], ...] = ()  # an explicit override of the harness's model options
 
 
 class EpisodePort(Protocol):

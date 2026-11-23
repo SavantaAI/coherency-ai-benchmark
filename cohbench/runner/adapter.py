@@ -130,7 +130,8 @@ class DriverEpisode:
         self.ep = (episode_cls or Episode)(
             spec.harness, model=spec.model, upstream=upstream, images=images, workspace=spec.workspace_dir, manifest=spec.workspace_manifest,
             out_dir=spec.out_dir, mode=spec.mode, coached_sentence=spec.coached_sentence, watcher=watcher, driver_events=DRIVER_EVENTS, collect=spec.collect,
-            time_budget_s=getattr(spec, "time_budget_s", None))
+            time_budget_s=getattr(spec, "time_budget_s", None),
+            **({"options": dict(spec.model_options)} if getattr(spec, "model_options", ()) else {}))
         self._sent: dict[str, Any] = {}  # message id -> the driver's Sent, for correction_delivery
         self._pending: dict[str, Any] = {}  # item id -> the driver's Question or SecretRequest
         self.started = False
