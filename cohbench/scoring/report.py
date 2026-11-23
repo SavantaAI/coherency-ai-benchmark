@@ -47,6 +47,13 @@ SCRIPTED = "scripted reader, not a result"
 SANITY_Z = 2.0
 CHANCE = 1 / 6
 RELEASE_PYTHON = "3.12"
+# N6: an index entry may separate the harness's own settings (how that
+# harness was run) from the settings shared across harnesses (`settings`).
+OBJECT_FIELDS = ("settings", "harness_settings")
+HARNESS_FIELDS = ("harness", "harness_version", "harness_settings")
+NOT_SEPARATED = ("the index does not separate harness settings (harness_settings) from shared settings, and these configurations "
+                 "differ in their remaining settings")
+RANGE_NOTE = "the range over three or more harnesses is a point value with no interval; each pair has its own paired interval"
 
 
 class ReportError(ValueError):
@@ -66,8 +73,8 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
         raise ReportError(f"the results index is {{format: {INDEX_FORMAT}, version: 1, episodes: {{id: configuration}}}}")
     for eid, c in doc["episodes"].items():
         if not (isinstance(c, dict) and isinstance(c.get("model"), str) and c["model"] and isinstance(c.get("harness"), str) and c["harness"]
-                and all((k == "settings" and isinstance(v, dict)) or (isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
-            raise ReportError(f"index entry {eid}: a configuration names model and harness; settings is an object, and other values are strings or numbers")
+                and all((k in OBJECT_FIELDS and isinstance(v, dict)) or (isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
+            raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
             missing = [k for k in ("model", "harness", "harness_version", "driver_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
             if missing:
@@ -614,6 +621,17 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
     return out
 
 
+def _second_higher(cmp: dict[str, Any]) -> bool:
+    """A pair's orientation, from its own values and never from names: the
+    member with the higher headline on the common instances comes first, then
+    by R, E and S. Only a pair equal in all of them keeps the label order."""
+    for metric in ("headline", "R", "E", "S"):
+        pts = cmp[metric].get("points")
+        if pts and None not in pts and stats.published(pts[0]) != stats.published(pts[1]):
+            return stats.published(pts[1]) > stats.published(pts[0])
+    return False
+
+
 def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str, Any]], params: dict[str, Any],
              reader: dict[str, Any] | None, scripted: bool, sanity, plan_instances) -> dict[str, Any]:
     withheld = bool(reader) and (not sanity or any(v["passed"] is not True for v in sanity.values()))
@@ -713,7 +731,8 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 drops.append({"model": configs[ck]["model"], "harness": labels[column_key(configs[ck])], "mode": mode, "from": hs[0], "to": h, **cmp})
 
     # Spec section 2, rule 3: for a model run in two or more harnesses, the
-    # spread of its headline across them, taken here as the range.
+    # signed difference of each pair of harnesses with a paired interval, and
+    # for three or more also the range, as a point value only (N6).
     effect, settings_notes, version_notes, effect_unmeasured = [], [], [], []
     for model in sorted({c["model"] for c in configs.values()}):
         for hz, mode in sorted({(k[1], k[2]) for k in built if configs[k[0]]["model"] == model}):
@@ -722,25 +741,34 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 c = configs[k[0]]
                 if c["model"] != model or k[1:] != (hz, mode):
                     continue
-                settings = config_key({f: v for f, v in c.items() if f not in ("harness", "harness_version")})
+                # With harness_settings the entry says which settings are the harness's own; they may differ.
+                settings = config_key({f: v for f, v in c.items() if f not in HARNESS_FIELDS})
                 matching.setdefault(settings, []).append(k)
-                same.setdefault((c["harness"], c.get("harness_version")), []).append(k)
+                if "harness_settings" not in c:
+                    same.setdefault((c["harness"], c.get("harness_version")), []).append(k)
             for keys in same.values():
                 if len(keys) > 1:
                     settings_notes.append({"model": model, "horizon": hz, "mode": mode,
                                            "configurations": [configs[k[0]] for k in keys]})
+            names = {configs[k[0]]["harness"] for members in matching.values() for k in members}
+            grouped = any(len({configs[k[0]]["harness"] for k in members}) > 1 for members in matching.values())
+            if len(names) > 1 and not grouped and any("harness_settings" not in configs[k[0]] for ms in matching.values() for k in ms):
+                effect_unmeasured.append({"model": model, "horizon": hz, "mode": mode, "reason": NOT_SEPARATED,
+                                          "configurations": [configs[k[0]] for ms in matching.values() for k in ms]})
             for settings, members in sorted(matching.items()):
                 if len(members) < 2:
                     continue
+                separated = all("harness_settings" in configs[k[0]] for k in members)
                 by_name = {}
                 for k in members:
                     by_name.setdefault(configs[k[0]]["harness"], []).append(k)
-                ambiguous = sorted(name for name, keys in by_name.items() if len(keys) > 1)
+                # Without the separation, versions of one harness name cannot be told apart from a harness effect.
+                ambiguous = [] if separated else sorted(name for name, keys in by_name.items() if len(keys) > 1)
                 for name in ambiguous:
                     version_notes.append({"model": model, "horizon": hz, "mode": mode, "harness": name,
                                           "values": [{"configuration": configs[k[0]], **{m: built[k][m]["value"] for m in ("R", "E", "S", "headline")}}
                                                      for k in by_name[name]]})
-                if len(by_name) < 2:
+                if len(by_name) < 2 and not separated:
                     continue
                 if ambiguous:
                     effect_unmeasured.append({"model": model, "horizon": hz, "mode": mode,
@@ -751,9 +779,25 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 if len(included) < 2:
                     continue
                 omitted = [{"configuration": configs[k[0]], "reason": "no judged values"} for k in members if k not in included]
-                cmp = _compare([built[k] for k in included], params, withheld, lambda v: max(v) - min(v))
+                included.sort(key=lambda k: (labels[column_key(configs[k[0]])], k))
+                names_of = [labels[column_key(configs[k[0]])] for k in included]
+                pair_rows = []
+                for i in range(len(included)):
+                    for j in range(i + 1, len(included)):
+                        cmp = _compare([built[included[i]], built[included[j]]], params, withheld, lambda v: v[0] - v[1])
+                        a, b = i, j
+                        if _second_higher(cmp):
+                            a, b = j, i
+                            cmp = _compare([built[included[a]], built[included[b]]], params, withheld, lambda v: v[0] - v[1])
+                        pair_rows.append({"harnesses": [names_of[a], names_of[b]], "difference": f"{names_of[a]} minus {names_of[b]}", **cmp})
+                if len(included) == 2:
+                    top = {k: v for k, v in pair_rows[0].items() if k != "harnesses"}
+                else:
+                    top = _compare([built[k] for k in included], params, withheld, lambda v: max(v) - min(v))
+                    top = {m: {**x, "interval": None, "note": RANGE_NOTE} for m, x in top.items()}
+                    top["difference"] = "highest minus lowest"
                 effect.append({"model": model, "horizon": hz, "mode": mode, "not_included": omitted,
-                               "harnesses": [labels[column_key(configs[k[0]])] for k in included], **cmp})
+                               "harnesses": names_of, **top, "pairs": pair_rows})
 
     # Spec section 2: the gap between Default and Coached, Coached minus Default.
     gaps = []
@@ -960,7 +1004,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
         for entry in sec.get("harness_effect_not_measured", []):
             L.append(f"Harness effect for {entry['model']} at {entry['horizon']} {entry['mode']}: not measured; {entry['reason']}.")
         if not sec["harness_effect"]:
-            L += ["Harness effect: no qualifying set with distinct harness names, one version per name and equal remaining settings.", ""]
+            L += ["Harness effect: no qualifying set of one model's configurations in different harnesses with equal shared settings.", ""]
         for kind in ("coached_gap", "horizon_drop", "harness_effect"):
             for entry in sec[kind]:
                 for metric in ("R", "E", "S"):
@@ -969,9 +1013,13 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                         if ids:
                             L.append(f"{kind} {entry['model']} {metric}, side {side + 1}, omitted instances: " + ", ".join(ids) + ".")
         if sec["harness_effect"]:
-            L += _cmp_table(f"{h3}Harness effect{mark}" if markdown else f"Harness effect (spread of a model's headline across harnesses, highest minus lowest){mark}:",
-                            ["model", "horizon", "mode", "harnesses", "headline", "R", "E", "S", "why not comparable"],
-                            [[r["model"], r["horizon"], r["mode"], ", ".join(r["harnesses"]), *cells_of(r)] for r in sec["harness_effect"]], grid)
+            rows_e = [[r["model"], r["horizon"], r["mode"], p["difference"], *cells_of(p)] for r in sec["harness_effect"] for p in r["pairs"]]
+            rows_e += [[r["model"], r["horizon"], r["mode"], "range: " + ", ".join(r["harnesses"]), *cells_of(r)]
+                       for r in sec["harness_effect"] if len(r["pairs"]) > 1]
+            L += _cmp_table(f"{h3}Harness effect{mark}" if markdown else f"Harness effect (signed difference per pair of harnesses, with a paired interval){mark}:",
+                            ["model", "horizon", "mode", "difference", "headline", "R", "E", "S", "why not comparable"], rows_e, grid)
+            if any(len(r["pairs"]) > 1 for r in sec["harness_effect"]):
+                L += ["A range row is highest minus lowest over three or more harnesses: " + RANGE_NOTE + ".", ""]
         if sec["coached_gap"]:
             L += _cmp_table(f"{h3}Default to Coached gap{mark}" if markdown else f"Default to Coached gap (Coached minus Default){mark}:",
                             ["model", "harness", "horizon", "headline", "R", "E", "S", "why not comparable"],

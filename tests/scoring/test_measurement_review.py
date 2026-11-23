@@ -372,7 +372,9 @@ def test_n6_harness_settings_are_separated_from_shared_settings(tmp_path):
     assert len(sec["harness_effect"]) == 1
     e = sec["harness_effect"][0]
     assert e["harnesses"] == [report.harness_label(configs["b"]), report.harness_label(configs["a"])]
-    assert e["S"]["value"] == -1.0 and e["pairs"][0]["S"]["value"] == -1.0
+    # Oriented by the values: pi (S = 1) minus cc (S = 0).
+    assert e["difference"] == f"{report.harness_label(configs['a'])} minus {report.harness_label(configs['b'])}"
+    assert e["S"]["value"] == 1.0 and e["pairs"][0]["S"]["value"] == 1.0
 
 
 def test_n6_without_the_separation_the_report_says_why_there_is_no_effect(tmp_path):

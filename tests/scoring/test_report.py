@@ -490,6 +490,8 @@ def test_harness_effect(tmp_path):
     assert [(r["model"], r["horizon"], r["mode"]) for r in eff] == [("m1", "h20", "default")]
     r = eff[0]
     assert r["headline"]["value"] == pytest.approx(50) and r["harnesses"] == ["cc", "pi"]
+    # N6: the signed difference of the pair, oriented by its values: pi minus cc, with a paired interval.
+    assert r["difference"] == "pi minus cc" and len(r["pairs"]) == 1
     lo, hi = r["headline"]["interval"]
     # pi is 100 on every draw, so the spread is 100 minus cc's headline on the same seeds.
     assert 36 < lo < 50 < hi < 77
