@@ -60,8 +60,9 @@ def test_the_placeholder_login_holds_nothing_of_the_owner(tmp_path):
     assert reason is None and auth.plan_type == "prolite" and auth.expires_at > time.time() + 5 * 86400
     access = jwt_claims(json.loads(text)["tokens"]["access_token"])
     assert access["https://api.openai.com/auth"]["chatgpt_plan_type"] == "prolite" and json.loads(text)["tokens"]["account_id"] != REAL_ACCOUNT
-    # Fresh every time: two containers never share a placeholder.
+    # Without a seed, fresh every time; one episode's seed gives one login (A2-V1).
     assert placeholder_chatgpt_auth() != placeholder_chatgpt_auth()
+    assert placeholder_chatgpt_auth(seed=b"e", now=1.0e9) == placeholder_chatgpt_auth(seed=b"e", now=1.0e9)
 
 
 def test_a_login_is_scanned_for_every_token_and_the_account_id(tmp_path):

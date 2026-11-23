@@ -104,15 +104,17 @@ ANTHROPIC_OAUTH = Provider("anthropic_oauth", "api.anthropic.com", "https://api.
                            blocked_hosts=("console.anthropic.com", "platform.claude.com"))
 PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH)}
 
-def placeholder_chatgpt_auth(*, plan_type: str | None = None, shape: dict | None = None, now: float | None = None, expires_at: float | None = None) -> bytes:
+def placeholder_chatgpt_auth(*, plan_type: str | None = None, shape: dict | None = None, now: float | None = None, expires_at: float | None = None,
+                             seed: bytes | None = None) -> bytes:
     """A Codex auth.json that has the form of an ordinary login and holds
     nothing of the owner's (cohbench/env/placeholder.py, A-V1): the real
-    login's shape and plan type, an invented identity, fresh every time.
+    login's shape and plan type, an invented identity, the same for one
+    `seed` and `now` (one per episode, A2-V1), fresh without a seed.
     `expires_at` is accepted for callers of the earlier form and not used:
     the placeholder's own times are plausible ones, not the real login's."""
     from .placeholder import make_login
 
-    return make_login(shape=shape, plan_type=plan_type, now=now)
+    return make_login(shape=shape, plan_type=plan_type, now=now, seed=seed)
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,11 @@ class Upstream:
     # request (`admin import`), and the script that answers what comes next.
     seed_state: dict | None = None
     next_script: dict | str | None = None
+    # The episode's placeholder login (A2-V1): one secret and one instant per
+    # Upstream, which is per episode, so every container of the episode gets
+    # the same login and episodes differ. Never written anywhere.
+    placeholder_seed: bytes = field(default_factory=lambda: __import__("secrets").token_bytes(32), repr=False, compare=False)
+    placeholder_now: float = field(default_factory=time.time, repr=False, compare=False)
 
     @staticmethod
     def real(key_file: str | Path, provider: Provider = ANTHROPIC) -> "Upstream":
@@ -151,7 +158,8 @@ class Upstream:
             return {}
         key = self.key
         plan = key.info("plan_type") if key is not None else None
-        return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, shape=key.info("shape") if key is not None else None)}
+        return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, shape=key.info("shape") if key is not None else None,
+                                                      seed=self.placeholder_seed, now=self.placeholder_now)}
 
     def __repr__(self) -> str:
         return f"Upstream({self.kind!r}, {self.provider.name!r})"
