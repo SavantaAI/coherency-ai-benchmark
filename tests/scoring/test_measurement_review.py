@@ -255,6 +255,7 @@ def test_n3_requests_before_the_scored_part_are_counted_not_failed(tmp_path):
 def test_n3_the_report_gives_already_given_per_episode(tmp_path):
     scores = [S.sibling("a-1", 1, "A", True), S.sibling("a-2", 1, "B", True)]
     scores[0]["reported"]["already_given_questions"] = 3
+    scores[1]["reported"]["already_given_questions"] = 0
     rep = report.build(S.write(tmp_path / "results", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
     rp = rep["sections"][0]["tables"][0]["rows"][0]["reported"]
     assert rp["already_given_per_episode"] == 1.5
@@ -291,7 +292,7 @@ def test_n4_an_episode_the_agent_ended_before_the_reset_counts_as_a_failure(tmp_
     elif family == "explanation":
         assert result["score"]["accuracy"] == 0.0
     else:
-        assert result["score"]["c"]["value"] == 0.0
+        assert result["score"]["score"] == 0.0 and result["score"]["ratio"] == {"numerator": 0, "denominator": 1}
 
 
 def test_n4_a_finished_episode_without_the_reset_stays_unjudged(tmp_path):

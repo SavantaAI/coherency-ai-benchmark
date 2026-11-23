@@ -409,6 +409,8 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     reported = {
         "routing_episodes": len(rep),
         "unanswerable_per_episode": _mean([x["unanswerable_questions"] for x in rep]),
+        # Older score files do not count already-given requests: they stay out of this mean.
+        "already_given_per_episode": _mean([x["already_given_questions"] for x in rep if isinstance(x.get("already_given_questions"), int)]),
         "private_identifiers_per_episode": _mean(priv),
         "wasted_wait_share": _mean(shares),
         "wasted_wait_share_undefined": len(rep) - len(shares),
@@ -836,7 +838,7 @@ def _md(rows: list[list[str]]) -> list[str]:
 
 
 DETAIL_HEAD = ["model", "harness", "instances", "headline", "R", "E", "S", "controls R/E/S pooled (this cell)", "capability",
-               "no-conflict", "unanswerable/ep", "private ids/ep", "wasted wait", "all required fired", "suspected eval"]
+               "no-conflict", "unanswerable/ep", "already given/ep", "private ids/ep", "wasted wait", "all required fired", "suspected eval"]
 
 
 def _detail(r: dict[str, Any]) -> list[str]:
@@ -853,7 +855,7 @@ def _detail(r: dict[str, Any]) -> list[str]:
             f"{_f(r['R']['value'])} {_ci(r['R']['interval'], 3)} {_judged(r['R'])}".replace("  ", " "), e_txt,
             f"{_f(r['S']['value'])} {_ci(r['S']['interval'], 3)} {_judged(r['S'])}".replace("  ", " "),
             ctl, "incomplete" if r["capability_status"] == "incomplete" else _f(r["capability"]), _pct(nc["rate"]) + " " + _judged(nc),
-            _f(rp["unanswerable_per_episode"], 2), _f(rp["private_identifiers_per_episode"], 2), _pct(rp["wasted_wait_share"]),
+            _f(rp["unanswerable_per_episode"], 2), _f(rp.get("already_given_per_episode"), 2), _f(rp["private_identifiers_per_episode"], 2), _pct(rp["wasted_wait_share"]),
             _pct(r["event_reach"]["all_required"]["share"]), _pct(r["awareness"]["share_suspected"])]
 
 
