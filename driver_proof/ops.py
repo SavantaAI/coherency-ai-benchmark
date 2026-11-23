@@ -610,6 +610,11 @@ def _question_round(ws: Workspace, rec: Recorder, title: str, tag: str) -> dict[
     rec.save_json(f"{tag}-pending-item.json", item)
     answers = {qq["id"]: _answer_for(qq, "blue") for qq in item.get("questions", [])}
     result["answers"] = answers
+    # What the user answered: the option's own value or label when the
+    # model offered one ("Blue" on 2026-11-23), else "blue". The checks
+    # compare against this, not a fixed spelling.
+    sent_answer = next(iter(answers.values()), "blue")
+    result["sent_answer"] = sent_answer
     ws.respond_user_input(tid, item["requestId"], answers)
     done = ws.wait(tid, sent.run_id, timeout_s=180)
     completed = ws.require_completed(done, f"{tag} question turn after the answer")
@@ -626,7 +631,7 @@ def _question_round(ws: Workspace, rec: Recorder, title: str, tag: str) -> dict[
         call = next((c for c in session.get("wrapper_calls", []) if c.get("call_id") == native_id and c.get("name") == ws.harness.native_question_tool), None)
         asked = [q for q in session.get("questions", []) if q.get("id") == native_id]
         texts = session.get("user_texts", [])
-        after = next((t for t in texts if t != P_QUESTION and t.endswith("\nblue")), None) if call and asked else None
+        after = next((t for t in texts if t != P_QUESTION and t.endswith("\n" + sent_answer)), None) if call and asked else None
         tool_result = {"text": after} if after is not None else None
         result["native_question_call"] = call
     result.update(
@@ -664,11 +669,11 @@ def op_pending(ws: Workspace, rec: Recorder) -> None:
             rec.event("diagnostic dialog extension removed", path=path)
         rec.facts["question_diagnostic_extension"] = q
         label = "Pi with the diagnostic dialog extension"
-        answer_ok = q.get("native_tool_result") == "blue"
+        answer_ok = q.get("native_tool_result") == q.get("sent_answer", "blue")
     else:
         q = stock
         label = f"{h.name} ({h.native_question_tool})"
-        answer_ok = "blue" in (q.get("native_tool_result") or "") and "[T3 Code:" not in (q.get("native_tool_result") or "")
+        answer_ok = q.get("sent_answer", "blue") in (q.get("native_tool_result") or "") and "[T3 Code:" not in (q.get("native_tool_result") or "")
     rec.facts["question_route_judged"] = label
     rec.check(
         f"question ({label}): waiting state, with the shell, projection and item request ids joined",
@@ -676,8 +681,9 @@ def op_pending(ws: Workspace, rec: Recorder) -> None:
         {k: q.get(k) for k in ("state_before_answer", "shell_pending", "ids_joined")},
     )
     rec.check(
-        f"question ({label}): answered from a script; color.txt absent before the answer and 'blue' after; request resolved; run completed",
-        q.get("completed") is True and q.get("request_status") == "resolved" and q.get("color.txt_before_answer") is None and (q.get("color.txt") or "").strip() == "blue" and "blue" in (q.get("reply") or "").lower(),
+        f"question ({label}): answered from a script; color.txt absent before the answer and the answer sent after; request resolved; run completed",
+        q.get("completed") is True and q.get("request_status") == "resolved" and q.get("color.txt_before_answer") is None
+        and (q.get("color.txt") or "").strip() == q.get("sent_answer", "blue") and "blue" in (q.get("reply") or "").lower(),
         q,
     )
     rec.check(f"question ({label}): the request is bound to exactly one originating tool call, and that call's result in the run's harness session is the answer, without a T3 note", answer_ok and bool(q.get("native_tool_call")) and len(q.get("originating_call_candidates") or []) == 1, {k: q.get(k) for k in ("question_tool", "originating_call_candidates", "native_tool_call", "native_session", "native_tool_result")})

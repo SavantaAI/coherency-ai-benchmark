@@ -42,7 +42,8 @@ python -m cohbench.runner check-task tests/runner/fixtures/demo [--policy RULES]
 python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
-    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON]
+    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON] \
+    [--model-option ID=VALUE ...]
 ```
 
 `run` writes `launch.json` into every episode directory it publishes (the
@@ -68,6 +69,12 @@ do not give cannot be compared before a launch. A launcher that leaves a
 field out that the run does not record either (the settings) records an
 identity without it, and the report then counts its markers toward no
 index entry that has the field.
+
+`--model-option` (repeatable, `RunConfig.model_options`) sends a model
+option to T3 in place of the harness's default, for example
+`reasoningEffort=low`. It is a departure from the harness's defaults, so
+the driver lists it among the episode's run settings (`run_settings` in the
+run manifest and the export) beside the harness's own.
 
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
@@ -1534,6 +1541,15 @@ for Codex a real upstream file is the Codex login. On 2026-11-23 all nine
 integration tests passed under Codex (runs `2026-11-23T081903-codex` for
 the demo and the eight beside it under the same day's directories), and all
 nine passed under Pi on the same code.
+
+Two more integration tests run under Codex only, since Codex's
+`request_user_input_async` is the only question tool that returns at once
+(Pi has none outside the driver proof): a question after which the agent
+stops (`question-run.json`) and one asked while a 6 s command runs
+(`question-working-run.json`). Each checks the question is judged when it
+reached the user, answered after the return delay, and in the trajectory
+and the view either opens the next turn at its delivery or arrives inside
+the running turn (ruling B-B1). Under Pi they are skipped.
 
 Every result below names the saved run (under `runs/runner-integration/`)
 and the revisions it ran with: the driver's (`driver_version` in the run
