@@ -240,22 +240,41 @@ def _program_output(program: str) -> tuple[str, int]:
 
 
 @pytest.mark.parametrize("command, timed_out", [("echo started; sleep 30; echo late", True), ("echo started; exit 124", False), ("echo started; kill -KILL $$", False)])
-def test_a_scripted_timeout_is_known_by_the_wrappers_marker_not_an_exit_status(command, timed_out):
-    """B-B4 and R2-B9: past its timeout the command is stopped and reads as
-    Pi's `Command timed out after N seconds`; a command that exits 124 or
-    is killed by itself reads as an ordinary failure."""
+def test_a_scripted_timeout_leaves_the_commands_output_as_it_was(command, timed_out):
+    """B-B4, R2-B9 and round 3: past its timeout the command is stopped and
+    reads as Pi's `Command timed out after N seconds`, known by the
+    wrapper's exit status and the program's own clock together; nothing is
+    added to the output T3 records. A command that exits 124 or is killed by
+    itself before its timeout reads as an ordinary failure."""
     import time as _t
 
     (item,) = codex.output_items([{"type": "tool_use", "id": "toolu_01t", "name": "bash", "input": {"command": command, "timeout": 1}}])
-    marker = re.search(r'const m = "\\n([0-9a-f]{24})"', item["input"]).group(1)
     t0 = _t.monotonic()
     out, rc = _program_output(item["input"])
-    assert _t.monotonic() - t0 < 10 and out.startswith("started\n")
-    assert out.endswith("\n" + marker) is timed_out
-    assert 'text("\\n\\nCommand timed out after 1 seconds")' in item["input"] and "=== 124" not in item["input"] and "=== 137" not in item["input"]
-    # Two programs never share a marker.
-    (other,) = codex.output_items([{"type": "tool_use", "id": "toolu_01u", "name": "bash", "input": {"command": command, "timeout": 1}}])
-    assert marker not in other["input"]
+    took = _t.monotonic() - t0
+    assert took < 10 and out == "started\n"
+    assert (rc == codex.TIMEOUT_EXIT and took >= 1) is timed_out
+    assert "const t0 = Date.now();" in item["input"] and f"r.exit_code === {codex.TIMEOUT_EXIT} && Date.now() - t0 >= 1000" in item["input"]
+    assert 'text("\\n\\nCommand timed out after 1 seconds")' in item["input"]
+
+
+def test_a_descendant_that_ignores_term_is_killed_after_its_shell_exits(tmp_path):
+    """Round 3: the shell leading the command dies of TERM; a child that
+    ignores TERM is still killed two seconds later, so it neither outlives
+    the call nor holds its output open."""
+    import os
+    import time as _t
+
+    pid = tmp_path / "held.pid"
+    command = f"(trap '' TERM; exec sh -c 'echo $$ > {pid}; exec sleep 30') & sleep 30"
+    (item,) = codex.output_items([{"type": "tool_use", "id": "toolu_01h", "name": "bash", "input": {"command": command, "timeout": 1}}])
+    t0 = _t.monotonic()
+    out, rc = _program_output(item["input"])
+    assert _t.monotonic() - t0 < 10 and rc == codex.TIMEOUT_EXIT and out == ""
+    held = int(pid.read_text())
+    _t.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(held, 0)
 
 
 def _shell_of(program: str) -> str:

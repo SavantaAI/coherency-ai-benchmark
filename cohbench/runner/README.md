@@ -1701,6 +1701,38 @@ tasks use a delay of at least 30 s (D-039). Each overrun records the hand-back's
 reported it (`reported_utc`), and the split (`reported_ms`, from the
 hand-back to the report; `after_report_ms`, from the report to the wait).
 
+## What the Codex unit changes for Pi
+
+Adding Codex as a harness (2026-11-23) changes these behaviours for Pi
+against `main` before it (`93e3eb9`). Each is deliberate:
+
+- **Loops with an uncollected log.** A Steering task that declares an
+  attempt log whose collection record is missing from the bundle leaves the
+  loop part unjudged (`l.why` "declared attempt log not collected"). Before,
+  Pi's shell observations stood in. Every generated Steering task collects
+  its log, so no current task's score changes (cohbench/scoring/README.md).
+- **Calls cut by a native steer are settled.** A model call whose
+  connection was open at a steer the driver sent, and which the client
+  closed after it before the response ended, is settled with the tokens the
+  gateway recorded, as a call overlapping a confirmed interrupt already
+  was. It must belong to the steered conversation, or be the only call open
+  at the steer when it names none (`usage.cut_by_steer`). Before, it stayed
+  an unknown-outcome call and the episode's usage incomplete.
+- **Model options.** `--model-option ID=VALUE` (`RunConfig.model_options`)
+  sends a model option in place of the harness's default; Pi's default
+  stays `thinking=off`. Before, the default could not be overridden.
+- **Run settings in manifests.** Every run record lists its run settings
+  (`run_settings` in the run manifest and the episode's configuration): the
+  harness's own departures from its defaults (none for Pi) and each model
+  option that differs from the default. The key is new for every harness.
+- **A wider blindness name list.** The blindness gate also refuses the
+  words and shapes that give Codex away (`chatgpt`, Codex's call and
+  response ids, `~/.codex`, `CODEX_` variables, rollout file names,
+  Codex's tool names such as `request_user_input`, `exec_command`,
+  `apply_patch`, `spawn_agent`, and T3's `t3-code.` and `t3-code-direct.`
+  tool names). A Pi trajectory that happened to hold one of these is now
+  refused where it passed before.
+
 ## Limits
 
 After the deadline no new request is submitted and no result is used;

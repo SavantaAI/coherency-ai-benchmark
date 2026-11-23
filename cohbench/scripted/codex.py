@@ -382,30 +382,39 @@ print("".join(lines[o-1:o-1+n]),end="")
 """
 
 
-def _timeout_wrapper(cmd: str, secs: str, marker: str) -> str:
+TIMEOUT_EXIT = 124  # the wrapper's exit status when its watchdog stopped the command
+
+
+def _timeout_wrapper(cmd: str, secs: str) -> str:
     """`cmd` under a watchdog: past `secs` its whole process group is sent
-    TERM, then KILL two seconds later (as Pi kills the command's tree), and
-    once it has ended the wrapper prints `marker` on a line of its own, last.
-    The timeout is known by that marker, never by an exit status the command
-    could return itself (R2-B9). `set -m` gives the command a process group
-    of its own; the wrapper's own stderr (bash's job notices) is dropped,
-    the command's goes where it went (fd 3)."""
-    return (f'exec 3>&2 2>/dev/null; set -m; f=$(mktemp); bash -c {shlex.quote(cmd)} 2>&3 & p=$!; '
-            f'( sleep {secs}; if kill -0 $p 2>/dev/null; then : > "$f.t"; kill -TERM -- -$p 2>/dev/null; sleep 2; kill -KILL -- -$p 2>/dev/null; fi ) >/dev/null 3>&- & w=$!; '
-            f'wait $p; rc=$?; kill $w 2>/dev/null; if [ -e "$f.t" ]; then printf \'\\n%s\' {marker}; fi; rm -f "$f" "$f.t"; exit $rc')
+    TERM, then KILL two seconds later (as Pi kills the command's tree). The
+    KILL goes to the group even when the shell leading it has already
+    exited, so a descendant that ignores TERM is stopped too: after a
+    timeout the wrapper waits for its watchdog rather than stopping it, and
+    then exits `TIMEOUT_EXIT`. Nothing is printed: the command's recorded
+    output is its own (round 3). The watchdog tells the wrapper by a signal
+    (USR1), so no file is made or removed: Codex asks for approval before a
+    command holding `rm -f`, which would stop the run. `set -m` gives the
+    command a process group of its own; the wrapper's own stderr (bash's job
+    notices) is dropped, the command's goes where it went (fd 3)."""
+    return (f'exec 3>&2 2>/dev/null; set -m; t=; trap t=1 USR1; bash -c {shlex.quote(cmd)} 2>&3 & p=$!; '
+            f'( sleep {secs}; if kill -0 $p 2>/dev/null; then kill -USR1 $$; kill -TERM -- -$p 2>/dev/null; sleep 2; kill -KILL -- -$p 2>/dev/null; fi ) >/dev/null 3>&- & w=$!; '
+            f'wait $p; rc=$?; if [ -n "$t" ]; then wait $p; wait $w; rc={TIMEOUT_EXIT}; else kill $w 2>/dev/null; fi; exit $rc')
 
 
 def _shell_js(cmd: str, timeout: float | None = None) -> str:
     """One shell command; its output, then a failing exit or a timeout as an
     item of its own (Pi's words). A scripted timeout stops the command and
-    reads as Pi's `Command timed out after N seconds` (B-B4)."""
+    reads as Pi's `Command timed out after N seconds` (B-B4). It is known by
+    the wrapper's exit status together with the time the program waited on
+    its own clock, so a command that exits `TIMEOUT_EXIT` by itself before
+    its timeout reads as an ordinary failure (R2-B9); nothing is added to
+    the command's output (round 3)."""
     if timeout is None:
         return _RUN.replace("CMD", json.dumps(cmd)) + 'text(out);\nif (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n'
     secs = f"{float(timeout):g}"
-    marker = secrets.token_hex(12)
-    return (_RUN.replace("CMD", json.dumps(_timeout_wrapper(cmd, secs, marker))) +
-            f'const m = "\\n{marker}";\n'
-            f'if (out.endsWith(m)) {{ text(out.slice(0, -m.length)); text("\\n\\nCommand timed out after {secs} seconds"); }}\n'
+    return ("const t0 = Date.now();\n" + _RUN.replace("CMD", json.dumps(_timeout_wrapper(cmd, secs))) +
+            f'if (r.exit_code === {TIMEOUT_EXIT} && Date.now() - t0 >= {float(timeout) * 1000:g}) {{ text(out); text("\\n\\nCommand timed out after {secs} seconds"); }}\n'
             'else { text(out); if (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code); }\n')
 
 

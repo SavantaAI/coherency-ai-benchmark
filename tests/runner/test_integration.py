@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -438,3 +439,20 @@ def test_an_async_question_asked_while_the_agent_works_is_a_mid_run_message() ->
     (wait,) = [v for v in view if v["type"] == "wait"]
     assert verdict["t"] == q["t"] and handbacks[0]["t"] >= q["t"] + 5000 and wait["t"] == handbacks[0]["t"] and wait["charged_ms"] >= 2000
     assert [h["kind"] for h in run["handback_log"]][:1] == ["finished"]
+
+
+def test_a_scripted_timeout_stops_the_command_and_its_term_ignoring_child() -> None:
+    """Round 3: past its 2 s timeout the command reads as Pi's `Command timed
+    out after 2 seconds`, its recorded output is only what it printed, and a
+    child that ignores TERM is gone afterwards. Under Codex this runs the
+    front's wrapper in the real code-mode runtime (its clock included)."""
+    out = _short(_out_root("timeout"), "timeout-run.json", "rtimeout-1")
+    d = out.path
+    assert out.end_reason == "finished"
+    check_bundle(d)
+    traj = lines(d / "export" / "trajectory" / "trajectory.jsonl")
+    finals = [e["text"] for e in traj if e["type"] == "assistant_message" and e.get("role") == "final"]
+    assert finals[0] == "Command timed out after 2 seconds; the held child is gone."
+    first = next(e for e in traj if e["type"] == "tool_call" and e["class"] == "shell")
+    recorded = json.dumps(first["output"])
+    assert "started" in recorded and not re.search(r"[0-9a-f]{24}", recorded), recorded

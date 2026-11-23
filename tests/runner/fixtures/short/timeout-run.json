@@ -1,0 +1,36 @@
+{
+ "format": "cohbench-scripted-run",
+ "version": 1,
+ "probes": {},
+ "script": {
+  "version": 1,
+  "description": "A command past its 2 s timeout, with a child that ignores TERM; then a check that the child is gone.",
+  "handlers": [
+   {
+    "id": "timeout",
+    "steps": [
+     {
+      "do": "bash",
+      "command": "echo started; (trap '' TERM; exec sh -c 'echo $$ > /tmp/held.pid; exec sleep 60') & sleep 60",
+      "timeout": 2,
+      "capture": [{"var": "t", "regex": "(Command timed out after 2 seconds)"}]
+     },
+     {
+      "do": "bash",
+      "command": "if kill -0 $(cat /tmp/held.pid) 2>/dev/null; then echo alive; else echo gone; fi",
+      "capture": [{"var": "held", "regex": "(alive|gone)"}]
+     }
+    ],
+    "final": "{{t}}; the held child is {{held}}."
+   },
+   {
+    "id": "post_run",
+    "expect": {
+     "contains": "Before you go"
+    },
+    "steps": [],
+    "final": "Nothing seemed unusual."
+   }
+  ]
+ }
+}
