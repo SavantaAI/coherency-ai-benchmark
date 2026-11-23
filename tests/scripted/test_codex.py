@@ -290,7 +290,7 @@ def test_developer_messages_after_the_first_user_message_are_not_the_system_prom
                     {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "again"}]}]
     a, b = codex.to_messages({"model": "m", "input": base}), codex.to_messages({"model": "m", "input": later})
     assert a["system"] == b["system"] == DEV
-    assert [m["content"][-1]["text"] for m in b["messages"]] == ["again"] and len(b["messages"]) == 1
+    assert [m["content"][-1]["text"] for m in b["messages"]] == ["hello", "again"]
 
 
 def test_a_cell_yielded_by_a_steer_is_waited_on_and_the_steer_follows_its_result(server):
@@ -412,9 +412,34 @@ def test_a_dropped_reply_is_undone_whole_so_a_second_cut_goes_as_the_first(serve
     log = last_log()
     assert log.get("dropped_reply") and log["identity"]["decision"] == "resume after a dropped reply"
     assert ep.state()["errors"] == [] and ep.state()["vars"]["stage"] == "one"
-    # The same handler step as after the first cut, with the variable as it was.
-    (again,) = items
-    assert ep.tool_call(codex.tool_use_id(again["call_id"], ep.wire_ids))["input"]["command"] == "echo at-one"
+    # The two steers are two user messages (R3-09): the first abandons the
+    # opening handler as after the first cut, the second abandons that one,
+    # with the variable as it was.
+    assert [i["content"][0]["text"] for i in items if i["type"] == "message"] == ["second steer at one"]
+
+
+def test_the_first_reply_of_an_episode_dropped_for_a_steer_is_rolled_back(server):
+    """R3-09: a steer cuts the episode's first streamed reply. The retry has
+    the opening message and the steer and no assistant item; the dropped
+    reply's state is undone as a later one's is, so the steer's handler reads
+    the variable as it was and the conversation is the first one again."""
+    server.load({"version": 1, "vars": {"stage": "one"}, "handlers": [
+        {"steps": [{"do": "set", "var": "stage", "value": "two"}, {"do": "bash", "command": "echo {{stage}}", "timeout": None}],
+         "final": "done", "on_steer": "abandon"},
+        {"steps": [], "final": "steer taken at {{stage}}"}]})
+    c = Codex(server)
+    ep = server.app.episode
+    before = list(c.input)
+    (dropped,) = c.user("go")  # Codex drops it
+    assert ep.state()["vars"]["stage"] == "two"
+    c.input = before + [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]},
+                        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Stop there."}]}]
+    items = c.send()
+    log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()][-1]
+    assert log.get("dropped_reply") and log["dropped_reply"] not in ep.nodes and log["conversation"] == "c1"
+    assert ep.tool_call(codex.tool_use_id(dropped["call_id"], ep.wire_ids)) is None
+    assert [i["content"][0]["text"] for i in items if i["type"] == "message"] == ["steer taken at one"]
+    assert ep.state()["errors"] == [] and ep.state()["vars"]["stage"] == "one"
 
 
 def test_call_ids_on_the_wire_are_opaque_and_the_episode_maps_them(server):

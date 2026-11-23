@@ -221,7 +221,10 @@ def to_messages(raw: dict, lookup=None, ids: dict[str, str] | None = None) -> di
             # Pi takes a message between tool calls: after the running call's result.
             held.append(block)
             return
-        if messages and messages[-1]["role"] == role:
+        separate = block["type"] == "text" and role == "user" and messages and messages[-1]["content"][-1]["type"] == "text"
+        if messages and messages[-1]["role"] == role and not separate:
+            # One user message on the wire stays one: two in a row (a steer
+            # after the opening message, R3-09) are not joined.
             messages[-1]["content"].append(block)
         else:
             messages.append({"role": role, "content": [block]})

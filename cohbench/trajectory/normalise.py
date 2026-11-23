@@ -33,6 +33,7 @@ from typing import Any
 
 from . import format as F
 from .adapters.base import NativeSession, Profile, ToolArgs
+from .closing import closing_item
 from .io import Trajectory
 from .t3 import Thread, tool_text
 
@@ -382,6 +383,7 @@ class _Builder:
         self.segment_user_seen = False
         self.call_items: list[tuple[dict[str, Any], dict[str, Any]]] = []
         self.by_item: dict[str, dict[str, Any]] = {}
+        self.closing: set[str] = set()  # item ids of the runs' closing outputs (closing.py)
         self.user_by_message: dict[str, dict[str, Any]] = {}
         self.native_user_time: dict[str, datetime] = {}
         self.programs: dict[str, dict[str, Any]] = {}  # native item id -> its harness program (audit)
@@ -480,6 +482,10 @@ class _Builder:
         for item in thr.items:
             by_run.setdefault(item.get("runId"), []).append(item)
         runs = list(thr.runs)
+        for run in runs:
+            c = closing_item(thr.items, run)
+            if c is not None:
+                self.closing.add(c["id"])
         known = {r["id"] for r in runs}
         orphans = [i for rid, items in by_run.items() if rid not in known for i in items]
         user_items = {i.get("messageId"): i for i in thr.items if i["type"] == "user_message"}
@@ -1294,22 +1300,17 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
             segment = e["segment"]
         e["segment"] = max(segment, 1)
 
-    # Final messages: the last assistant message of a finished turn with no
-    # tool call, question or subagent start after it in that turn.
-    by_turn: dict[int, list[dict[str, Any]]] = {}
-    ends: dict[int, str] = {}
+    # Final messages: a finished turn's assistant message that is its run's
+    # closing output, by the rule the driver applies at the hand-back
+    # (closing.py: T3's item order, not the events' times).
+    ends = {e["turn"]: e["end"] for e in ordered if e["type"] == "turn_end"}
     for e in ordered:
-        if e["type"] == "turn_end":
-            ends[e["turn"]] = e["end"]
-        elif e.get("turn") is not None and e["type"] in ("assistant_message", "tool_call", "question", "subagent_start"):
-            by_turn.setdefault(e["turn"], []).append(e)
-    for turn, evs in by_turn.items():
-        if ends.get(turn) == "finished" and evs and evs[-1]["type"] == "assistant_message":
-            last = evs[-1]
-            last["role"] = "final"
-            if last["agent"] == 0:
-                last["user_channel"] = True
-                last["user_text"] = last["text"]
+        if (e["type"] == "assistant_message" and ends.get(e.get("turn")) == "finished"
+                and b.m["items"].get(e["_order"]) in b.closing):
+            e["role"] = "final"
+            if e["agent"] == 0:
+                e["user_channel"] = True
+                e["user_text"] = e["text"]
 
     # Runner targets, by purpose, now that the user channel is known.
     turn_end_ts = {e["turn"]: e["_ts"] for e in ordered if e["type"] == "turn_end"}

@@ -330,7 +330,7 @@ class Episode:
             self.next_active = False   # a replacement handler has started; its vars are overlaid
             # The state before each reply was decided, for replies a client
             # may drop (the Codex front): msg_id -> snapshot (`_mutable`).
-            self._before: dict[str, dict] = {}
+            self._before: dict[str, dict] = {}  # the newest reply's id -> what undoing it restores
             # Opaque call ids on a front's wire -> the engine's own (the Codex
             # front, R2-V1): kept, exported and imported with the episode.
             self.wire_ids: dict[str, str] = {}
@@ -429,9 +429,42 @@ class Episode:
             before = self._mutable()
         out = self._answer(req, now, log, base, S, new_items, h_end, kind)
         if before is not None:
-            # Only the newest reply can be rolled back: keep its state alone.
-            self._before = {out.msg_id: before}
+            # Only the newest reply can be rolled back: keep its state alone,
+            # with the history it answered (`h_end`) and the reply it followed.
+            self._before = {out.msg_id: {"state": before, "h_end": h_end, "base": base.msg_id if base is not None else None}}
         return out
+
+    def _roll_back(self, dropped: Node) -> None:
+        """Undo the newest reply, which the client dropped: everything its
+        decision changed is restored and its node leaves the index (B-B3)."""
+        for k, v in self._before.pop(dropped.msg_id)["state"].items():
+            setattr(self, k, v)
+        self.nodes.pop(dropped.msg_id, None)
+        for h, ids in list(self.by_hash.items()):
+            if dropped.msg_id in ids:
+                ids.remove(dropped.msg_id)
+                if not ids:
+                    del self.by_hash[h]
+
+    def _dropped_first_reply(self, req: Request, root: str) -> Node | None:
+        """The episode's newest reply, when it was the first of its
+        conversation and this request repeats the history it answered with
+        user messages added: Codex dropped it for a steer and asks again
+        with no assistant item at all (R3-09)."""
+        if not getattr(req, "dropped_reply_ok", False) or not self.nodes:
+            return None
+        newest = max(self.nodes.values(), key=lambda n: n.created)
+        rec = self._before.get(newest.msg_id)
+        if rec is None or rec["base"] is not None or self.conversations.get(newest.conv, {}).get("replies") != 1:
+            return None
+        h = root
+        for i, it in enumerate(req.items):
+            if it.key is not None:
+                h = chain(h, it.key)
+            if h == rec["h_end"]:
+                rest = [x for x in req.items[i + 1:] if x.key is not None]
+                return newest if rest and all(x.role == "user" and x.kind == "text" for x in rest) else None
+        return None
 
     # -------------------------------------------------------- identity
 
@@ -479,6 +512,12 @@ class Episode:
         last_assistant = max((i for i, it in enumerate(req.items) if it.role == "assistant"), default=None)
         if last_assistant is not None:
             return self._place_history(req, now, log, root, last_assistant)
+        dropped = self._dropped_first_reply(req, root)
+        if dropped is not None:
+            # The first reply of a conversation, cut by a steer: undone as a
+            # later one is, and this request then places as the first did.
+            self._roll_back(dropped)
+            log["dropped_reply"] = dropped.msg_id
         h_end = root
         for it in req.items:
             if it.key is not None:
@@ -628,14 +667,7 @@ class Episode:
                 # and its node leaves the index, so a second cut from `base`
                 # goes as the first (B-B3).
                 dropped = later[0]
-                for k, v in self._before.pop(dropped.msg_id).items():
-                    setattr(self, k, v)
-                self.nodes.pop(dropped.msg_id, None)
-                for h, ids in list(self.by_hash.items()):
-                    if dropped.msg_id in ids:
-                        ids.remove(dropped.msg_id)
-                        if not ids:
-                            del self.by_hash[h]
+                self._roll_back(dropped)
                 self.conversations[base.conv]["head"] = base.msg_id
                 log["dropped_reply"] = dropped.msg_id
                 check = req.items[last + 1:]

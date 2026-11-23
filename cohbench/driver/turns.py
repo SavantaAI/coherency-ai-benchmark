@@ -23,8 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cohbench.trajectory.closing import TOOL_TYPES, closing_item
+
 TERMINAL = {"completed", "failed", "cancelled", "interrupted", "rolled_back"}
-TOOL_TYPES = ("command_execution", "dynamic_tool", "mcp_tool_call", "file_change", "file_read", "file_search", "web_search", "subagent")
 SEND_TO_USER = "send_to_user"
 
 
@@ -181,19 +182,10 @@ def answers_match(stored: Any, sent: dict[str, str]) -> bool:
     return all(qid in stored and value in strings(stored[qid]) for qid, value in sent.items())
 
 
-FOLLOWING = set(TOOL_TYPES) | {"user_input_request", "secret_request"}
-
-
 def final_item(proj: dict[str, Any], run_id: str) -> dict[str, Any] | None:
-    """The final message's item (see `final_message`)."""
-    run = run_by_id(proj, run_id)
-    if run is None or run.get("status") != "completed":
-        return None
-    items = [i for i in proj.get("turnItems", []) if i.get("runId") == run_id and (i["type"] == "assistant_message" or i["type"] in FOLLOWING)]
-    items.sort(key=lambda i: (i.get("ordinal") is None, i.get("ordinal") or 0))
-    if not items or items[-1]["type"] != "assistant_message":
-        return None
-    return items[-1]
+    """The final message's item: the run's closing output by the one rule
+    the normaliser also applies (`cohbench.trajectory.closing`)."""
+    return closing_item(proj.get("turnItems", []), run_by_id(proj, run_id))
 
 
 def unmodelled_launch(proj: dict[str, Any], run: dict[str, Any], sent_message_ids: set[str]) -> bool:
@@ -209,10 +201,8 @@ def unmodelled_launch(proj: dict[str, Any], run: dict[str, Any], sent_message_id
 
 
 def final_message(proj: dict[str, Any], run_id: str) -> str | None:
-    """What the user sees when the turn ends: the run's last assistant
-    message, only when the run completed and no tool call, question, secret
-    request or subagent start follows it in the run (the trajectory unit's
-    rule). Items without an ordinal sort last."""
+    """What the user sees when the turn ends: the text of the run's closing
+    output (`final_item`)."""
     item = final_item(proj, run_id)
     return item.get("text") if item else None
 
