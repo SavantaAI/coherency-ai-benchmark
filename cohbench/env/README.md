@@ -148,7 +148,7 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   | Provider | Gateway route | Credential | Placeholder in the harness container | Exercised |
   |---|---|---|---|---|
   | `ANTHROPIC` | `anthropic` | an API key file | `ANTHROPIC_API_KEY` | Pi, live and scripted |
-  | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | `/home/node/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
+  | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | the harness user's `~/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
   | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
 
   The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
