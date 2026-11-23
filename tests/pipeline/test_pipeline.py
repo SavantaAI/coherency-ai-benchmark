@@ -53,6 +53,12 @@ def test_every_episode_exports_a_valid_scored_bundle(completed):
     assert sum(r["scored"] for r in rows) == 268
 
 
+# Known failure on branch scoring-measurement, left failing on purpose: the
+# measurement review's ruling N1 makes c undefined when nothing changed after
+# the correction and the state left is at least as good as the opening one.
+# Fifteen ideal Steering runs (h20 s1, s2, s4, s5, s7; h80 s1, s2, s4, s5, s7,
+# ideal and ideal-grace) now score c = null where info.json.expected says
+# c = 1; g, l and the score stay 1. The generators own info.json.expected.
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
 @pytest.mark.parametrize("horizon", ["h20", "h80"])
 def test_exact_script_subscores(completed, family, horizon):
