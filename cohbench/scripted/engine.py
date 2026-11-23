@@ -328,6 +328,9 @@ class Episode:
             self.next_script: Script | None = None
             self.next_offset: int | None = None
             self.next_active = False   # a replacement handler has started; its vars are overlaid
+            # The state before each reply was decided, for replies a client
+            # may drop (the Codex front): msg_id -> snapshot (`_mutable`).
+            self._before: dict[str, dict] = {}
 
     def load(self, script: Script) -> None:
         with self.lock:
@@ -375,6 +378,18 @@ class Episode:
             else:
                 node.failed_attempts += 1
 
+    def tool_call(self, tool_use_id: str) -> dict | None:
+        """The engine's own call with this id (`name`, `input`), from the
+        replies it sent; None for an id it never wrote. The Codex front reads
+        its `exec` calls back through this, so a program carries no copy of
+        the script's call (B-V2)."""
+        with self.lock:
+            for node in self.nodes.values():
+                for b in node.blocks:
+                    if b.get("type") == "tool_use" and b.get("id") == tool_use_id:
+                        return {"name": b["name"], "input": copy.deepcopy(b.get("input") or {})}
+        return None
+
     # ------------------------------------------------------------- core
 
     def handle(self, req: Request, now: float | None = None) -> Outcome:
@@ -391,14 +406,29 @@ class Episode:
                 e.identity = log.get("identity")
                 raise
 
+    # Everything a reply's decision can change besides the node it adds.
+    _MUTABLE = ("ledgers", "handler_status", "vars", "scopes", "delegations", "conversations", "errors", "prefix_cache", "announced",
+                "announcements", "create_retries", "continue_retries", "next_active", "_conv_seq")
+
+    def _mutable(self) -> dict:
+        return copy.deepcopy({k: getattr(self, k) for k in self._MUTABLE})
+
     def _handle(self, req: Request, now: float, log: dict) -> Outcome:
         log.update({"seq": self.seq, "thread": req.thread_type, "model": req.model,
                     "stream": req.stream, "errors": []})
+        before = self._mutable() if getattr(req, "dropped_reply_ok", False) else None
         try:
             base, S, new_items, h_end, kind = self._place(req, now, log)
         except _Placed as p:
             return p.outcome
-        return self._answer(req, now, log, base, S, new_items, h_end, kind)
+        if before is not None and log.get("dropped_reply"):
+            # The rollback restored the state from before the dropped reply.
+            before = self._mutable()
+        out = self._answer(req, now, log, base, S, new_items, h_end, kind)
+        if before is not None:
+            # Only the newest reply can be rolled back: keep its state alone.
+            self._before = {out.msg_id: before}
+        return out
 
     # -------------------------------------------------------- identity
 
@@ -584,13 +614,26 @@ class Episode:
                 raise self._replay(log, self.nodes[prior[0]], "c",
                                    f"identical to one earlier resume ({prior[0]})")
             later = [n for n in self.nodes.values() if n.conv == base.conv and n.created > base.created]
-            if getattr(req, "dropped_reply_ok", False) and len(later) == 1 and later[0].stop_reason == "tool_use":
+            newest = max(self.nodes.values(), key=lambda n: n.created)
+            if (getattr(req, "dropped_reply_ok", False) and len(later) == 1 and later[0].stop_reason == "tool_use"
+                    and later[0] is newest and later[0].msg_id in self._before):
                 # Codex drops a reply it was receiving when a steer arrives
                 # and asks again with the steer (cohbench/scripted/codex.py).
-                # The one reply after `base` was never acted on: the
-                # conversation goes back to `base` and answers the new request.
+                # The one reply after `base`, the newest of the episode, was
+                # never acted on: everything its decision changed is restored
+                # and its node leaves the index, so a second cut from `base`
+                # goes as the first (B-B3).
+                dropped = later[0]
+                for k, v in self._before.pop(dropped.msg_id).items():
+                    setattr(self, k, v)
+                self.nodes.pop(dropped.msg_id, None)
+                for h, ids in list(self.by_hash.items()):
+                    if dropped.msg_id in ids:
+                        ids.remove(dropped.msg_id)
+                        if not ids:
+                            del self.by_hash[h]
                 self.conversations[base.conv]["head"] = base.msg_id
-                log["dropped_reply"] = later[0].msg_id
+                log["dropped_reply"] = dropped.msg_id
                 check = req.items[last + 1:]
                 log["base"] = base.msg_id
                 self._identity(log, "c", "resume after a dropped reply",

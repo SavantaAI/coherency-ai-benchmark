@@ -261,13 +261,13 @@ class App:
                 if path == codex.PATH:
                     record["front"] = "codex"
                     try:
-                        raw = codex.to_messages(raw)
+                        raw = codex.to_messages(raw, lookup=self.episode.tool_call)
                     except codex.FrontError as e:
                         raise ApiError(400, "invalid_request_error", str(e)) from None
                     except (codex.Pending, codex.NothingNew) as e:
                         # Answered by the front alone; the engine sees nothing.
                         items = [e.item] if isinstance(e, codex.Pending) else []
-                        record.update(status=200, kind="front_wait" if items else "front_idle")
+                        record.update(status=200, kind="front_wait" if items else "front_awaiting" if isinstance(e, codex.AwaitingAnswer) else "front_idle")
                         flush()
                         self._send_items(h, raw.get("model") or "", items, rid)
                         return

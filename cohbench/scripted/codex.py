@@ -17,13 +17,17 @@ Request (Codex to engine):
   left out; so are Codex's own context messages (`<environment_context>`,
   the AGENTS.md block, abort notices), so the engine counts only the user's
   messages;
-- each `exec` call this front emitted carries, on its second line, a hex
-  comment with the engine's original call (name and input), and becomes
-  that `tool_use`; its output becomes the `tool_result`, with Codex's
-  `Script completed ... Output:` header removed;
-- an async question's `{"accepted":true}` result and the user message that
-  answers it (`<question>\\n<answer>`) become one tool result holding the
-  answer, which is what Pi's question tool returns.
+- each `exec` call this front emitted becomes the engine's original call,
+  which the engine holds by the call id (`Episode.tool_call`), so the
+  program carries nothing of the script; its output becomes the
+  `tool_result`, with Codex's `Script completed ... Output:` header removed,
+  and it is an error when the header says the program failed or the last
+  output item is a failing exit or a timeout;
+- an async question's `{"accepted":true}` result is no answer: until the
+  user message that answers it (`<question>\\n<answer>`) arrives, the
+  request advances nothing (`AwaitingAnswer`, an empty reply), so the
+  history the engine hashes is the same before and after; the answer then
+  becomes the tool result, which is what Pi's question tool returns.
 
 Reply (engine to Codex):
 
@@ -46,6 +50,7 @@ import base64
 import json
 import re
 import secrets
+import shlex
 from typing import Any
 
 from .wire import Usage, estimate_tokens
@@ -149,21 +154,39 @@ def _decode_ref(js: str) -> dict | None:
     return v if isinstance(v, dict) and isinstance(v.get("name"), str) else None
 
 
-def _exec_output(output: Any) -> str:
-    """The text a nested call returned: the `exec` output's items joined,
-    without Codex's header."""
+_EXIT_ITEM = re.compile(r"\n\nCommand exited with code [1-9]\d*")
+_TIMEOUT_ITEM = re.compile(r"\n\nCommand timed out after [\d.]+ seconds")
+
+
+def _result(output: Any) -> tuple[str, bool]:
+    """(the text the engine reads, whether it is an error), from the
+    output's structure (B-B5): Codex's header item says whether the program
+    completed or failed; the programs this front writes put a failing exit or
+    a timeout in an item of its own, the last one."""
     if isinstance(output, list):
-        text = "".join(p.get("text", "") for p in output if isinstance(p, dict) and p.get("type") in ("input_text", "output_text", "text"))
-    else:
-        text = output if isinstance(output, str) else ""
-    return _EXEC_HEADER.sub("", text, count=1)
+        parts = [p.get("text", "") for p in output if isinstance(p, dict) and p.get("type") in ("input_text", "output_text", "text")]
+        header = parts[0] if parts else ""
+        failed = header.startswith("Script failed")
+        if not _EXEC_HEADER.match(header):
+            return "".join(parts), failed
+        body = [_EXEC_HEADER.sub("", header, count=1), *parts[1:]]
+        last = body[-1] if len(body) > 1 else ""
+        err = failed or bool(_EXIT_ITEM.fullmatch(last) or _TIMEOUT_ITEM.fullmatch(last))
+        return "".join(body), err
+    text = output if isinstance(output, str) else ""
+    return _EXEC_HEADER.sub("", text, count=1), text.startswith("Script failed")
 
 
-_EXIT = re.compile(r"\n\nCommand exited with code (\d+)\Z")
+class AwaitingAnswer(NothingNew):
+    """An async question was accepted and its answer has not come: nothing
+    advances the script until it does (B-B2)."""
 
 
-def to_messages(raw: dict) -> dict:
-    """A Codex Responses request body as the Messages request the engine reads."""
+def to_messages(raw: dict, lookup=None) -> dict:
+    """A Codex Responses request body as the Messages request the engine
+    reads. `lookup(tool_use_id)` gives the engine's own call (`name`,
+    `input`) for an `exec` this front wrote (B-V2); without one, the call
+    is read from the program's reference line, if it has one."""
     if not isinstance(raw, dict):
         raise FrontError("request body is not an object")
     items = raw.get("input")
@@ -173,7 +196,7 @@ def to_messages(raw: dict) -> dict:
     messages: list[dict] = []
     calls: dict[str, dict] = {}  # call id -> the engine's tool_use block
     questions: dict[str, str] = {}  # async question call id -> question text, until answered
-    accepted: dict[str, dict] = {}  # call id -> its placeholder tool_result block
+    accepted: dict[str, bool] = {}  # async question call ids accepted and not yet answered
     yielded: dict[str, tuple[str, int]] = {}  # call id -> (cell id, waits so far), while its cell runs
     held: list[dict] = []  # user messages that arrived while a cell ran, delivered after its result
 
@@ -188,9 +211,7 @@ def to_messages(raw: dict) -> dict:
             messages.append({"role": role, "content": [block]})
 
     def result(cid: str, out: Any) -> None:
-        text = _exec_output(out)
-        m = _EXIT.search(text)
-        err = bool(m and m.group(1) != "0") or text.startswith("Script failed")
+        text, err = _result(out)
         add("user", {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err})
         if not yielded:
             for b in held:
@@ -217,10 +238,12 @@ def to_messages(raw: dict) -> dict:
                 continue
             if text.lstrip().startswith(_CONTEXT_PREFIXES):
                 continue
-            answered = next((cid for cid, q in questions.items() if text.startswith(q + "\n")), None)
+            answered = next((cid for cid, q in questions.items() if text.startswith(q + "\n") and cid in accepted), None)
             if answered is not None:
-                # The answer to an async question: Pi's question tool returns it.
-                accepted[answered]["content"] = text[len(questions.pop(answered)) + 1:]
+                # The answer to an async question: Pi's question tool returns
+                # it, and only now does the engine see the call answered.
+                accepted.pop(answered)
+                add("user", {"type": "tool_result", "tool_use_id": answered, "content": text[len(questions.pop(answered)) + 1:], "is_error": False})
                 continue
             add("user", {"type": "text", "text": text})
         elif t == "message" and role == "assistant":
@@ -228,10 +251,13 @@ def to_messages(raw: dict) -> dict:
             if text:
                 add("assistant", {"type": "text", "text": text})
         elif t == "custom_tool_call" and it.get("name") == "exec":
-            ref = _decode_ref(it.get("input"))
+            tid = tool_use_id(it.get("call_id"))
+            ref = lookup(tid) if lookup is not None else None
+            if ref is None:
+                ref = _decode_ref(it.get("input"))
             if ref is None:
                 raise FrontError("an exec call this front did not write")
-            block = {"type": "tool_use", "id": tool_use_id(it.get("call_id")), "name": ref["name"], "input": ref.get("input") or {}}
+            block = {"type": "tool_use", "id": tid, "name": ref["name"], "input": ref.get("input") or {}}
             calls[block["id"]] = block
             add("assistant", block)
         elif t == "function_call" and it.get("name") == QUESTION_TOOL:
@@ -255,9 +281,9 @@ def to_messages(raw: dict) -> dict:
             raw_text = out if isinstance(out, str) else "".join(p.get("text", "") for p in out or [] if isinstance(p, dict))
             y = _YIELDED.match(raw_text or "")
             if t == "function_call_output" and calls[cid]["name"] == "ask_user":
-                block = {"type": "tool_result", "tool_use_id": cid, "content": out if isinstance(out, str) else ACCEPTED, "is_error": False}
-                accepted[cid] = block
-                add("user", block)
+                # `{"accepted":true}`: the question is out; the answer comes
+                # later as a message. The engine sees nothing yet (B-B2).
+                accepted[cid] = True
             elif y:
                 n = yielded.get(cid, ("", 0))[1]
                 yielded[cid] = (y.group(1), n + 1)
@@ -271,6 +297,8 @@ def to_messages(raw: dict) -> dict:
                        "call_id": _wait_call_id(cid, n), "arguments": json.dumps({"cell_id": cell, "yield_time_ms": 30000})})
     if not messages:
         raise FrontError("no conversation in input")
+    if accepted:
+        raise AwaitingAnswer()
     if messages[-1]["role"] == "assistant":
         raise NothingNew()
     return {"model": raw.get("model") or "", "max_tokens": 32000, "stream": bool(raw.get("stream", True)), "system": "\n\n".join(s for s in system if s),
@@ -324,16 +352,27 @@ print("".join(lines[o-1:o-1+n]),end="")
 """
 
 
-def _shell_js(cmd: str) -> str:
-    return _RUN.replace("CMD", json.dumps(cmd)) + 'text(out);\nif (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n'
+def _shell_js(cmd: str, timeout: float | None = None) -> str:
+    """One shell command; its output, then a failing exit or a timeout as an
+    item of its own (Pi's words). A scripted timeout stops the command:
+    `timeout` sends TERM, then KILL two seconds later (B-B4)."""
+    if timeout is None:
+        return _RUN.replace("CMD", json.dumps(cmd)) + 'text(out);\nif (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n'
+    secs = f"{float(timeout):g}"
+    wrapped = f"timeout -k 2 {secs} bash -c {shlex.quote(cmd)}"
+    return (_RUN.replace("CMD", json.dumps(wrapped)) + "text(out);\n"
+            f'if (r.exit_code === 124 || r.exit_code === 137) text("\\n\\nCommand timed out after {secs} seconds");\n'
+            'else if (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n')
 
 
-def exec_program(name: str, value: dict) -> str:
-    """The `exec` input for one engine tool call. Line two names the call
-    (`_ref`), which comes back verbatim in Codex's history."""
-    head = '// @exec: {"yield_time_ms": 30000, "max_output_tokens": 100000}\n' + _ref(name, value) + "\n"
+def exec_program(name: str, value: dict, *, ref: bool = False) -> str:
+    """The `exec` input for one engine tool call. The engine holds the call
+    by its id (the call id carries it), so the program names nothing of the
+    script (B-V2); `ref=True` adds the old reference line, for a server with
+    no lookup."""
+    head = '// @exec: {"yield_time_ms": 30000, "max_output_tokens": 100000}\n' + (_ref(name, value) + "\n" if ref else "")
     if name == "bash":
-        return head + _shell_js(value["command"])
+        return head + _shell_js(value["command"], value.get("timeout"))
     if name == "write":
         return head + _shell_js(_py(_WRITE, value["path"], value["content"]))
     if name == "edit":
@@ -407,4 +446,4 @@ def accounts_check(account_id: str | None) -> dict:
             "account_ordering": [aid], "default_account_id": aid}
 
 
-__all__ = ["PATH", "FrontError", "OFFERED", "accounts_check", "encode", "estimate_tokens", "events", "exec_program", "output_items", "to_messages", "usage_object"]
+__all__ = ["PATH", "AwaitingAnswer", "FrontError", "OFFERED", "accounts_check", "encode", "estimate_tokens", "events", "exec_program", "output_items", "to_messages", "usage_object"]

@@ -139,6 +139,30 @@ def test_an_async_question_and_its_answer_message_are_one_tool_result():
     msgs = codex.to_messages(raw)["messages"]
     assert [m["role"] for m in msgs] == ["user", "assistant", "user"]
     assert msgs[2]["content"] == [{"type": "tool_result", "tool_use_id": "toolu_01abc", "content": "blue", "is_error": False}]
+    # Accepted and not yet answered: no answer reaches the engine (B-B2).
+    with pytest.raises(codex.AwaitingAnswer):
+        codex.to_messages({**raw, "input": raw["input"][:-1]})
+
+
+def test_an_ask_user_step_completes_only_when_the_answer_arrives(server):
+    """Acceptance and answer in separate requests, as T3 sends them: the
+    first advances nothing, the second completes the step, and the history
+    the engine hashes is one continuous conversation (B-B2)."""
+    server.load({"version": 1, "handlers": [
+        {"steps": [{"do": "tool", "name": "ask_user", "input": {"question": "Red or blue?", "options": ["red", "blue"]},
+                    "capture": [{"var": "color", "regex": "(red|blue)"}]}], "final": "You chose {{color}}."}]})
+    c = Codex(server)
+    (fc,) = c.user("Pick a color.")
+    assert fc["name"] == "request_user_input_async"
+    nodes = len(server.app.episode.nodes)
+    c.input.append({"type": "function_call_output", "call_id": fc["call_id"], "output": '{"accepted":true}'})
+    assert c.send() == []
+    log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
+    assert log[-1]["kind"] == "front_awaiting" and len(server.app.episode.nodes) == nodes
+    items = c.user("Red or blue?\nblue")
+    assert [i["content"][0]["text"] for i in items if i["type"] == "message"] == ["You chose blue."]
+    state = server.app.episode.state()
+    assert state["errors"] == [] and state["vars"]["color"] == "blue"
 
 
 @pytest.mark.parametrize("bad", [
@@ -152,14 +176,73 @@ def test_requests_the_front_did_not_make_are_refused(bad):
         codex.to_messages({"model": "m", **bad})
 
 
-def test_the_exit_code_and_header_come_back_as_pi_reports_them():
-    (call,) = codex.output_items([{"type": "tool_use", "id": "toolu_01x", "name": "bash", "input": {"command": "false", "timeout": None}}])
+def _held(*blocks: dict):
+    """The engine's lookup, over the calls it wrote."""
+    by_id = {b["id"]: {"name": b["name"], "input": b["input"]} for b in blocks}
+    return by_id.get
+
+
+def _bash_result(items: list[str], header: str = "Script completed") -> dict:
+    block = {"type": "tool_use", "id": "toolu_01x", "name": "bash", "input": {"command": "false", "timeout": None}}
+    (call,) = codex.output_items([block])
+    out = [{"type": "input_text", "text": f"{header}\nWall time 0.0 seconds\nOutput:\n"}] + [{"type": "input_text", "text": t} for t in items]
     raw = {"model": "m", "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]}, call,
-                                   {"type": "custom_tool_call_output", "call_id": call["call_id"],
-                                    "output": [{"type": "input_text", "text": "Script completed\nWall time 0.0 seconds\nOutput:\n"},
-                                               {"type": "input_text", "text": "oops"}, {"type": "input_text", "text": "\n\nCommand exited with code 2"}]}]}
-    res = codex.to_messages(raw)["messages"][-1]["content"][0]
+                                   {"type": "custom_tool_call_output", "call_id": call["call_id"], "output": out}]}
+    return codex.to_messages(raw, lookup=_held(block))["messages"][-1]["content"][0]
+
+
+def test_the_exit_code_and_header_come_back_as_pi_reports_them():
+    res = _bash_result(["oops", "\n\nCommand exited with code 2"])
     assert res == {"type": "tool_result", "tool_use_id": "toolu_01x", "content": "oops\n\nCommand exited with code 2", "is_error": True}
+
+
+@pytest.mark.parametrize("items, header, err", [
+    # A command whose own output ends with the exit line is no failure: only
+    # the program's own item of its own is (B-B5).
+    (["log line\n\nCommand exited with code 3"], "Script completed", False),
+    (["ok\n", "\n\nCommand exited with code 0"], "Script completed", False),
+    (["ok\n"], "Script completed", False),
+    (["partial", "\n\nCommand timed out after 2 seconds"], "Script completed", True),
+    (["TypeError: x is undefined"], "Script failed", True),
+])
+def test_success_or_failure_is_read_from_the_outputs_structure(items, header, err):
+    res = _bash_result(items, header)
+    assert res["is_error"] is err and res["content"] == "".join(items)
+
+
+def test_a_program_names_nothing_of_the_script_and_the_engine_holds_the_call(server):
+    """B-V2: the engine holds each call by its id; no reference line."""
+    (item,) = codex.output_items([{"type": "tool_use", "id": "toolu_01z", "name": "bash", "input": {"command": "echo secret-step", "timeout": None}}])
+    assert "// ref:" not in item["input"] and "6563686f" not in item["input"]
+    server.load(SCRIPT)
+    c = Codex(server)
+    call = c.user("Please run the job.")[1]
+    assert "// ref:" not in call["input"]
+    held = server.app.episode.tool_call(codex.tool_use_id(call["call_id"]))
+    assert held == {"name": "bash", "input": {"command": "echo job-7", "timeout": None}}
+    assert server.app.episode.tool_call("toolu_unknown") is None
+    # An exec the engine never wrote is refused.
+    c.input.append({"type": "custom_tool_call", "name": "exec", "call_id": "call_" + "ab" * 12, "input": "const r = 1;"})
+    c.input.append({"type": "custom_tool_call_output", "call_id": "call_" + "ab" * 12, "output": "x"})
+    body = json.dumps({"model": "m", "stream": True, "input": c.input}).encode()
+    status, _, _ = server.raw("POST", PATH, body, {"authorization": "Bearer x"})
+    assert status == 400
+
+
+def test_a_scripted_timeout_stops_the_command_and_reads_as_pis(tmp_path: Path):
+    """B-B4: Pi kills a command past its timeout and appends `Command timed
+    out after N seconds`; the program does the same under Codex."""
+    (item,) = codex.output_items([{"type": "tool_use", "id": "toolu_01t", "name": "bash", "input": {"command": "echo started; sleep 30; echo late", "timeout": 1}}])
+    shell = _shell_of(item["input"])
+    assert shell.startswith("timeout -k 2 1 bash -c ")
+    import time as _t
+    t0 = _t.monotonic()
+    proc = subprocess.run(["sh", "-c", shell], capture_output=True, text=True)
+    if proc.returncode == 127:
+        pytest.skip("no `timeout` on this host")
+    assert _t.monotonic() - t0 < 10 and proc.returncode == 124 and proc.stdout == "started\n"
+    assert 'text("\\n\\nCommand timed out after 1 seconds")' in item["input"]
+    assert _bash_result(["started\n", "\n\nCommand timed out after 1 seconds"])["is_error"] is True
 
 
 def _shell_of(program: str) -> str:
@@ -214,7 +297,7 @@ def test_a_cell_yielded_by_a_steer_is_waited_on_and_the_steer_follows_its_result
     texts = [i["content"][0]["text"] for i in items if i["type"] == "message"]
     # on_steer finish: the handler's final text goes ahead of the next reply.
     assert texts == ["first waiting\n\nsteer seen after waiting"]
-    msgs = codex.to_messages({"model": "m", "input": c.input[:-len(items)]})["messages"]
+    msgs = codex.to_messages({"model": "m", "input": c.input[:-len(items)]}, lookup=server.app.episode.tool_call)["messages"]
     assert [b["type"] for m in msgs for b in m["content"]] == ["text", "tool_use", "tool_result", "text"]
 
 
@@ -253,15 +336,48 @@ def test_a_reply_codex_dropped_for_a_steer_is_rolled_back(server):
     assert log[-1].get("dropped_reply") and log[-1]["identity"]["decision"] == "resume after a dropped reply"
 
 
-def test_the_messages_api_still_refuses_a_stale_history(server):
-    from .conftest import Convo
+def test_a_dropped_reply_is_undone_whole_so_a_second_cut_goes_as_the_first(server):
+    """B-B3: the dropped reply ran a `set`; the variable is restored and the
+    reply's node leaves the index. The reply to the steer is cut in turn,
+    and that second cut is again a dropped reply, not a stale history."""
+    server.load({"version": 1, "vars": {"stage": "one"}, "handlers": [
+        {"steps": [{"do": "bash", "command": "echo one", "timeout": None},
+                   {"do": "set", "var": "stage", "value": "two"},
+                   {"do": "bash", "command": "echo {{stage}}", "timeout": None}], "final": "done", "on_steer": "abandon"},
+        {"steps": [{"do": "bash", "command": "echo at-{{stage}}", "timeout": None}], "final": "first steer done", "on_steer": "abandon"},
+        {"steps": [], "final": "second steer at {{stage}}"}]})
+    c = Codex(server)
+    ep = server.app.episode
 
-    server.load({"version": 1, "handlers": [{"steps": [{"do": "bash", "command": "echo one"}, {"do": "bash", "command": "echo two"}], "final": "done"}]})
-    c = Convo(server, threads=False)
-    c.user("go")
-    call = c.replies[-1]["content"][-1]
-    hist = list(c.history)
-    c.send([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "content": "one"}]}])
-    c.history = hist
-    status, _, data = server.post(c.body([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "content": "one"}, {"type": "text", "text": "Stop."}]}]))
-    assert server.app.episode.state()["errors"][-1]["code"] == "stale_history"
+    def out(item, text):
+        return {"type": "custom_tool_call_output", "call_id": item["call_id"],
+                "output": [{"type": "input_text", "text": "Script completed\nWall time 0.0 seconds\nOutput:\n"}, {"type": "input_text", "text": text}]}
+
+    def steer(text):
+        return {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
+
+    def last_log():
+        return [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()][-1]
+
+    (first,) = c.user("go")
+    c.input.append(out(first, "one\n"))
+    before = list(c.input)
+    nodes = set(ep.nodes)
+    (dropped,) = c.send()  # after the set; Codex drops it
+    assert ep.state()["vars"]["stage"] == "two"
+    c.input = before + [steer("Stop there.")]
+    (second,) = c.send()
+    assert last_log().get("dropped_reply") and last_log()["dropped_reply"] not in ep.nodes and len(ep.nodes) == len(nodes) + 1
+    # The set was undone: the steer's step reads the old value.
+    assert ep.tool_call(codex.tool_use_id(second["call_id"]))["input"]["command"] == "echo at-one"
+    assert ep.tool_call(codex.tool_use_id(dropped["call_id"])) is None  # its node left the index
+    assert ep.state()["vars"]["stage"] == "one"
+    # Codex cuts this reply too, for a second steer.
+    c.input = before + [steer("Stop there."), steer("And another thing.")]
+    items = c.send()
+    log = last_log()
+    assert log.get("dropped_reply") and log["identity"]["decision"] == "resume after a dropped reply"
+    assert ep.state()["errors"] == [] and ep.state()["vars"]["stage"] == "one"
+    # The same handler step as after the first cut, with the variable as it was.
+    (again,) = items
+    assert ep.tool_call(codex.tool_use_id(again["call_id"]))["input"]["command"] == "echo at-one"
