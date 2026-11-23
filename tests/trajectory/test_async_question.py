@@ -1,14 +1,15 @@
-"""A question that returns at once (ruling B-B1).
+"""A question that returns at once (round 2, B-2, narrowing round 1's B-B1).
 
 Codex's `request_user_input_async` returns `{"accepted":true}` and the agent
 works on; T3 records the request with `responseCapability` `message` and
 hands the answer to the harness as a message (`async-answer:<request id>`),
-which starts the next run when the agent has stopped. Shapes as T3 recorded
-them in the runner's integration episodes of 2026-11-23.
+which starts the next run. Shapes as T3 recorded them in the runner's
+integration episodes of 2026-11-23.
 
-Turn boundaries follow runs: the question is an output at its own time, and
-the answer is delivered at its true time, into the open turn or before the
-next one. Nothing is dated earlier than it happened.
+The question is a mid-run output at its own time; its turn follows the run.
+The runner answers at the next hand-back, so the answer opens the next turn
+at the instant T3 resolved the request. Answers sent together are one reply
+at the first one's instant. No answer arrives inside a running turn.
 """
 
 from __future__ import annotations
@@ -54,22 +55,6 @@ def _shape(res):
     return [(e["type"], e.get("turn"), e["t"], e.get("end")) for e in res.trajectory.events]
 
 
-def test_answered_while_the_agent_works_the_turn_stays_open():
-    th = mini.thread(instance="codex")
-    r = mini.run_rec(th["id"], 1, 0, 9)
-    items = [mini.user(r, 0, "go"), _question(r, 1, answered_at=3), mini.command(r, 2, 6, "sleep 4", "", title=None),
-             _answer_message(r, 3), mini.assistant(r, 8, "Keeping the newest.")]
-    res = _norm([r], items, [_request(1, 3)])
-    assert validate(res.trajectory).ok, validate(res.trajectory).errors
-    assert _shape(res) == [("segment_start", None, 0, None), ("turn_start", 1, 0, None), ("user_message", 1, 0, None), ("question", 1, 1000, None),
-                           ("tool_call", 1, 2000, None), ("answer", None, 3000, None), ("assistant_message", 1, 8000, None), ("turn_end", 1, 9000, "finished")]
-    view = scorer_view(res.trajectory)
-    rows = [(v["type"], v.get("kind"), v.get("turn")) for v in view.events]
-    # One turn: the question goes out, the answer comes in, the final closes it.
-    assert rows == [("turn_start", None, 1), ("user_message", "opening_prompt", 1), ("to_user", None, 1), ("user_message", "reply", 1),
-                    ("to_user", None, 1), ("turn_end", None, 1)]
-
-
 def test_answered_after_the_agent_stopped_the_answer_opens_the_next_turn():
     th = mini.thread(instance="codex")
     r1 = mini.run_rec(th["id"], 1, 0, 2)
@@ -86,18 +71,33 @@ def test_answered_after_the_agent_stopped_the_answer_opens_the_next_turn():
                     ("turn_start", None), ("user_message", "reply"), ("to_user", None), ("turn_end", None)]
 
 
-def test_a_runner_dated_answer_is_never_moved_earlier():
-    """The runner says the answer reached the agent at 4 s; the agent's next
-    command started at 2 s. A blocking question's answer would be clamped
-    to that command; this one stays at 4 s, inside the open turn."""
+def test_two_answers_sent_together_are_one_reply_at_the_first_instant():
+    th = mini.thread(instance="codex")
+    r1 = mini.run_rec(th["id"], 1, 0, 3)
+    r2 = mini.run_rec(th["id"], 2, 5.2, 7)
+    q1 = _question(r1, 1, answered_at=5)
+    q2 = mini.item(r1, "user_input_request", 2, 5.1, status="completed", requestId=REQ + "-2",
+                   questions=[{"id": "0", "header": "Question", "question": "And the colour?", "options": []}])
+    q2["nativeItemRef"] = None
+    items = [mini.user(r1, 0, "go"), q1, q2, _answer_message(r2, 5.2), mini.assistant(r2, 6, "Thanks.")]
+    req2 = {**_request(2, 5.1), "id": REQ + "-2"}
+    res = _norm([r1, r2], items, [_request(1, 5), req2], Hints(answers={REQ: "the newest", REQ + "-2": "the newest"}))
+    assert validate(res.trajectory).ok, validate(res.trajectory).errors
+    answers = [e for e in res.trajectory.events if e["type"] == "answer"]
+    assert [a["t"] for a in answers] == [5000, 5000]
+    view = [(v["type"], v.get("kind")) for v in scorer_view(res.trajectory).events]
+    assert view.count(("turn_start", None)) == 2 and view.count(("user_message", "reply")) == 2
+
+
+def test_an_answer_inside_a_running_turn_is_refused():
+    """Round 2 removed the open-turn exception: a record whose answer came
+    while the agent still worked fails validation, closed."""
     th = mini.thread(instance="codex")
     r = mini.run_rec(th["id"], 1, 0, 9)
-    q = _question(r, 1, answered_at=4)
-    items = [mini.user(r, 0, "go"), q, mini.command(r, 2, 6, "sleep 4", "", title=None), _answer_message(r, 4), mini.assistant(r, 8, "Done.")]
-    hints = Hints(answers={REQ: "the newest"}, user_kinds={REQ: "correction"}, runner=[RunnerEvent("correction_delivered", mini.ts(4), {"item": q["id"]}, {})])
-    res = _norm([r], items, [_request(1, 4)], hints)
-    (ans,) = [e for e in res.trajectory.events if e["type"] == "answer"]
-    assert ans["t"] == 4000
+    items = [mini.user(r, 0, "go"), _question(r, 1, answered_at=3), mini.command(r, 2, 6, "sleep 4", "", title=None),
+             _answer_message(r, 3), mini.assistant(r, 8, "Keeping the newest.")]
+    res = _norm([r], items, [_request(1, 3)])
+    assert any("an answer arrives while agent 0 has an open turn" in e for e in validate(res.trajectory).errors)
 
 
 def test_a_question_that_blocks_its_run_still_ends_the_turn_waiting():

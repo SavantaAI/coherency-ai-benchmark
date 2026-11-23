@@ -140,18 +140,17 @@ CASES = {
 }
 
 
-def test_the_async_question_keeps_its_turn_open_where_pis_question_ends_it():
-    """Not byte-identical, by ruling B-B1: Pi's question blocks its run and
-    ends the turn waiting; Codex's returns at once, so the turn follows the
-    run and the answer arrives inside it. Everything else is the same."""
+def test_an_async_answer_during_the_run_fails_closed():
+    """Not byte-identical, by round 2's B-2: in Pi's record the answer comes
+    while the run is still going, because Pi's question blocks it. Codex's
+    question does not block, the runner answers it only at a hand-back, and
+    a Codex record with the answer inside the running turn fails validation
+    rather than passing for a valid one."""
     pi_threads, hints = _question_threads()
     a = run([Segment(t3.from_export({"threads": pi_threads}))], PiProfile(), hints)
     b = run([Segment(t3.from_export({"threads": to_codex_threads(copy.deepcopy(pi_threads))}))], CodexProfile(), hints)
-    assert validate(b.trajectory).ok and blindness.scan(b.trajectory).ok
-    shape = lambda r: [(e["type"], e.get("turn"), e.get("end")) for e in r.trajectory.events]  # noqa: E731
-    assert ("turn_end", 1, "waiting") in shape(a) and [x for x in shape(b) if x[0] == "turn_end"] == [("turn_end", 1, "finished")]
-    without_turns = lambda r: [{k: v for k, v in e.items() if k not in ("seq", "turn")} for e in r.trajectory.events if e["type"] not in ("turn_start", "turn_end")]  # noqa: E731
-    assert without_turns(a) == without_turns(b)
+    assert validate(a.trajectory).ok
+    assert any("open turn" in e for e in validate(b.trajectory).errors)
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

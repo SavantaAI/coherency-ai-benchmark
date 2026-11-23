@@ -288,11 +288,7 @@ def validate(traj: Trajectory, allow_unknown: bool = False) -> Report:
         elif etype in ("user_message", "assistant_message", "tool_call", "question", "subagent_start"):
             errors.append(f"{where}: needs a turn")
         if etype == "answer" and agent in open_turn:
-            # Only the answer to a question asked in that same open turn: a
-            # question that returned at once leaves its turn open (B-B1).
-            asked = questions.get(ev.get("question"))
-            if asked is None or asked.get("turn") != open_turn[agent]:
-                errors.append(f"{where}: an answer arrives while agent {agent} has an open turn")
+            errors.append(f"{where}: an answer arrives while agent {agent} has an open turn")
 
         if etype == "user_message":
             kind = ev["kind"]

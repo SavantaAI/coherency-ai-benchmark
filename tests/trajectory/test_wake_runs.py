@@ -76,3 +76,19 @@ def test_the_header_may_name_only_later_main_turns_without_a_user_message():
     assert any("holds a user message" in e for e in validate(bad).errors)
     bad.header["agent_started_turns"] = [1]
     assert any("not a later turn" in e for e in validate(bad).errors)
+
+
+def test_a_silent_wake_run_keeps_the_closing_output_of_the_turn_it_joins():
+    """R2-S3: the joined turn's closing output is its last user-visible one."""
+    th = mini.thread(instance="codex")
+    r1 = mini.run_rec(th["id"], 1, 0, 3)
+    r2 = mini.run_rec(th["id"], 2, 8, 9, user_message_id="message:wake-1")
+    items = [mini.user(r1, 0, "run it in the background"), mini.assistant(r1, 2.5, "Started; I will check back.")]
+    obj = mini.export([(th, [r1, r2], items)])
+    obj["threads"][0]["messages"] = [{"id": "message:wake-1", "createdBy": "agent", "creationSource": "server", "text": WAKE}]
+    res = run([Segment(t3.from_export(obj))], CodexProfile())
+    assert validate(res.trajectory).ok
+    view = scorer_view(res.trajectory).events
+    to_user = next(v for v in view if v["type"] == "to_user")
+    (end,) = [v for v in view if v["type"] == "turn_end"]
+    assert end["closed_by"] == to_user["seq"] and end["t"] == to_user["t"]

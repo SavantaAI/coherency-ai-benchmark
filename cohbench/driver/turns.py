@@ -79,26 +79,35 @@ def classify(proj: dict[str, Any], run_id: str) -> dict[str, Any]:
 
 
 def pending_requests(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Pending question items (with their runtime request pending) and pending
-    secret items among `items` (default: every item of the projection) whose
-    run is not terminal. A question T3 answers with a message (its request's
-    `responseCapability` is `message`: Codex's `request_user_input_async`,
-    which returns at once) stays pending after its run ended: observed on
-    2026-11-23, T3 keeps the request pending and delivers the answer as a
-    message, which starts the next run."""
+    """Pending requests that block the agent: question items (with their
+    runtime request pending) and secret items among `items` (default: every
+    item of the projection) whose run is not terminal. A question T3 answers
+    with a message (`non_blocking_questions`) is not one of them."""
     items = proj.get("turnItems", []) if items is None else items
     live_runs = {r["id"] for r in proj.get("runs", []) if r.get("status") not in TERMINAL}
     pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
-
-    def open_question(i: dict[str, Any]) -> bool:
-        req = pending.get(i.get("requestId")) or {}
-        if req.get("kind") != "user_input":
-            return False
-        return i.get("runId") in live_runs or (req.get("responseCapability") or {}).get("type") == "message"
-
-    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and open_question(i)]
+    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and i.get("runId") in live_runs
+                 and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and not _answered_by_message(pending.get(i.get("requestId")))]
     secrets_ = [i for i in items if i["type"] == "secret_request" and i.get("secretStatus") == "pending" and i.get("runId") in live_runs]
     return questions, secrets_
+
+
+def _answered_by_message(req: dict[str, Any] | None) -> bool:
+    return ((req or {}).get("responseCapability") or {}).get("type") == "message"
+
+
+def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Pending questions that do not block the agent: T3 answers them with a
+    message (the request's `responseCapability` is `message`; Codex's
+    `request_user_input_async`, which returns at once). The agent works on,
+    so such a question is a mid-run output, never a hand-back by itself. T3
+    keeps the request pending after the run ended (observed on 2026-11-23);
+    the runner answers it at the next hand-back, and T3's answer message
+    starts the next run."""
+    items = proj.get("turnItems", []) if items is None else items
+    pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
+    return [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting"
+            and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and _answered_by_message(pending.get(i.get("requestId")))]
 
 
 def question_of(item: dict[str, Any], thread_id: str) -> Question:
@@ -185,6 +194,31 @@ def final_item(proj: dict[str, Any], run_id: str) -> dict[str, Any] | None:
     if not items or items[-1]["type"] != "assistant_message":
         return None
     return items[-1]
+
+
+def woken_by_t3(proj: dict[str, Any], run: dict[str, Any]) -> bool:
+    """A run T3 started with a message of its own and no user message item
+    (its wake when a background command ends): not a delegated completion,
+    which T3 marks and records as a message to the agent."""
+    mid = run.get("userMessageId")
+    msg = next((m for m in proj.get("messages", []) if m["id"] == mid), None) if mid else None
+    if msg is None or msg.get("createdBy") in (None, "user") or msg.get("delegatedCompletion"):
+        return False
+    return not any(i["type"] == "user_message" and i.get("runId") == run["id"] for i in proj.get("turnItems", []))
+
+
+def closing_final_item(proj: dict[str, Any], runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The final message that closes a hand-back over `runs` (in order, the
+    last one closed it): the last run's, or, while the runs after it are
+    silent wake runs T3 started itself, the final message of the run they
+    follow (R2-S3). The normaliser's rule for a joined turn is the same."""
+    for r in reversed(runs):
+        fi = final_item(proj, r["id"])
+        if fi is not None:
+            return fi
+        if not woken_by_t3(proj, r):
+            return None
+    return None
 
 
 def final_message(proj: dict[str, Any], run_id: str) -> str | None:
@@ -280,9 +314,12 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     used by every caller (wait, interrupt, reply, correct, the reset and
     probe gate, a probe copy's wait):
 
-    * `requests`: every pending question or secret request whose own run
-      has not ended, in delivery order (start time, then ordinal), each as
-      (kind, thread, Question or SecretRequest);
+    * `requests`: every pending question or secret request that blocks the
+      agent and whose own run has not ended, in delivery order (start time,
+      then ordinal), each as (kind, thread, Question or SecretRequest);
+    * `non_blocking`: every pending question T3 answers with a message
+      (`non_blocking_questions`), whatever its run's status, as (thread,
+      Question): neither busy nor a hand-back;
     * `live`: runs not terminal and not queued, as (thread, run, status);
     * `queued`: runs T3 queued and has not started, as (thread, run);
     * `continuations`: delegated completions T3 reserved and has not
@@ -299,6 +336,7 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     rp = tree.get(root)
     unreadable = [(t, f"{type(p).__name__}: {p}"[:200]) for t, p in tree.items() if not isinstance(p, dict)]
     live, queued, conts, background, requests = [], [], [], [], []
+    non_blocking: list[tuple[str, Question, dict[str, Any]]] = []
     sig = []
     for t in [root] + sorted(t for t in tree if t != root):
         p = tree.get(t)
@@ -315,13 +353,15 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
             background.append((t, n_bg))
         qs, ss = pending_requests(p)
         requests += [("question", t, question_of(i, t), i) for i in qs] + [("secret", t, secret_of(i, t), i) for i in ss]
+        non_blocking += [(t, question_of(i, t), i) for i in non_blocking_questions(p)]
         sig.append((t, tuple((r["id"], r.get("status")) for r in p.get("runs", [])), len(p.get("turnItems", [])), len(p.get("messages", []))))
     requests.sort(key=lambda x: (str(x[3].get("startedAt") or ""), x[3].get("ordinal") or 0))
+    non_blocking.sort(key=lambda x: (str(x[2].get("startedAt") or ""), x[2].get("ordinal") or 0))
     runs = sorted(rp.get("runs", []), key=_ordinal) if isinstance(rp, dict) else []
     latest = runs[-1] if runs else None
     idle = (isinstance(rp, dict) and latest is not None and latest.get("status") in TERMINAL and not requests and not live and not queued
             and not conts and not background and not unreadable)
-    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "live": live, "queued": queued, "continuations": conts, "background": background,
+    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "non_blocking": [(t, q) for t, q, _ in non_blocking], "live": live, "queued": queued, "continuations": conts, "background": background,
             "unreadable": unreadable, "latest": latest, "root_runs": runs, "idle": idle, "signature": tuple(sig)}
 
 

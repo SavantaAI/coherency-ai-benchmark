@@ -399,10 +399,10 @@ def _turn_shape(d: Path) -> list[tuple]:
 
 @pytest.mark.skipif(HARNESS != "codex", reason="an async question tool is Codex's (request_user_input_async); Pi has none outside the driver proof")
 def test_an_async_question_is_answered_after_the_agent_stopped_and_opens_the_next_turn() -> None:
-    """B-B1: the harness's question returns at once and the agent stops. T3
-    keeps the request pending after the run ended; the driver still hands
-    it back, the policy judges it when it reached the user, the answer goes
-    out after the return delay and starts the next run."""
+    """Round 2, B-2: the harness's question returns at once and the agent
+    stops. The question is judged when it reached the user; the hand-back is
+    the agent's stop; the answer goes out after the return delay and opens
+    the next turn at the instant T3 resolved the request."""
     out = _short(_out_root("question"), "question-run.json", "rquestion-1")
     d = out.path
     sends = [x for x in lines(d / "runner" / "events.jsonl") if x["type"] == "send"]
@@ -419,19 +419,23 @@ def test_an_async_question_is_answered_after_the_agent_stopped_and_opens_the_nex
 
 
 @pytest.mark.skipif(HARNESS != "codex", reason="an async question tool is Codex's (request_user_input_async); Pi has none outside the driver proof")
-def test_an_async_question_answered_while_the_agent_works() -> None:
-    """B-B1: the question goes out while a 6 s command runs. It is judged
-    when it reached the user, answered after the return delay, and the
-    answer is delivered into the running turn, which then ends once."""
+def test_an_async_question_asked_while_the_agent_works_waits_for_the_agent_to_stop() -> None:
+    """Round 2, B-2: the question goes out while a 6 s command runs. It is a
+    mid-run output: judged when it reached the user, no hand-back, no wait
+    and no user-wait charge while the agent works. The hand-back is the
+    agent's stop; the answer is sent after the return delay from there and
+    opens the next turn."""
     out = _short(_out_root("question-working"), "question-working-run.json", "rquestion-2")
     d = out.path
     sends = [x for x in lines(d / "runner" / "events.jsonl") if x["type"] == "send"]
     assert out.end_reason == "finished" and [s["kind"] for s in sends] == ["opening_prompt", "reply", "post_run"] and sends[1]["via"] == "answer"
     run, ep, view, _ = check_bundle(d)
-    shape = _turn_shape(d)
-    assert shape[:5] == [("turn_start", 1, None), ("question", 1, None), ("answer", None, None), ("assistant_message", 1, None), ("turn_end", 1, "finished")]
-    main = [v for v in view if v["type"] in ("turn_start", "turn_end", "to_user", "user_message")]
-    assert [(v["type"], v.get("kind"), v.get("turn")) for v in main] == [
-        ("turn_start", None, 1), ("user_message", "opening_prompt", 1), ("to_user", None, 1), ("user_message", "reply", 1), ("to_user", None, 1), ("turn_end", None, 1)]
+    assert _turn_shape(d)[:7] == [("turn_start", 1, None), ("question", 1, None), ("turn_end", 1, "finished"), ("answer", None, None),
+                                  ("turn_start", 2, None), ("assistant_message", 2, None), ("turn_end", 2, "finished")]
+    q = next(v for v in view if v["type"] == "to_user")
+    (verdict,) = [v for v in view if v["type"] == "verdict" and v["target"] == q["seq"]]
+    handbacks = [v for v in view if v["type"] == "handback"]
     (wait,) = [v for v in view if v["type"] == "wait"]
-    assert wait["charged_ms"] >= 2000 and main[3]["t"] >= wait["t_end"]
+    # Judged at once; the hand-back and its wait start when the agent stopped, after the command.
+    assert verdict["t"] == q["t"] and handbacks[0]["t"] >= q["t"] + 5000 and wait["t"] == handbacks[0]["t"] and wait["charged_ms"] >= 2000
+    assert [h["kind"] for h in run["handback_log"]][:1] == ["pending"]

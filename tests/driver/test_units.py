@@ -67,19 +67,22 @@ def test_pending_requests_anywhere_in_a_projection():
     assert turns.pending_requests(done) == ([], [])
 
 
-def test_an_async_question_stays_pending_after_its_run_ended():
-    """B-B1: Codex's request_user_input_async returns at once; the agent may
-    stop before the user answers. T3 keeps the request pending (capability
-    `message`), so the question is still the user's to answer."""
+def test_a_question_that_does_not_block_is_never_busy_or_a_request():
+    """Round 2, B-2: Codex's request_user_input_async returns at once. Its
+    pending request (capability `message`) is neither a blocking request nor
+    busy work, while the run lives or after it ended; it is listed apart."""
     async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}}]
     live_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "live"}}]
-    q, _ = turns.pending_requests(proj("completed", [QUESTION_ITEM], async_req))
-    assert [x["id"] for x in q] == [QUESTION_ITEM["id"]]
-    # A question that blocks its run ends with the run, as before.
-    assert turns.pending_requests(proj("completed", [QUESTION_ITEM], live_req)) == ([], [])
-    tree = {"thread:root": proj("completed", [QUESTION_ITEM], async_req)}
-    st = turns.busy_state(tree, "thread:root")
-    assert not st["idle"] and [k for k, _, _ in st["requests"]] == ["question"]
+    for status in ("running", "completed"):
+        p = proj(status, [QUESTION_ITEM], async_req)
+        assert turns.pending_requests(p) == ([], []) and [i["id"] for i in turns.non_blocking_questions(p)] == ["item-q"]
+    assert turns.classify(proj("running", [QUESTION_ITEM], async_req), RUN)["kind"] == "running"
+    st = turns.busy_state({"thread:root": proj("completed", [QUESTION_ITEM], async_req)}, "thread:root")
+    # Quiet: an interrupt or a reset's cleanup has nothing to wait for (R2-B3).
+    assert st["idle"] and st["requests"] == [] and [q.item_id for _, q in st["non_blocking"]] == ["item-q"]
+    # A question that blocks its run is a request while the run lives, as before.
+    assert [i["id"] for i in turns.pending_requests(proj("running", [QUESTION_ITEM], live_req))[0]] == ["item-q"]
+    assert turns.non_blocking_questions(proj("running", [QUESTION_ITEM], live_req)) == []
 
 
 def test_question_and_answers():
@@ -1567,3 +1570,16 @@ def test_usage_interrupt_boundary_uses_recorded_completion_not_confirmation_poll
     ep.interrupt(timeout_s=5)
     assert now[0] > 1
     assert ep._usage_interrupts == [{"start": "2026-11-22T12:00:00Z", "end": "2026-11-22T12:00:00.100Z"}]
+
+
+def test_a_silent_wake_run_keeps_the_closing_final_of_the_run_before():
+    """R2-S3: T3 wakes Codex when a background command ends; a wake run that
+    says nothing does not erase the final message the user already saw. A
+    delegated completion stays as before."""
+    runs = [{"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1"}, {"id": "r2", "ordinal": 2, "status": "completed", "userMessageId": "w1"}]
+    items = [{"id": "u1", "runId": "r1", "type": "user_message", "ordinal": 1}, {"id": "f1", "runId": "r1", "type": "assistant_message", "ordinal": 2, "text": "Started."}]
+    wake = {"id": "w1", "createdBy": "agent", "creationSource": "server", "text": "Background command completed (exit 0): sleep 6"}
+    p = {"runs": runs, "turnItems": items, "messages": [{"id": "m1", "createdBy": "user"}, wake], "runtimeRequests": []}
+    assert turns.closing_final_item(p, runs)["id"] == "f1"
+    p["messages"][1] = {**wake, "delegatedCompletion": True}
+    assert turns.closing_final_item(p, runs) is None

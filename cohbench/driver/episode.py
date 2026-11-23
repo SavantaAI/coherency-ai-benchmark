@@ -233,6 +233,9 @@ class TurnResult:
     # the tree's runs (D-035 as refined). The turn-end mark names it;
     # `ended_utc` is when the driver reported it.
     handback_utc: str | None = None
+    # A `question` hand-back of questions that did not block the agent: every
+    # one still pending, in delivery order, all answered by the one reply.
+    non_blocking: list[turns.Question] = field(default_factory=list)
 
 
 @dataclass
@@ -1711,6 +1714,15 @@ class Episode:
         if res.unresolved:
             handed_back = False  # not final while a user-channel payload is unread
         requests = st["requests"]
+        non_blocking = st.get("non_blocking") or []
+        # A question that does not block the agent is a mid-run output; it is
+        # answered at the hand-back that follows (round 2, B-2).
+        async_marked = bool(handed_back and not requests and non_blocking and latest.get("status") == "completed" and not self._interrupted)
+        for thread, obj in non_blocking:
+            res.requests.append({"kind": "question", "item_id": obj.item_id, "thread_id": thread, "request_id": obj.request_id, "actionable": async_marked,
+                                 "new": obj.item_id not in self._reported, "blocking": False})
+            outputs.append({"kind": "question", "text": obj.text, "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread, "delivered_utc": obj.raw.get("startedAt"),
+                            "options": list(obj.options), "actionable": async_marked, "raw": obj.raw})
         for n, (kind, thread, obj) in enumerate(requests):
             entry = {"kind": kind, "item_id": obj.item_id, "thread_id": thread, "request_id": getattr(obj, "request_id", None), "actionable": n == 0,
                      "new": obj.item_id not in self._reported}
@@ -1728,12 +1740,20 @@ class Episode:
                 res.state, res.question = "question", obj
             else:
                 res.state, res.secret = "secret", obj
+        elif async_marked:
+            # The agent stopped with questions still pending: the hand-back.
+            # The runner answers every one with its reply (`answer` once per
+            # request, `non_blocking` lists them).
+            res.state, res.question = "question", non_blocking[0][1]
+            res.non_blocking = [q for _, q in non_blocking]
+            fi = turns.closing_final_item(proj, cycle or [latest])
+            res.final_text, res.final_item_id = (fi or {}).get("text"), (fi or {}).get("id")
         elif handed_back:
             status = latest.get("status")
             if self._interrupted:
                 res.state = "interrupted"
             elif status == "completed":
-                fi = turns.final_item(proj, rid)
+                fi = turns.closing_final_item(proj, cycle or [latest])
                 res.state, res.final_text = "finished", (fi or {}).get("text")
                 res.final_item_id = (fi or {}).get("id")
             elif status in ("interrupted", "cancelled"):
@@ -1750,7 +1770,7 @@ class Episode:
             # The main thread's current run is the one that closed the hand-back
             # (a pending message cannot be outstanding here: it keeps the tree busy).
             self.run_id = rid
-            if not requests:
+            if not requests:  # a non-blocking question's hand-back closes the cycle too: the agent stopped
                 self._cycle_after = max([r.get("ordinal") or 0 for r in st["root_runs"]], default=self._cycle_after)
                 self._interrupted = False
                 self._idle_seen = None
@@ -1767,6 +1787,8 @@ class Episode:
             # The hand-back's instant: the delivery of the output that closed
             # it (the actionable request, or the final message), else when
             # the driver first saw the idle state it reports.
+            # A non-blocking question does not date the hand-back: the agent's
+            # stopping does (its final message, else its runs' end).
             closing = (requests[0][2].raw.get("startedAt") if requests else None) or (res.final_item_id and next((o["delivered_utc"] for o in outputs if o["item_id"] == res.final_item_id), None))
             # A silent hand-back (no closing output) is the instant the agent
             # stopped: the latest completion among the tree's runs in the

@@ -1290,6 +1290,16 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
         raise NormaliseError("the source holds no runs and no items: nothing to normalise")
     # A runner-dated answer (and the turn it resumes) lies between its
     # question and the resumed work's first item.
+    # Answers to questions that returned at once, sent together at one
+    # hand-back, are one reply at one instant: the first one's (round 2, B-2).
+    # Together means no work of the agent between them.
+    work_ts = sorted(e["_ts"] for e in b.events if e["type"] in ("tool_call", "assistant_message", "question", "user_message"))
+    group_ts: datetime | None = None
+    for ae in sorted((e for e in b.events if e["type"] == "answer" and e.get("_async")), key=lambda e: (e["_ts"], e["_order"])):
+        if group_ts is not None and not any(group_ts < t <= ae["_ts"] for t in work_ts):
+            ae["_ts"] = group_ts
+        else:
+            group_ts = ae["_ts"]
     # Not an answer to a question that returned at once: it is dated when it
     # was delivered, and nothing moves it earlier (B-B1).
     for ae in [e for e in b.events if e["type"] == "answer" and e.get("_runner_dated") and not e.get("_async")]:
