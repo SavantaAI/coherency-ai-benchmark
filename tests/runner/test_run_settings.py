@@ -51,3 +51,21 @@ def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_p
     assert "model_options=tuple(cfg.model_options)" in inspect.getsource(run.spec_for)
     assert '"options": dict(spec.model_options)' in inspect.getsource(adapter)
     assert "--model-option" in inspect.getsource(cli.main)
+
+
+def test_an_answer_is_delivered_when_its_request_resolved():
+    """R2-B4: one rule dates a delivery: an answer to a request when T3
+    resolved it (the driver's `delivered_utc`), any other message at its send;
+    the runner's next-message records use it."""
+    import inspect
+
+    from cohbench.driver.episode import Episode
+    from cohbench.runner import runner
+    from cohbench.runner.port import Sent, delivered_at
+
+    answer = Sent(utc="2026-11-23T10:00:00.000Z", clock_s=1.0, run_id="r", request_id="item-q", delivered_utc="2026-11-23T10:00:00.420Z")
+    assert delivered_at(answer) == "2026-11-23T10:00:00.420Z"
+    assert delivered_at(Sent(utc="2026-11-23T10:00:00.000Z", clock_s=1.0, run_id="r")) == "2026-11-23T10:00:00.000Z"
+    src = inspect.getsource(runner.Runner._deliver_next) if hasattr(runner, "Runner") else inspect.getsource(runner)
+    assert "delivered_at(sent)" in src
+    assert 's.delivered_utc = req.get("resolvedAt")' in inspect.getsource(Episode.answer)
