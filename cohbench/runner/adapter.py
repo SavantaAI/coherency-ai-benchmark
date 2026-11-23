@@ -272,7 +272,10 @@ class DriverEpisode:
             for q in others:
                 self._pending[q.item_id] = q
             self.__dict__.setdefault("_answer_together", {})[pending.item_id] = [q for q in others if q.item_id != pending.item_id]
-            closing = r.final_item_id or pending.item_id
+            # The questions did not hand control back: the agent's stop did.
+            # Its final message closes the hand-back, else nothing does (a
+            # silent hand-back, dated when the agent stopped).
+            closing = r.final_item_id
         else:
             closing = pending.item_id if pending is not None else (r.final_item_id if r.state == "finished" else None)
         by_t3 = tuple(str(x.get("run_id")) for x in getattr(r, "runs", None) or [] if x.get("started_by") == "t3" and x.get("run_id"))

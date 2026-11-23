@@ -91,9 +91,17 @@ def scorer_view(traj: Trajectory) -> Trajectory:
     # Each main turn's closing output's delivery (the last one), for the end
     # cut; a joined chain's closing output is its last user-visible output
     # (R2-S3), whichever of its runs wrote it.
+    # A question closes its turn only when it handed control back (its turn
+    # ended waiting); one that did not block the agent is a mid-run output
+    # (round 2, B-2).
+    end_kind = {e["turn"]: e["end"] for e in traj.events if e["type"] == "turn_end"}
+
+    def can_close(e: dict[str, Any]) -> bool:
+        return e["type"] == "assistant_message" or end_kind.get(e.get("turn")) == "waiting"
+
     closing_delivery: dict[int, int] = {}
     for e in traj.events:
-        if e["type"] in ("assistant_message", "question") and e["agent"] == 0 and e.get("user_channel") and e.get("turn") is not None:
+        if e["type"] in ("assistant_message", "question") and e["agent"] == 0 and e.get("user_channel") and e.get("turn") is not None and can_close(e):
             d = delivery_us(e, ends)
             t = into.get(e["turn"], e["turn"])
             closing_delivery[t] = max(d, closing_delivery.get(t, d))
@@ -157,7 +165,7 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             if cut is not None and d > cut:
                 continue  # not delivered by the end
             secret = et == "question" and e["kind"] == "secret"
-            closes = into.get(e["turn"], e["turn"]) if agent == 0 and et in ("assistant_message", "question") else None
+            closes = into.get(e["turn"], e["turn"]) if agent == 0 and et in ("assistant_message", "question") and can_close(e) else None
             rows.append((d, src, 1, {"type": "to_user", "text": e["user_text"], "secret": secret}, None, closes))
         elif et == "answer":
             q = questions.get(e["question"])

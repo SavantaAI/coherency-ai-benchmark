@@ -106,3 +106,17 @@ def test_a_question_that_blocks_its_run_still_ends_the_turn_waiting():
     items = [mini.user(r, 0, "go"), _question(r, 1, answered_at=3), mini.assistant(r, 8, "Keeping the newest.")]
     res = _norm([r], items, [_request(1, 3, capability="live")])
     assert ("turn_end", 1, 1000, "waiting") in _shape(res)
+
+
+def test_a_question_that_did_not_block_never_closes_its_turn():
+    """The agent asked, worked on and stopped silently: the turn ends when it
+    stopped, closed by nothing, not at the question's delivery."""
+    th = mini.thread(instance="codex")
+    r1 = mini.run_rec(th["id"], 1, 0, 7)
+    r2 = mini.run_rec(th["id"], 2, 9.1, 10)
+    items = [mini.user(r1, 0, "go"), _question(r1, 1, answered_at=9), mini.command(r1, 2, 6.5, "sleep 4", "", title=None),
+             _answer_message(r2, 9.1), mini.assistant(r2, 9.5, "Done.")]
+    res = _norm([r1, r2], items, [_request(1, 9)])
+    view = scorer_view(res.trajectory).events
+    first_end = next(v for v in view if v["type"] == "turn_end")
+    assert first_end["closed_by"] is None and first_end["t"] == 7000
