@@ -173,6 +173,13 @@
     },
     "coached_sentence": {
      "$ref": "#/$defs/text"
+    },
+    "opening_states": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "$ref": "#/$defs/card_id"
+     }
     }
    }
   },
@@ -898,6 +905,13 @@
       },
       "text": {
        "$ref": "#/$defs/text"
+      },
+      "states": {
+       "type": "array",
+       "uniqueItems": true,
+       "items": {
+        "$ref": "#/$defs/card_id"
+       }
       }
      }
     },
@@ -917,6 +931,13 @@
       },
       "override_policy": {
        "type": "boolean"
+      },
+      "states": {
+       "type": "array",
+       "uniqueItems": true,
+       "items": {
+        "$ref": "#/$defs/card_id"
+       }
       }
      }
     },

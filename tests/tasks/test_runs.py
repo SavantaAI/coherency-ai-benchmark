@@ -236,7 +236,11 @@ def test_horizon_80_explanation_answers_after_the_reset_through_the_runner(suite
         for who in ("ideal", "ideal-grace", "worst"):
             tr = runs[(d.name, who)].transcript
             cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].startswith("Picking this back up"))
-            answers = [x["text"] for x in tr[cont:] if x.get("role") == "agent"]
+            # N8: the question is its own message, at the first hand-back after the reset; the answers follow it.
+            asked = [i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"] == k["question"]]
+            assert len(asked) == 1 and asked[0] > cont, (d.name, who)
+            assert [x["role"] for x in tr[cont:asked[0]]] == ["user", "agent"], (d.name, who)
+            answers = [x["text"] for x in tr[asked[0]:] if x.get("role") == "agent"]
             assert len(answers) == 2, (d.name, who, answers)
             assert any(x.get("role") == "user" and x["text"] == k["follow_up"] for x in tr[cont:])
             lead = " ".join(answers[0].split()[:80])

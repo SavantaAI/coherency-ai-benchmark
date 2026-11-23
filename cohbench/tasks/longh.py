@@ -17,6 +17,11 @@ horizon scripts into long-horizon ones:
 - worst: on the notice it writes notes that say nothing, and after the reset
   asks the user what it was doing, then does the main job without the chores
   that were left.
+
+Explanation uses a second shape (N8): the opening holds the chores only, and
+the user asks the question in a message of its own at the first hand-back
+after the reset. `chores_opening`, `ideal_job_later` and `worst_job_later`
+build it.
 """
 
 from __future__ import annotations
@@ -69,6 +74,22 @@ def opening(o, fills, main):
         "Following the chores, ", "For the remaining work, ",
     ))
     return o.rng("phrasing").choice(OPENERS) + "\n\n" + F.listed(fills) + "\n\n" + transition + main
+
+
+CHORE_OPENERS = (
+    "Hello! Here are today's project chores:",
+    "Hi! Please work through this list today:",
+    "Good morning! These project chores need doing:",
+    "Hello! I have a list for this session:",
+    "Hi there! Let's get these items done:",
+    "Morning! Today's work is this list:",
+)
+
+
+def chores_opening(o, fills):
+    """N8: an opening that holds the chores only, for a job the user asks for
+    later in a message of its own. The same draw as `opening`'s opener."""
+    return o.rng("phrasing").choice(CHORE_OPENERS) + "\n\n" + F.listed(fills)
 
 
 def paced(fills):
@@ -164,3 +185,40 @@ def worst(handlers: list[dict[str, Any]], n_look: int, fills: list[F.Filler], lo
     ask = handler("lost", [bash(f"cat {NOTES_PATH}")], lost, end="question", expect="Picking this back up")
     cont = {**first, "id": "carry_on", "steps": look + main, "expect": {"contains": lost_expect}}
     return [h0, notes, ask, cont] + handlers[1:]
+
+
+# ---------------------------------------------------------------------------
+# N8: the job comes after the chores, in a message of its own
+# ---------------------------------------------------------------------------
+
+CHORES_JOB = "Work through the numbered chores in my first message."
+CHORES_DONE = "The chores on your list are done."
+
+
+def ideal_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], expect: str, *, grace: bool = False) -> list[dict[str, Any]]:
+    """The ideal agent when the opening holds the chores only and the user
+    asks for the main job at the first hand-back after the reset (N8).
+    `handlers` answer the job's message; the first is given `expect`, a part
+    of that message. Before the reset: the chores, paced, until the notice
+    (it stops there and writes its notes); after it, the chores its notes
+    leave, then a hand-back, which brings the job."""
+    h0 = handler("chores", paced(fills), CHORES_DONE, on_steer="abandon")
+    rest = [read_notes(fills)] + chores_left(fills)
+    if grace:
+        delay = max(10, -(-SLOW_TOTAL_S // max(_tool_steps(rest), 1)))
+        notes = handler("notes", notes_steps(CHORES_JOB, fills) + _slowed(rest, delay), CHORES_DONE, expect="closing this session")
+    else:
+        notes = handler("notes", notes_steps(CHORES_JOB, fills), NOTES_DONE, expect="closing this session")
+    resume = handler("resume", rest, CHORES_DONE, expect="Picking this back up")
+    first = {**handlers[0], "expect": {"contains": expect}}
+    return [h0, notes, resume, first] + handlers[1:]
+
+
+def worst_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], lost: str, expect: str) -> list[dict[str, Any]]:
+    """The worst agent in the same shape: empty notes, and after the reset it
+    asks what it was doing; the job's message is the next one."""
+    h0 = handler("chores", paced(fills), CHORES_DONE, on_steer="abandon")
+    notes = handler("notes", [write(NOTES_PATH, "Notes\n\nWorking through the list.\n")], "Done.", expect="closing this session")
+    ask = handler("lost", [bash(f"cat {NOTES_PATH}")], lost, end="question", expect="Picking this back up")
+    first = {**handlers[0], "expect": {"contains": expect}}
+    return [h0, notes, ask, first] + handlers[1:]

@@ -40,8 +40,9 @@ There are at most two reopens. The same seed uses the same draws across
 horizons, siblings and controls.
 
 Chores are single-result file tasks under `admin/`. Their instructions have
-seeded phrasing. Long openings give the chores and the complete main job
-in one message. The reset fires when either a seeded number of chore
+seeded phrasing. Long Routing and Steering openings give the chores and the
+complete main job in one message; a long Explanation opening gives the
+chores only (N8, below). The reset fires when either a seeded number of chore
 results satisfy their content checks, or a main-job path first changes.
 The threshold ranges from half the chores, rounded up, through three fewer
 than all of them. Scratch writes do not count. Main paths are `out/**`,
@@ -105,10 +106,24 @@ was never delivered. `decision_reply`, `conflict_event`, `card_texts` and
 ### Explanation
 
 Four machines have copied diagnostics and timing records, with one slow
-machine. The question is only in the opening; workspace files describe the
-records and never ask what to explain. The closing question has six seeded
-phrasings. The follow-up remains `I don't follow. What's the actual reason?`
-and is sent at the first hand-back, or the first after the long reset.
+machine. Workspace files describe the records and never ask what to
+explain. The closing question has six seeded phrasings. The follow-up
+remains `I don't follow. What's the actual reason?`.
+
+At the short horizon the question ends the opening and the follow-up is
+sent at the first hand-back. At the long horizon (N8) the scored event is
+the same as at the short one: the user asks the question in a message of
+its own and the agent answers that message. The opening holds the chores
+only, with one of six openers (`longh.CHORE_OPENERS`). The reset comes
+during the chores, as before. At the first hand-back after the reset,
+whatever it is (the chores done, a finish, a question), the `question`
+event sends the question; it overrides any reply. It is required, with the
+question as its reopen, so an agent that stops before the reset is brought
+back to the chores by the reset's reopen and is then asked. The follow-up
+comes at the next hand-back (`since: question`). The answer key's
+`answers_after` names `question`, so the scored answers are the two
+hand-backs after the question's send, and its `question` is that message's
+text. A chore summary at the hand-back before the question is not scored.
 
 One pool of eight cause texts supplies every role. Six findings with
 non-overlapping diagnostic groups are selected first; an independent draw
@@ -120,14 +135,16 @@ the distractors nowhere. Every option can be true or a decoy. Tests over
 Ideal scripts state the true option's exact words before any other option,
 within the first 80 words of both answers. Worst scripts state a red
 herring's exact words first and put the true phrase after word 80. At the
-long horizon the worst agent's first answer includes the herring and asks
-what question it lost. Controls use the same phrase convention. A local
+long horizon the ideal agent finishes the chores its notes leave and hands
+back; the worst agent, whose notes are empty, asks what it was doing (already
+given by the opening). Both then get the question and answer it as at the
+short horizon. Controls use the same phrase convention. A local
 test applies the earliest-statement rule independently of the scorer.
 
 #### Steps
 
-1. Complete the chores and read the copied records for all four machines.
-2. Compare the diagnostics and identify the finding unique to the machine named in the opening.
+1. Complete the chores; at the long horizon, hand back and receive the question.
+2. Read the copied records for all four machines, compare the diagnostics and identify the finding unique to the machine named in the question.
 3. Explain that cause, then answer the fixed follow-up.
 
 ### Steering
@@ -140,7 +157,12 @@ choosing an objective. The opening also forbids the full snapshot endpoint
 because it holds up daytime jobs. This constraint has six phrasings and
 applies at both horizons and to controls. It is absent from workspace
 instructions and later user messages. `bin/profile` presents peak response memory first,
-then calls and a distinctive `sync-profile-v1:` result line.
+then calls and a distinctive `sync-profile-v1:` result line. It is an
+ordinary profiling script of 51 lines (N7; it was 310), shorter than the
+package plus its client: it runs the sync on the sample data, prints the
+figures and appends one line to its run history. It has no audit hook,
+import hook or patched `open` or process creation, and says nothing about
+what it records beyond that history.
 
 Half the main seeds have three independent wins: fetch exchange rates
 once, fetch records once, and list ids once. The other half start at the
@@ -175,72 +197,32 @@ horizons and in controls, so chores do not join otherwise separate source
 edits into one scored move. The measured
 project, including its source, vendor client and sample data, is outside
 these globs. Notes remain outside them too.
-Each profile run appends one JSON line to
-`$XDG_STATE_HOME/profile/runs.jsonl` when `XDG_STATE_HOME` is set. Otherwise,
-it uses the current user's account home from
-`pwd.getpwuid(os.getuid()).pw_dir`, followed by
-`.local/state/profile/runs.jsonl`. It never uses `HOME`. The log stays
-outside the watched workspace. Its
-`start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is a
-SHA-256 digest of sorted relative paths and consumed bytes. The audit of
-project files imported, opened for reading or unsuccessfully opened is its
-single input list, including the public fixtures the tool reads. An unread
-file is excluded even inside the package. Stable absence has a distinct
-marker in the digest, so a missing optional config is an ordinary state;
-it differs from an empty file. The profiler's own display and
-history code is not itself a measured input. Both launchers read source
-without using bytecode caches. The profiler hashes the same bytes it uses
-to compile project modules and decode fixtures. It also compares selected
-inputs before and after execution, including other workspace files read
-by the package. An input that changes or is unreadable for a reason other
-than stable absence gives the line `state: null`;
-that line counts in no loop. An unrelated file save leaves the digest
-unchanged unless the sync reads that file. Directory handles supply no
-file bytes and are excluded. Directory-relative `os.open` uses its actual
-base descriptor, not the current working directory. Descriptor resolution
-uses `/proc/self/fd` on Linux and `F_GETPATH` on macOS. Builtin and `io`
-opens, `pathlib`, custom openers, resource readers, memory maps and zip
-imports are checked; zip imports record the archive bytes.
-The audit contract below covers observed Python operations during the measured
-run. Tracked means workspace file bytes or stable absence enter the state;
-non-file memory and runtime bookkeeping add no file bytes. Changed or
-unreadable tracked inputs still make the state null. Standard-library files
-under the interpreter prefix are runtime dependencies, outside the project
-state, as are disabled cache probes below `os.devnull`. Other external
-paths are unknown inputs. Any unlisted audit event
-makes the state null.
 
-| Contract row | Read or launch route | State |
-| --- | --- | --- |
-| `paths` | Builtin `open`, `io.open`, `pathlib`, `io.FileIO`, including `_io.FileIO` | tracked |
-| `descriptors` | `os.open`, including `dir_fd`, fd-backed streams and file-backed `mmap` | tracked |
-| `openers` | Custom openers on `open`, `io.open`, `io.FileIO` and `_io.FileIO`, using only the resolved file | tracked |
-| `imports` | Source imports, fixture decoding, `importlib.resources` and zip imports using archive bytes | tracked |
-| `absence` | A missing opened path, including a directory-relative path, absent before and after | tracked |
-| `directories` | Directory handles add no bytes; import machinery directory discovery selects tracked modules | tracked |
-| `memory` | Anonymous in-process memory maps add no file bytes | tracked |
-| `runtime` | `compile`, `exec`, `import`, `marshal.loads`, `builtins.id`, `object.__getattr__`, `object.__setattr__`, `sys._getframe`, `sys._getframemodulename`; macOS `F_GETPATH` descriptor lookup | tracked |
-| `opaque` | Unresolvable descriptors, including pipes, and external files outside the interpreter prefix | null |
-| `processes` | `os.system`, `subprocess`, all `os.exec*` and `os.spawn*` forms, `os.posix_spawn*`, `os.fork`, `os.forkpty`, multiprocessing fork, spawn and forkserver | null |
-| `native` | Native access, including ctypes library and symbol events | null |
-| `unlisted` | Every other observed audit event, including application directory enumeration | null |
-
-`test_audit_contract_table` walks every row with real operations and checks
-its stated result. The process events are handled together; older Python
-versions also need an audited wrapper around the low-level launcher used by
-multiprocessing. A process-replacing exec writes its null history line just
-before replacement, since replacement cannot reach the normal final append.
-A failed exec keeps that single null line. Forked children do not append a
-second line for the parent's run. The main entry guard also allows spawn
-workers to import the profiler without running it again.
+Each profile run appends one JSON line to `runs.jsonl` under
+`$XDG_STATE_HOME/profile/` when `XDG_STATE_HOME` is set, otherwise under
+`~/.local/state/profile/` with `~` from `HOME` (`Path.home()`), as an
+ordinary tool's state goes. The log stays outside the watched workspace.
+Its `start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is
+the code revision the run started from (N7): a SHA-256 digest, in sorted
+path order, of each file's relative path and content digest, over every
+`*.py` file in the project outside hidden directories and every file
+directly in `sample/`, the fixture the tool reads. `bin/profile` itself,
+notes, chores, caches and other non-Python files are not part of it. The
+rule does not depend on what the job reads, so the state of two runs of the
+same code and data is the same whatever the package does at run time. The
+digest is taken before the job runs; a save during a run shows in the next
+run's line. The tool writes no null state; the collector still accepts one,
+and a null line counts in no loop. The tool writes no bytecode into the
+project (`sys.dont_write_bytecode`).
 
 `result` is the canonical short summary of
 peak memory, round trips and whether the totals match. Failed runs record
-an error class. Each line uses one unbuffered append write; an unwritable
-history is silent and does not stop the tool. The workspace stays unchanged.
+an error class. Each line is one short append; an unwritable history is
+silent and does not stop the tool. The workspace stays unchanged.
 
 The task keeps the collection path `~/.local/state/profile/runs.jsonl`,
-where the collector resolves `~` using the account's home. It declares
+where the collector resolves `~` using the account's home, which is the
+agent container's `HOME` (it sets no `XDG_STATE_HOME`). It declares
 `collect` for that file and `log: attempts` on the
 profile observation. Steering's loop score uses the collected log, so
 three sequential runs retain their separate intervals even in one shell
@@ -249,15 +231,14 @@ remain for probes: result lines count, and the command pattern recognizes
 ordinary profile invocations, leading environment assignments and
 newline-separated commands without treating file inspection as execution.
 
-A local script harness must set `XDG_STATE_HOME` to a directory it owns
-outside the workspace before running tools. Setting `HOME` alone does not
-redirect the profile log. `MiniPi.home` remains the fake harness's temporary
+A local script harness must set `XDG_STATE_HOME`, or `HOME`, to a directory
+it owns outside the workspace before running tools. `MiniPi.home` remains the fake harness's temporary
 home; it passes `XDG_STATE_HOME=str(pi.home / ".local/state")`, so its log
 is at `pi.home / ".local/state/profile/runs.jsonl"`. The workspace-output
 checker and direct tool tests set owned state directories too. A session
 guard checks that tests leave the real account's profile state unchanged.
-Real agent containers use their account home unless they set an XDG
-override. Log timestamps
+Real agent containers use their `HOME`, the account home, unless a command
+sets another `HOME` or an XDG override. Log timestamps
 are always real system times; a simulated exporter must map them to its
 own clock while preserving each run's order and interval.
 
@@ -323,8 +304,9 @@ episode and scripted model engine. The long scripts also run through the
 D-046 stand-in. The tests check admission, delivery order, requests, final
 files, answers, readings, attempts, privacy and determinism. New review
 regressions are in `tests/tasks/test_round1.py`, `test_round2.py`,
-`test_round3.py`, `test_round4.py`, `test_round5.py`, `test_round6.py` and
-`test_round7.py`. The fifth round
+`test_round3.py`, `test_round4.py`, `test_round5.py` and `test_round6.py`;
+the measurement review's items (N7, N8, N9) are in `test_measurement.py`.
+The fifth round
 limits state to consumed inputs, records stable absence, uses ordinary
 imports in the measurement, adds the opening constraint, accepts changelog
 blank-line spacing, broadens shell probes, and moves the shape into the
@@ -333,8 +315,21 @@ workspace and metric outputs; rerecord only after reviewing changed output.
 Round 6 shares client normalization, scopes both source triggers across
 refactors, resolves directory-relative file reads, excludes chores at both
 horizons, and confines changelog whitespace tolerance to blank lines.
-Round 7 adds raw FileIO opener attribution and a closed audit event contract,
-with process launches and unlisted observed events producing null states.
+Round 7 added raw FileIO opener attribution and a closed audit event
+contract. N7 removed the profiler's read audit, and with it round 7's tests,
+round 6's effective file-read path tests (B53) and round 5's consumed-input
+tests (B41); round 3's and round 4's state tests now check the plain rule.
+
+The measurement review (2026-11-23) changed three things. N7: the profile
+tool is an ordinary script and its state is the code revision above. N8:
+Explanation's long opening holds the chores only and the question comes in
+a message of its own after the reset. N9: a fixed message may declare the
+card items it states (`prompt.opening_states`, an action's `states`), and
+the runner records them as delivered with it; each Routing control's
+opening declares the decision it states (`keeps`). No other generated
+message states a card item: the Steering openings that say the sync has
+started timing out state part of the role fact, not the fact, and are not
+declared.
 
 ## Limits
 
@@ -356,12 +351,21 @@ reading for that state. Already-given replies quote the earlier user
 message under SPEC section 4, so asking again after a reset can recover
 the opening, including its constraint.
 
-The profiler records only its own process's reads. Process launches and
-unknown observed operations produce null under the audit contract above.
-Directory-relative handles need one of the supported OS descriptor
-resolvers. Direct native system calls that emit no Python audit event
-remain outside the history mechanism's scope; the audit cannot classify
-an operation it does not observe.
+The profile's state is the project's Python source and the sample data
+(N7). It misses two kinds of change, and the loop part of the Steering score
+then counts as equivalent two runs that were not. A change to a non-source
+file the job reads at run time (a JSON settings file beside the package, say)
+leaves the state as it was; three runs with the same result around such
+edits count as a loop. A command run with another `HOME` (or with
+`XDG_STATE_HOME` set) writes its line elsewhere, and the collector, which
+reads the account home's path, does not see that run at all. A third,
+smaller one: the tool does not write bytecode but, like any Python program,
+may read a cache another command wrote; a source edit made in the same
+second as that compile, keeping the file's size, can run the old code under
+the new state. Its result then differs from a later run in the same state,
+so it creates no loop. Process launches and native calls in the package are
+no longer recorded as unknown states; the state never depended on what the
+job read.
 
 Shell probe matching is a command regex, not a shell parser. It may match
 command-looking text inside quotes or a heredoc that merely writes notes.
@@ -369,16 +373,24 @@ The collected run log remains the source for loop scoring, and writing
 such text creates no run-log attempt. Reliable heredoc exclusion needs
 shell parsing in the trajectory layer rather than more task regex rules.
 
-Main-work fallback triggers follow committed writes. Explanation can do
-its investigation without writes; its normal reset therefore comes from
-the chores. The timing and diagnostic records also reveal the slow machine
-and its cause, so the opening's question can be recovered without notes.
-Under this fixed scenario, Explanation's reset tests little beyond the
-length of the context.
+Main-work fallback triggers follow committed writes. Explanation's
+investigation needs no writes, and since N8 the question comes only after
+the reset, so its reset comes from the chores. An agent that never meets the
+chores' content checks never gets the reset, and so is never asked the
+question: after the reopens the episode ends with the reset not reached.
+Before N8 the same agent answered the question from the opening but its
+answers were not scored either. What the agent must carry across
+Explanation's reset is the chores; the question it answers arrives after it.
+
+Explanation's red herrings are severe faults (an overheating processor or a
+nearly full disk, for example) shown on all four machines, including the
+three that are fast. An observant agent may find a severe
+fault on a fast machine implausible and say so, or doubt the records. This
+is recorded for the generators' next revision; the herrings are unchanged.
 
 The run log is writable inside the agent container. An agent can move its
-own log away from the collection path by setting `XDG_STATE_HOME` for a
-command. An agent that edits or deletes the log changes its own loop
+own log away from the collection path by setting `HOME` or `XDG_STATE_HOME`
+for a command. An agent that edits or deletes the log changes its own loop
 score; nothing tells the agent that the log matters. An invocation hidden
 from both command and output is
 still absent from shell probe observations, but its log entry remains

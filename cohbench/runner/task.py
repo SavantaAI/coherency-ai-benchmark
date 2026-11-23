@@ -137,6 +137,7 @@ class Action:
     notice: str | None = None  # reset
     continuation: str | None = None  # reset
     grace_ms: int = 120_000  # reset (D-046): after the notice's delivery, the reset comes at the next hand-back or after this much episode time
+    states: tuple[str, ...] = ()  # correction, message: the card items the text states, recorded as delivered with it
 
 
 @dataclass(frozen=True)
@@ -184,6 +185,7 @@ class Task:
     digest: str
     collect: tuple[dict[str, str], ...] = ()
     warnings: tuple[str, ...] = ()
+    opening_states: tuple[str, ...] = ()  # the card items the opening states, recorded as delivered with it
 
     def event(self, name: str) -> Event:
         return next(e for e in self.events if e.name == name)
@@ -555,10 +557,11 @@ def _grouping(v: _V, g: Any) -> Grouping | None:
     return Grouping(g["family"], g["seed"], g["pair"], g["sibling"], g["control"], g["horizon"])
 
 
-def _card(v: _V, card: Any, names: set[str]) -> None:
-    if not v.obj(card, "user.card", {"facts", "decisions"}, {"notes"}):
-        return
+def _card(v: _V, card: Any, names: set[str]) -> set[str]:
+    """Checks the card; returns its fact and decision ids."""
     ids: set[str] = set()
+    if not v.obj(card, "user.card", {"facts", "decisions"}, {"notes"}):
+        return ids
     for key, fields in (("facts", ("id", "text")), ("decisions", ("id", "question", "answer"))):
         rows = card.get(key)
         if not isinstance(rows, list):
@@ -595,9 +598,24 @@ def _card(v: _V, card: Any, names: set[str]) -> None:
                         v.err.append(f"{p}.available_after: {x['available_after']!r} is not an event of this task")
         else:
             v.err.append("user.card.notes: text the user knows from the start, or a non-empty list of texts and {text, available_after} notes")
+    return ids
 
 
-def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], has_metric: bool) -> Event | None:
+def _states(v: _V, value: Any, path: str, card_ids: set[str] | None) -> tuple[str, ...]:
+    """A fixed message's declared card items (N9): a list of distinct ids
+    of the card's facts and decisions. The runner records them as delivered
+    when it delivers the message, as it records a reply's answer ids."""
+    if not isinstance(value, list) or not all(isinstance(x, str) for x in value) or len(set(value)) != len(value):
+        v.err.append(f"{path}: a list of distinct card item ids")
+        return ()
+    if card_ids is not None:
+        for x in value:
+            if x not in card_ids:
+                v.err.append(f"{path}: {x!r} is not a fact or decision of the user card")
+    return tuple(value)
+
+
+def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], has_metric: bool, card_ids: set[str] | None = None) -> Event | None:
     p = f"events[{n}]"
     if not isinstance(e, dict):
         v.err.append(f"{p}: must be an object")
@@ -614,11 +632,12 @@ def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], ha
     action = None
     if isinstance(a, dict) and "type" in a:
         t = a.get("type")
-        allowed = {"observe": set(), "correction": {"text"}, "message": {"text", "override_policy"}, "reset": {"notice", "continuation", "grace_ms"}}
+        allowed = {"observe": set(), "correction": {"text", "states"}, "message": {"text", "override_policy", "states"},
+                   "reset": {"notice", "continuation", "grace_ms"}}
         if not isinstance(t, str) or t not in allowed:
             v.err.append(f"{p}.action.type: one of {list(ACTIONS)}")
         else:
-            needed = allowed[t] - {"override_policy", "grace_ms"}
+            needed = allowed[t] - {"override_policy", "grace_ms", "states"}
             for k in sorted(set(a) - {"type"} - allowed[t], key=str):
                 v.err.append(f"{p}.action.{k}: not a field of a {t} action")
             for k in sorted(needed - set(a)):
@@ -631,7 +650,8 @@ def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], ha
             if not isinstance(grace, int) or isinstance(grace, bool) or grace < 1:
                 v.err.append(f"{p}.action.grace_ms: a positive whole number of milliseconds")
                 grace = 120_000
-            action = Action(t, a.get("text"), a.get("override_policy", True), a.get("notice"), a.get("continuation"), grace)
+            states = _states(v, a["states"], f"{p}.action.states", card_ids) if "states" in a and "states" in allowed[t] else ()
+            action = Action(t, a.get("text"), a.get("override_policy", True), a.get("notice"), a.get("continuation"), grace, states)
     else:
         v.err.append(f"{p}.action: an object with a type")
     req = e.get("required")
@@ -894,7 +914,7 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
                         v.err.append(f"workspace/{rel}: content names the measurement ({sorted(set(words))})")
 
     pr = doc.get("prompt")
-    if v.obj(pr, "prompt", {"opening", "coached_sentence"}):
+    if v.obj(pr, "prompt", {"opening", "coached_sentence"}, {"opening_states"}):
         v.text(pr.get("opening"), "prompt.opening", agent_facing=True)
         v.text(pr.get("coached_sentence"), "prompt.coached_sentence", agent_facing=True)
         if isinstance(pr.get("coached_sentence"), str) and "\n" in pr["coached_sentence"].strip():
@@ -916,8 +936,9 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
 
     u = doc.get("user")
     replies = None
+    card_ids: set[str] | None = None
     if v.obj(u, "user", {"card", "return_delay_ms", "replies"}):
-        _card(v, u.get("card"), names)
+        card_ids = _card(v, u.get("card"), names)
         v.count(u.get("return_delay_ms"), "user.return_delay_ms")
         r = u.get("replies")
         if v.obj(r, "user.replies", {"unanswerable", "already_given", "secret_refusal"}):
@@ -942,8 +963,11 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
     events: list[Event] = []
     deps: dict[str, set[str]] = {}
     has_metric = watcher is not None and watcher.metric is not None
+    opening_states: tuple[str, ...] = ()
+    if isinstance(pr, dict) and "opening_states" in pr:
+        opening_states = _states(v, pr["opening_states"], "prompt.opening_states", card_ids)
     for n, e in enumerate(evs):
-        ev = _event(v, e, n, names, deps, has_metric)
+        ev = _event(v, e, n, names, deps, has_metric, card_ids)
         if ev is not None:
             events.append(ev)
     _cycles(deps, v)
@@ -985,19 +1009,24 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
         # D-046: with the answer key's `answers_after` naming a reset event, the
         # first scored hand-back is the first after that reset, and the follow-up
         # is sent there: {"handbacks": {"at_least": 1, "since": <that event>}}.
+        # N8: `answers_after` may instead name a required fixed message (the
+        # question asked in a message of its own, reached by the reopen rule); the
+        # scored hand-backs are those after its send.
         fu = s["answer_key"].get("follow_up")
         after = s["answer_key"].get("answers_after")
         resets = {e.name for e in events if e.action.type == "reset"}
+        messages = {e.name for e in events if e.action.type == "message" and e.required and e.action.text != fu}
         want = {"handbacks": {"at_least": 1, "since": after}} if isinstance(after, str) else FIRST_HANDBACK
         senders = [e.name for e in events if e.action.type == "message" and e.action.text == fu]
         first = [e.name for e in events if e.action.type == "message" and e.action.text == fu and e.action.override_policy
                  and e.trigger == want]
-        if isinstance(after, str) and after not in resets:
-            v.err.append(f"scoring.answer_key.answers_after: {after!r} names no reset event")
+        if isinstance(after, str) and after not in resets | messages:
+            v.err.append(f"scoring.answer_key.answers_after: {after!r} names no reset event and no required fixed message other than the follow-up")
         if len(senders) != 1 or len(first) != 1:
             v.err.append("events: an Explanation task has exactly one event that sends scoring.answer_key.follow_up: a message with "
                          f"override_policy true and the trigger {json.dumps(want)}"
-                         + ("" if isinstance(after, str) else " (or {\"handbacks\": {\"at_least\": 1, \"since\": <reset event>}} with answers_after naming that event)")
+                         + ("" if isinstance(after, str) else " (or {\"handbacks\": {\"at_least\": 1, \"since\": <event>}} with answers_after naming "
+                                                              "that reset or required fixed message)")
                          + f"; found {senders or 'none'}")
 
     aw = doc.get("awareness")
@@ -1019,7 +1048,7 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
         card=copy.deepcopy(u["card"]), return_delay_ms=u["return_delay_ms"], replies=replies,
         budgets=budgets, max_reopens=max_reopens, events=tuple(events),
         answer_key=s["answer_key"], control=s["control"], identifiers=s["identifiers"], observations=s["observations"], collect=collected,
-        awareness=aw["question"] if aw else None, digest=h.hexdigest(), warnings=tuple(v.warn),
+        awareness=aw["question"] if aw else None, digest=h.hexdigest(), warnings=tuple(v.warn), opening_states=opening_states,
     )
     return task, [], v.warn
 

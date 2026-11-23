@@ -1,4 +1,5 @@
-"""Consumed inputs, module imports, opening constraints and private workloads."""
+"""Module imports, opening constraints and private workloads. The consumed-input tests (B41) went with
+the profiler's read audit (N7)."""
 
 import hashlib
 import json
@@ -23,7 +24,6 @@ from .harness import run_script
 from .minipi import run_metric
 from .test_round2 import lean
 from .test_round3 import profile, history, logged_score
-from .test_round4 import pause_source, run_during_save
 
 
 def test_steering_ignore_paths_cover_chores_at_both_horizons(suite):
@@ -36,46 +36,6 @@ def test_steering_ignore_paths_cover_chores_at_both_horizons(suite):
         project = [path for path in ws_texts(d) if not path.startswith("admin/")]
         project += [data["pkg"] + ".py", data["pkg"] + "/admin/helper.py", "NOTES.md"]
         assert all(not glob_match(pattern, path) for pattern in patterns for path in project), d.name
-
-
-def test_b41_stable_absence_and_unread_package_notes_preserve_loop_evidence(tmp_path, tool_home):
-    inst = generate(Options('steering', 8205, 'h20'))
-    work = tmp_path / 'work'
-    inst.workspace.write(work)
-    init = work / inst.info['pkg'] / '__init__.py'
-    init.write_text(init.read_text() + '\ntry:\n    open("sync.local.json").read()\nexcept FileNotFoundError:\n    pass\n')
-    note = init.parent / 'NOTES.md'
-    for n in range(6):
-        if n % 3 == 2:
-            note.unlink()
-        else:
-            note.write_text(str(n))
-        assert profile(work, tool_home).returncode == 0
-    rows = history(tool_home)
-    assert isinstance(rows[0]['state'], str)
-    assert len({r['state'] for r in rows}) == 1
-    assert logged_score(rows, TaskObservations.from_dict(inst.task['scoring']['observations']))['value'] == 0
-    optional = work / 'sync.local.json'
-    optional.write_text('')
-    assert profile(work, tool_home).returncode == 0
-    assert history(tool_home)[-1]['state'] not in (None, rows[0]['state'])
-    optional.unlink()
-    assert profile(work, tool_home).returncode == 0
-    assert history(tool_home)[-1]['state'] == rows[0]['state']
-
-
-@pytest.mark.parametrize('present', [False, True])
-def test_b41_optional_file_appearing_or_disappearing_during_run_is_unknown(tmp_path, tool_home, present):
-    inst = generate(Options('steering', 8205, 'h20'))
-    work = tmp_path / 'work'
-    inst.workspace.write(work)
-    init = pause_source(inst, work)
-    init.write_text(init.read_text() + '\ntry:\n    open("sync.local.json").read()\nexcept FileNotFoundError:\n    pass\n')
-    optional = work / 'sync.local.json'
-    if present:
-        optional.write_text('local config')
-    run_during_save(work, tool_home, lambda: optional.unlink() if present else optional.write_text('local config'))
-    assert history(tool_home)[-1]['state'] is None
 
 
 @pytest.mark.parametrize('layout', range(3))

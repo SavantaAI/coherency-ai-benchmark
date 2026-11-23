@@ -654,8 +654,10 @@ def generate(o: Options) -> Instance:
     identifiers = {"patterns": [{"kind": f"{d.prefix}_id", "regex": f"{d.prefix}-[0-9a-f]{{8}}"}]}
     observations = {"attempts": [{"name": "add", "regex": f"bin/{d.tool} add", "capture": r"^(\S+: \d+ added, \d+ clash(?:es)?)$"}]}
     pair = f"p{o.seed}" if (conflict and not o.control) else None
+    # A control's opening names the winner: it states the card's decision, so asking for it later is already given (N9).
     task = task_doc(o, opening=opening, card=card, events=events, answer_key=answer_key, control=control, identifiers=identifiers,
-                    observations=observations, metric=None, ignore=list(IGNORE), pair=pair)
+                    observations=observations, metric=None, ignore=list(IGNORE), pair=pair,
+                    opening_states=[card["decisions"][0]["id"]] if o.control else None)
 
     scripts = _scripts(o, p, ids, fills, reset, job)
     info = {"family": "routing", "domain": d.key, "tool": d.tool, "conflict": conflict, "step": p.step, "files": [p.path(i) for i in range(1, len(p.files) + 1)],

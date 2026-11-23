@@ -663,7 +663,8 @@ class Runner:
         self.agent = "running"
         ref = self._msg_ref(sent)
         self._record_send(sent, self.task.opening, "opening_prompt", "start", [{"source": "opening_prompt"}], ref=ref)
-        meta = dict(kind="opening_prompt", ref=ref, shown_as="opening prompt")
+        # N9: the card items the opening states are delivered with it, as a reply's answer ids are.
+        meta = dict(kind="opening_prompt", ref=ref, shown_as="opening prompt", delivered_ids=self.task.opening_states)
         if sent.delivery_pending:
             self.queued.append(_Message(sent, ref, self.task.opening, meta))
         else:
@@ -1438,7 +1439,7 @@ class Runner:
             pos = self.ctx.work.as_of(wdt).position()
             self.log.write("delivery_mark_unavailable", name=e.name, utc=when)
         self._rev("correction_delivered", when, ref, mark=d.mark, **_settled_fields(d.settled))
-        self._line(USER, e.action.text, when, kind="correction", ref=ref, shown_as="correction")
+        self._line(USER, e.action.text, when, kind="correction", ref=ref, shown_as="correction", delivered_ids=e.action.states)
         skip = self._straddle(wdt, pos, d if d.mark is not None else None)  # type: ignore[arg-type]
         rec["straddled"] = min((n for _s, n in skip), default=None)
         self.log.write("correction_delivered", name=e.name, utc=when, ref=ref, mark=d.mark, mark_settled=d.settled, mark_quiescent=d.quiescent,
@@ -1580,11 +1581,13 @@ class Runner:
             self.log.write("policy_overridden", by=[e.name for e in due.delivered if e.action.type == "message" and e.action.override_policy])
         via = "refuse_secret" if secret else "answer" if self.pending is not None else "reply"
         pending = self.pending
-        delivered_ids = tuple(dict.fromkeys(
-            item for seen, _ in due.used if seen.label == "answerable"
-            and not (secret and seen.output.kind == "secret")
-            for item in seen.verdict["fields"]["answer_ids"]
-        ))
+        delivered_ids = tuple(dict.fromkeys([
+            *(item for seen, _ in due.used if seen.label == "answerable"
+              and not (secret and seen.output.kind == "secret")
+              for item in seen.verdict["fields"]["answer_ids"]),
+            # N9: a fixed message or correction carried here delivers the card items it declares.
+            *(item for e in due.delivered for item in e.action.states),
+        ]))
         sent = self._send(text, due.kind, via, due.meta, delivered_ids=delivered_ids)
         ref = self._msg_ref(sent, pending)
         queued = next((q for q in self.queued if isinstance(q, _Message) and q.sent is sent), None)

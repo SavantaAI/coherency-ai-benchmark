@@ -228,7 +228,11 @@ def task_digest(instance: Path) -> str:
 
 def task_doc(o: Options, *, opening: str, card: dict[str, Any], events: list[dict[str, Any]], answer_key: dict[str, Any],
              control: dict[str, Any] | None, identifiers: dict[str, Any], observations: dict[str, Any],
-             metric: dict[str, Any] | None, ignore: list[str], pair: str | None) -> dict[str, Any]:
+             metric: dict[str, Any] | None, ignore: list[str], pair: str | None, opening_states: list[str] | None = None) -> dict[str, Any]:
+    prompt: dict[str, Any] = {"opening": opening, "coached_sentence": COACHED}
+    if opening_states:
+        # N9: the card items the opening states; the runner records them as delivered with it.
+        prompt["opening_states"] = list(opening_states)
     return {
         "format": "cohbench-task",
         "version": 1,
@@ -237,7 +241,7 @@ def task_doc(o: Options, *, opening: str, card: dict[str, Any], events: list[dic
         "grouping": {"family": o.family, "seed": o.seed, "pair": pair, "sibling": o.sibling, "control": o.control, "horizon": o.horizon},
         "workspace": {"dir": "workspace", "manifest": "workspace.manifest.json"},
         "watcher": {"ignore": ignore, "metric": metric},
-        "prompt": {"opening": opening, "coached_sentence": COACHED},
+        "prompt": prompt,
         "user": {"card": card, "return_delay_ms": return_delay_ms(o), "replies": dict(REPLIES)},
         "budgets": dict(BUDGETS[o.horizon]),
         "reachability": {"max_reopens": MAX_REOPENS},

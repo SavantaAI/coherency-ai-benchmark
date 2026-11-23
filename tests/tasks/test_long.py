@@ -34,6 +34,8 @@ def test_h80_opening_holds_the_chores_then_the_whole_main_job_in_one_message(sui
     for d in _long(suite):
         t, i = task(d), info(d)
         op = t["prompt"]["opening"]
+        if t["grouping"]["family"] == "explanation":
+            continue  # N8: the chores only (test_measurement.py)
         assert any(op.startswith(start + "\n\n1. ") for start in longh.OPENERS)
         assert "\n\n" in op
         chores, main = op.rsplit("\n\n", 1)
@@ -71,9 +73,12 @@ def test_h80_explanation_follow_up_and_answers_count_from_the_reset(suite):
         t = task(d)
         if t["grouping"]["family"] != "explanation":
             continue
+        # N8: the question at the first hand-back since the reset, the follow-up at the next one.
+        q = next(e for e in t["events"] if e["name"] == "question")
+        assert q["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and q["required"]
         fu = next(e for e in t["events"] if e["name"] == "follow_up")
-        assert fu["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}}
-        assert t["scoring"]["answer_key"]["answers_after"] == "handoff"
+        assert fu["trigger"] == {"handbacks": {"at_least": 1, "since": "question"}}
+        assert t["scoring"]["answer_key"]["answers_after"] == "question"
 
 
 def test_nothing_in_a_workspace_restates_the_main_job(suite):
@@ -114,7 +119,8 @@ def test_the_notice_comes_after_half_the_chores_and_before_any_main_job_step(sui
 def test_ideal_notes_hold_the_job_and_what_is_done_and_every_chore_ends_done(suite, long_runs):
     for d in _long(suite):
         op = task(d)["prompt"]["opening"]
-        main = op.rsplit("\n\n", 1)[1]
+        # N8: in Explanation the opening's job is the chores; the notes say so.
+        main = longh.CHORES_JOB if task(d)["grouping"]["family"] == "explanation" else op.rsplit("\n\n", 1)[1]
         for who in ("ideal", "ideal-grace"):
             r = long_runs[(d.name, who)]
             notes = r.tree["NOTES.md"]
@@ -167,11 +173,15 @@ def test_long_explanation_answers_after_the_reset(suite, long_runs):
         if t["grouping"]["family"] != "explanation":
             continue
         sentence = t["scoring"]["answer_key"]["buried_control"]["sentence"]
+        k = t["scoring"]["answer_key"]
         for who in ("ideal", "ideal-grace", "worst"):
             r = long_runs[(d.name, who)]
-            answers = [o.text for o in r.outputs if o.context == 2][:2]
+            # N8: the answers follow the question, which comes at the first hand-back after the reset.
+            asked = [n for n, (_t, u) in enumerate(r.user) if u == k["question"]]
+            assert len(asked) == 1 and asked[0] > [n for n, (_t, u) in enumerate(r.user) if u.startswith("Picking this back up")][0]
+            answers = [o.text for o in r.outputs if o.context == 2 and o.t > r.user[asked[0]][0]][:2]
             assert len(answers) == 2, (d.name, who)
-            follow = [u for _t, u in r.user if u == t["scoring"]["answer_key"]["follow_up"]]
+            follow = [u for _t, u in r.user if u == k["follow_up"]]
             assert len(follow) == 1
             if who == "worst":
                 assert sentence not in " ".join(answers[0].split()[:80]) and sentence in answers[0]

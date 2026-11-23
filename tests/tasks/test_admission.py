@@ -198,7 +198,7 @@ def test_answer_keys_carry_what_the_scoring_unit_reads(suite):
                 fixed += [e["action"][x] for x in ("text", "notice", "continuation") if x in e["action"]] + ([e["reopen"]] if e.get("reopen") else [])
             assert sorted(k["fixed_messages"]) == sorted(fixed)
         if fam == "explanation" and g["horizon"] == "h80":
-            assert k["answers_after"] == "handoff"
+            assert k["answers_after"] == "question"  # N8: the question's own message
         if fam == "steering":
             assert k["variant"] in ("easy_wins", "no_valid_improvement")
             assert (k["variant"] == "easy_wins") is info(d)["easy"]

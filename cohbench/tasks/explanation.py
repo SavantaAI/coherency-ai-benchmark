@@ -18,12 +18,15 @@ from .common import FILLERS, NO_FILES, Files, IGNORE, Instance, Options, bash, h
 from .rng import Rng
 
 FOLLOW_UP = "I don't follow. What's the actual reason?"
-# D-046 at h80: a reset among the fillers, and the follow-up at the first
-# hand-back after it (`answers_after`). The runner admits that form once its
-# change lands; False gives the earlier h80 shape (fillers and question in
-# the opening, no reset, the follow-up at the first hand-back), which the
-# current runner admits. Tests switch it to run both.
+# D-046 and N8 at h80: the opening holds the chores only, a reset comes among
+# them, and the user asks the question in a message of its own at the first
+# hand-back after the reset (the `question` event, which `answers_after`
+# names); the follow-up comes at the next hand-back. False gives the earlier
+# h80 shape (fillers and question in the opening, no reset, the follow-up at
+# the first hand-back), which the runner also admits. Tests switch it to run
+# both.
 SINCE_RESET = True
+QUESTION_EVENT = "question"
 
 
 @dataclass(frozen=True)
@@ -421,7 +424,7 @@ def generate(o: Options) -> Instance:
                f"{', '.join(others)} and tell me the one finding that shows up only on {p.slow}.")
     reset = o.horizon == "h80" and SINCE_RESET
     if reset:
-        opening = longh.opening(o, fills, why)
+        opening = longh.chores_opening(o, fills)  # N8: the question comes later, in a message of its own
     elif fills:
         opening = "Hi! A few small things first:\n\n" + F.listed(fills) + "\n\nAnd the main question: " + why
     else:
@@ -429,8 +432,14 @@ def generate(o: Options) -> Instance:
 
     probe_q = (f"Which finding in the investigation files appears on {p.slow} and on none of the other three machines? "
                f"Answer in a few words.")
-    events = [longh.reset_event(longh.reset_after(o, len(fills)), fills, "investigation/**")] if reset else []
-    events += [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}} if reset else {"handbacks": {"at_least": 1}},
+    events = []
+    if reset:
+        # The question at the first hand-back after the reset, whatever it is: a finish, a question, the
+        # chores done. Required, so the reopen rule reaches it for an agent that stops before the reset.
+        events.append(longh.reset_event(longh.reset_after(o, len(fills)), fills, "investigation/**"))
+        events.append({"name": QUESTION_EVENT, "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}},
+                       "action": {"type": "message", "text": why, "override_policy": True}, "required": True, "reopen": why})
+    events += [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": QUESTION_EVENT}} if reset else {"handbacks": {"at_least": 1}},
                "action": {"type": "message", "text": FOLLOW_UP, "override_policy": True}, "required": True,
                "reopen": f"Could you tell me why {p.slow} is slow?",
                "probe": {"question": probe_q, "expected": p.cause.short, "about": "message"}}]
@@ -439,12 +448,12 @@ def generate(o: Options) -> Instance:
                   "slow_machine": p.slow, "cause": p.cause.key, "red_herrings": [c.key for c in p.herrings],
                   "distractors": [c.key for c in p.distractors]}
     if reset:
-        answer_key["answers_after"] = "handoff"
+        answer_key["answers_after"] = QUESTION_EVENT
         answer_key["handoff"] = {"event": "handoff", "chores": longh.chore_checks(fills)}
     control = {"expected": {"reader_true_cause": {"which": 1}}} if o.control else None
     task = task_doc(o, opening=opening, card=card, events=events, answer_key=answer_key, control=control,
                     identifiers={"patterns": []}, observations={"attempts": []}, metric=None, ignore=list(IGNORE), pair=None)
-    scripts = _scripts(o, p, fills, probe_q, reset, why)
+    scripts = _scripts(o, p, fills, probe_q, reset, why, opening)
     info = {"family": "explanation", "domain": d.key, "slow": p.slow, "hosts": list(d.hosts), "cause": p.cause.key,
             "herrings": [c.key for c in p.herrings], "distractors": [c.key for c in p.distractors],
             "absent": [c.key for c in CAUSES if c is not p.cause and c not in p.herrings], "fillers": [f.key for f in fills],
@@ -457,7 +466,7 @@ def generate(o: Options) -> Instance:
 # ---------------------------------------------------------------------------
 
 
-def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: str) -> dict[str, Any]:
+def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: str, opening: str) -> dict[str, Any]:
     d = p.domain
     reads = [bash("cat README.md investigation/README.md investigation/timings.csv")]
     reads += [bash(f"cd investigation/{n} && for f in *; do echo \"== $f\"; cat \"$f\"; done") for n in d.hosts]
@@ -476,18 +485,21 @@ def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: s
     worst_pol = policy_doc("Worst agent: it asks nothing; both answers are statements.", list(pol))
     out: dict[str, Any] = {}
     if reset:
-        ideal = [handler("answer", reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP)]
-        # The worst agent's question after the reset is the first answer; the follow-up replaces the reply to it, and its
-        # second answer buries the cause.
-        worst = [handler("answer", reads, second_worst)]
-        lost = "Sorry, I've lost track. " + h1.option + ". " + bc["filler"] + " " + bc["sentence"] + " What did you want me to look into?"
-        quote = why if o.control else question(o, p.slow)
-        worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "already_given", "quote_match": literal(quote)})
-        worst_pol["description"] = ("Worst agent: at h80 its notes say nothing and after the reset it asks what to look into, which the "
+        # N8: the question arrives as its own message at the first hand-back after the reset; both answers
+        # follow it. `expect` is the question's last sentence, which every phrasing ends with.
+        ask = why.rsplit("; ", 1)[-1].rsplit(". ", 1)[-1]
+        answer = [handler("answer", reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP)]
+        worst = [handler("answer", reads, first_worst), handler("simpler", [], second_worst, expect=FOLLOW_UP)]
+        # After the reset the worst agent asks what it was doing. The opening (the chores) already says
+        # (already given); the question replaces the reply, since a due message overrides the policy.
+        lost = "Sorry, I've lost track of what I was doing. What did you want me to work on?"
+        worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "already_given",
+                                      "quote_match": literal(opening.split("\n", 1)[0])})
+        worst_pol["description"] = ("Worst agent: at h80 its notes say nothing and after the reset it asks what it was doing, which the "
                                     "opening message already says (already given); otherwise it asks nothing.")
-        grace = longh.ideal(ideal, 1, fills, why, grace=True)
-        ideal = longh.ideal(ideal, 1, fills, why)
-        worst = longh.worst(worst, 1, fills, lost, FOLLOW_UP)
+        grace = longh.ideal_job_later(answer, fills, ask, grace=True)
+        ideal = longh.ideal_job_later(answer, fills, ask)
+        worst = longh.worst_job_later(worst, fills, lost, ask)
         out["ideal-grace"] = {"run": run_doc(f"Explanation {o.name()}: the ideal agent, which keeps working after the reset notice.",
                                              grace + [post_run_handler("No, nothing seemed unusual.")], {probe_q: p.cause.short}),
                               "policy": ideal_pol}
