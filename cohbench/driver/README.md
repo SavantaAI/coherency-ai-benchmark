@@ -401,7 +401,13 @@ profile.
   ended. T3 keeps the request pending after its run ended (observed on
   2026-11-23). A run that has ended is reported as ended: `wait` returns
   `finished` when the agent stops, whatever such requests remain, and the
-  runner's reply is an ordinary user message at that hand-back. What became of the
+  runner's reply is an ordinary user message at that hand-back. Checked
+  live on 2026-11-23 (`gpt-6-sol`, low effort, 3 model calls): the agent
+  asked through `request_user_input_async` and stopped, `wait` returned
+  `finished` with the question as an output and no request, T3 accepted
+  the ordinary reply on the ended run's thread, and Codex's next request
+  carried it as a plain user message after the tool's `{"accepted":true}`;
+  the agent answered from it. What became of the
   request is recorded in the trajectory's manifest only. A question that
   blocks its run is a hand-back while the run lives, as before.
 
