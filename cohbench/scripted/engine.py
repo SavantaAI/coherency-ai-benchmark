@@ -331,6 +331,9 @@ class Episode:
             # The state before each reply was decided, for replies a client
             # may drop (the Codex front): msg_id -> snapshot (`_mutable`).
             self._before: dict[str, dict] = {}
+            # Opaque call ids on a front's wire -> the engine's own (the Codex
+            # front, R2-V1): kept, exported and imported with the episode.
+            self.wire_ids: dict[str, str] = {}
 
     def load(self, script: Script) -> None:
         with self.lock:
@@ -615,7 +618,8 @@ class Episode:
                                    f"identical to one earlier resume ({prior[0]})")
             later = [n for n in self.nodes.values() if n.conv == base.conv and n.created > base.created]
             newest = max(self.nodes.values(), key=lambda n: n.created)
-            if (getattr(req, "dropped_reply_ok", False) and len(later) == 1 and later[0].stop_reason == "tool_use"
+            # A tool-call reply or a final one (R2-B8): Codex drops either.
+            if (getattr(req, "dropped_reply_ok", False) and len(later) == 1
                     and later[0] is newest and later[0].msg_id in self._before):
                 # Codex drops a reply it was receiving when a steer arrives
                 # and asks again with the steer (cohbench/scripted/codex.py).
@@ -1368,6 +1372,7 @@ class Episode:
                 "announcements": self.announcements,
                 "announced": (next(i for i, a in enumerate(self.announcements) if a is self.announced)
                               if self.announced is not None else None),
+                "wire_ids": self.wire_ids,
             })
 
     def import_state(self, doc: Any, next_script: Any = None) -> dict:
@@ -1701,6 +1706,7 @@ def _restore(doc: Any) -> dict:
         "errors": [_obj(e, "errors") for e in _list(doc["errors"], "errors")],
         "prefix_cache": {k: _int(v, "prefix_cache") for k, v in _obj(doc["prefix_cache"], "prefix_cache").items()},
         "announcements": announcements, "announced": announcements[a] if a is not None else None,
+        "wire_ids": {str(k): str(v) for k, v in _obj(doc.get("wire_ids") or {}, "wire_ids").items()},
     }
     return {"script": script, "next_script": nxt, "next_offset": offset, "next_active": next_active, "fields": fields}
 

@@ -21,6 +21,7 @@ import json
 import math
 import os
 import re
+import secrets
 import socket
 import sys
 import tempfile
@@ -261,7 +262,7 @@ class App:
                 if path == codex.PATH:
                     record["front"] = "codex"
                     try:
-                        raw = codex.to_messages(raw, lookup=self.episode.tool_call)
+                        raw = codex.to_messages(raw, lookup=self.episode.tool_call, ids=self.episode.wire_ids)
                     except codex.FrontError as e:
                         raise ApiError(400, "invalid_request_error", str(e)) from None
                     except (codex.Pending, codex.NothingNew) as e:
@@ -330,7 +331,7 @@ class App:
         from .wire import Usage
 
         h._head(200, [("Transfer-Encoding", "chunked"), ("x-request-id", rid)])
-        for name, data in codex.events(model, "resp_" + ids.request_id().encode().hex(), items, Usage(1, 0, 0, 1)):
+        for name, data in codex.events(model, "resp_" + secrets.token_hex(24), items, Usage(1, 0, 0, 1)):
             chunk = codex.encode(name, data)
             h.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
             h.wfile.flush()
@@ -343,7 +344,7 @@ class App:
         if o.delay > 0:
             time.sleep(o.delay)
         h._head(200, [("Transfer-Encoding", "chunked"), ("x-request-id", rid)])
-        for name, data in codex.events(o.model, "resp_" + o.msg_id.encode().hex(), codex.output_items(o.blocks), o.usage):
+        for name, data in codex.events(o.model, "resp_" + secrets.token_hex(24), codex.output_items(o.blocks, self.episode.wire_ids), o.usage):
             chunk = codex.encode(name, data)
             h.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
             h.wfile.flush()

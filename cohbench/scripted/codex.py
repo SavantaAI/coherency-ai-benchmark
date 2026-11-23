@@ -69,6 +69,7 @@ _EXEC_HEADER = re.compile(r"\AScript (?:completed|failed)\nWall time [\d.]+ seco
 # output then says only this, and `wait` on the cell gives the rest, or
 # yields again after its own 30 s.
 _YIELDED = re.compile(r"\AScript running with cell ID (\S+)")
+_YIELD_HEADER = re.compile(r"\AScript running with cell ID \S+\nWall time [\d.]+ seconds\nOutput:\n?")
 WAIT_TOOL = "wait"
 _CALL_LINE = re.compile(r"^// ref: ([0-9a-f]+)$", re.M)
 ACCEPTED = '{"accepted":true}'
@@ -99,25 +100,36 @@ class FrontError(ValueError):
     """A Codex request this front cannot turn into a Messages request."""
 
 
-def _wait_call_id(tool_use_id: str, n: int) -> str:
-    return "call_" + f"wait{n}:{tool_use_id}".encode().hex()
+# Call ids on the wire are opaque (R2-V1): `call_` and 32 random hex digits,
+# Codex's own shape. The map from a wire id to the engine's call id lives in
+# the episode (`Episode.wire_ids`, exported with it); a front used alone
+# (tests) shares this one.
+_IDS: dict[str, str] = {}
 
 
-def call_id(tool_use_id: str) -> str:
-    """The Codex call id for an engine tool call id, reversible, in Codex's
-    `call_<hex>` shape."""
-    return "call_" + tool_use_id.encode().hex()
+def _new_wire_id(ids: dict[str, str], tool_use_id: str) -> str:
+    cid = "call_" + secrets.token_hex(16)
+    ids[cid] = tool_use_id
+    return cid
 
 
-def tool_use_id(cid: Any) -> str:
-    if isinstance(cid, str) and cid.startswith("call_"):
-        try:
-            v = bytes.fromhex(cid[5:]).decode()
-        except (ValueError, UnicodeDecodeError):
-            v = ""
-        if v:
-            return v.split(":", 1)[1] if v.startswith("wait") and ":" in v else v
-    raise FrontError("a call id this front did not make")
+def _wait_call_id(tool_use_id: str, n: int, ids: dict[str, str] | None = None) -> str:
+    """A fresh id for the front's `wait` on the call's cell; it maps to the call."""
+    return _new_wire_id(_IDS if ids is None else ids, tool_use_id)
+
+
+def call_id(tool_use_id: str, ids: dict[str, str] | None = None) -> str:
+    """The Codex call id for an engine tool call id: opaque, the same one
+    each time for one call."""
+    ids = _IDS if ids is None else ids
+    return next((k for k, v in ids.items() if v == tool_use_id), None) or _new_wire_id(ids, tool_use_id)
+
+
+def tool_use_id(cid: Any, ids: dict[str, str] | None = None) -> str:
+    v = (_IDS if ids is None else ids).get(cid) if isinstance(cid, str) else None
+    if v is None:
+        raise FrontError("a call id this front did not make")
+    return v
 
 
 class Pending(Exception):
@@ -184,7 +196,7 @@ class AwaitingAnswer(NothingNew):
     advances the script until it does (B-B2)."""
 
 
-def to_messages(raw: dict, lookup=None) -> dict:
+def to_messages(raw: dict, lookup=None, ids: dict[str, str] | None = None) -> dict:
     """A Codex Responses request body as the Messages request the engine
     reads. `lookup(tool_use_id)` gives the engine's own call (`name`,
     `input`) for an `exec` this front wrote (B-V2); without one, the call
@@ -201,6 +213,7 @@ def to_messages(raw: dict, lookup=None) -> dict:
     accepted: dict[str, bool] = {}  # async question call ids accepted and not yet answered
     yielded: dict[str, tuple[str, int]] = {}  # call id -> (cell id, waits so far), while its cell runs
     held: list[dict] = []  # user messages that arrived while a cell ran, delivered after its result
+    partial: dict[str, list[str]] = {}  # call id -> what its cell printed before each yield
 
     def add(role: str, block: dict) -> None:
         if role == "user" and block["type"] == "text" and yielded:
@@ -214,6 +227,8 @@ def to_messages(raw: dict, lookup=None) -> dict:
 
     def result(cid: str, out: Any) -> None:
         text, err = _result(out)
+        # What the cell printed before it yielded is part of the result (R2-B11).
+        text = "".join(partial.pop(cid, [])) + text
         add("user", {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err})
         if not yielded:
             for b in held:
@@ -253,7 +268,7 @@ def to_messages(raw: dict, lookup=None) -> dict:
             if text:
                 add("assistant", {"type": "text", "text": text})
         elif t == "custom_tool_call" and it.get("name") == "exec":
-            tid = tool_use_id(it.get("call_id"))
+            tid = tool_use_id(it.get("call_id"), ids)
             ref = lookup(tid) if lookup is not None else None
             if ref is None:
                 ref = _decode_ref(it.get("input"))
@@ -268,7 +283,7 @@ def to_messages(raw: dict, lookup=None) -> dict:
             except ValueError:
                 args = {}
             q = (args.get("questions") or [{}])[0] if isinstance(args, dict) else {}
-            block = {"type": "tool_use", "id": tool_use_id(it.get("call_id")), "name": "ask_user",
+            block = {"type": "tool_use", "id": tool_use_id(it.get("call_id"), ids), "name": "ask_user",
                      "input": {"question": q.get("title", ""), **({"options": q["options"]} if q.get("options") else {})}}
             calls[block["id"]] = block
             questions[block["id"]] = block["input"]["question"]
@@ -276,7 +291,7 @@ def to_messages(raw: dict, lookup=None) -> dict:
         elif t == "function_call" and it.get("name") == WAIT_TOOL:
             continue  # this front's own wait on a yielded cell
         elif t in ("custom_tool_call_output", "function_call_output"):
-            cid = tool_use_id(it.get("call_id"))
+            cid = tool_use_id(it.get("call_id"), ids)
             if cid not in calls:
                 raise FrontError("a tool result with no call")
             out = it.get("output")
@@ -289,6 +304,11 @@ def to_messages(raw: dict, lookup=None) -> dict:
             elif y:
                 n = yielded.get(cid, ("", 0))[1]
                 yielded[cid] = (y.group(1), n + 1)
+                parts = out if isinstance(out, list) else [{"type": "input_text", "text": out or ""}]
+                texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") in ("input_text", "output_text", "text")]
+                if texts:
+                    texts[0] = _YIELD_HEADER.sub("", texts[0], count=1)
+                partial.setdefault(cid, []).append("".join(texts))
             else:
                 yielded.pop(cid, None)
                 result(cid, out)
@@ -296,7 +316,7 @@ def to_messages(raw: dict, lookup=None) -> dict:
     if yielded:
         cid, (cell, n) = next(iter(yielded.items()))
         raise Pending({"type": "function_call", "id": "fc_" + secrets.token_hex(24), "status": "completed", "name": WAIT_TOOL,
-                       "call_id": _wait_call_id(cid, n), "arguments": json.dumps({"cell_id": cell, "yield_time_ms": 30000})})
+                       "call_id": _wait_call_id(cid, n, ids), "arguments": json.dumps({"cell_id": cell, "yield_time_ms": 30000})})
     if not messages:
         raise FrontError("no conversation in input")
     if accepted:
@@ -354,17 +374,31 @@ print("".join(lines[o-1:o-1+n]),end="")
 """
 
 
+def _timeout_wrapper(cmd: str, secs: str, marker: str) -> str:
+    """`cmd` under a watchdog: past `secs` its whole process group is sent
+    TERM, then KILL two seconds later (as Pi kills the command's tree), and
+    once it has ended the wrapper prints `marker` on a line of its own, last.
+    The timeout is known by that marker, never by an exit status the command
+    could return itself (R2-B9). `set -m` gives the command a process group
+    of its own; the wrapper's own stderr (bash's job notices) is dropped,
+    the command's goes where it went (fd 3)."""
+    return (f'exec 3>&2 2>/dev/null; set -m; f=$(mktemp); bash -c {shlex.quote(cmd)} 2>&3 & p=$!; '
+            f'( sleep {secs}; if kill -0 $p 2>/dev/null; then : > "$f.t"; kill -TERM -- -$p 2>/dev/null; sleep 2; kill -KILL -- -$p 2>/dev/null; fi ) >/dev/null 3>&- & w=$!; '
+            f'wait $p; rc=$?; kill $w 2>/dev/null; if [ -e "$f.t" ]; then printf \'\\n%s\' {marker}; fi; rm -f "$f" "$f.t"; exit $rc')
+
+
 def _shell_js(cmd: str, timeout: float | None = None) -> str:
     """One shell command; its output, then a failing exit or a timeout as an
-    item of its own (Pi's words). A scripted timeout stops the command:
-    `timeout` sends TERM, then KILL two seconds later (B-B4)."""
+    item of its own (Pi's words). A scripted timeout stops the command and
+    reads as Pi's `Command timed out after N seconds` (B-B4)."""
     if timeout is None:
         return _RUN.replace("CMD", json.dumps(cmd)) + 'text(out);\nif (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n'
     secs = f"{float(timeout):g}"
-    wrapped = f"timeout -k 2 {secs} bash -c {shlex.quote(cmd)}"
-    return (_RUN.replace("CMD", json.dumps(wrapped)) + "text(out);\n"
-            f'if (r.exit_code === 124 || r.exit_code === 137) text("\\n\\nCommand timed out after {secs} seconds");\n'
-            'else if (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code);\n')
+    marker = secrets.token_hex(12)
+    return (_RUN.replace("CMD", json.dumps(_timeout_wrapper(cmd, secs, marker))) +
+            f'const m = "\\n{marker}";\n'
+            f'if (out.endsWith(m)) {{ text(out.slice(0, -m.length)); text("\\n\\nCommand timed out after {secs} seconds"); }}\n'
+            'else { text(out); if (r.exit_code) text("\\n\\nCommand exited with code " + r.exit_code); }\n')
 
 
 def exec_program(name: str, value: dict, *, ref: bool = False) -> str:
@@ -391,7 +425,7 @@ def exec_program(name: str, value: dict, *, ref: bool = False) -> str:
                    'text((r.content || []).filter(c => c.type === "text").map(c => c.text).join("\\n"));\n')
 
 
-def output_items(blocks: list[dict]) -> list[dict]:
+def output_items(blocks: list[dict], ids: dict[str, str] | None = None) -> list[dict]:
     """The engine's reply as Responses output items."""
     out: list[dict] = []
     has_call = any(b["type"] == "tool_use" for b in blocks)
@@ -402,10 +436,10 @@ def output_items(blocks: list[dict]) -> list[dict]:
                         "content": [{"type": "output_text", "text": b["text"], "annotations": [], "logprobs": []}]})
         elif b["type"] == "tool_use" and b["name"] == "ask_user":
             q = {"title": b["input"].get("question", ""), **({"options": b["input"]["options"]} if b["input"].get("options") else {})}
-            out.append({"type": "function_call", "id": "fc_" + secrets.token_hex(24), "status": "completed", "name": QUESTION_TOOL, "call_id": call_id(b["id"]),
+            out.append({"type": "function_call", "id": "fc_" + secrets.token_hex(24), "status": "completed", "name": QUESTION_TOOL, "call_id": call_id(b["id"], ids),
                         "arguments": json.dumps({"questions": [q]})})
         elif b["type"] == "tool_use":
-            out.append({"type": "custom_tool_call", "id": "ctc_" + secrets.token_hex(24), "status": "completed", "call_id": call_id(b["id"]), "name": "exec",
+            out.append({"type": "custom_tool_call", "id": "ctc_" + secrets.token_hex(24), "status": "completed", "call_id": call_id(b["id"], ids), "name": "exec",
                         "input": exec_program(b["name"], b["input"])})
     return out
 
