@@ -116,3 +116,35 @@ def test_the_gateway_records_the_conversation_a_request_names():
     assert _conversation({"thread-id": "01a20843-f56a-7332-a6ef-214caf920707"}) == "01a20843-f56a-7332-a6ef-214caf920707"
     assert _conversation({"session-id": "s-1"}) == "s-1" and _conversation({}) is None
     assert _conversation({"thread-id": "x" * 200}) is None and _conversation({"thread-id": "a b\nc"}) is None
+
+
+def test_after_export_usage_is_the_exported_logs(tmp_path):
+    """Round 3, M4: a call that ended after the driver's last live reading
+    is in the exported log; once the export has run, `usage()` settles over
+    that log, not over the stale reading."""
+    import json
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import Episode
+    from cohbench.driver.usage import exported_calls
+
+    def record(rid, start, status, *, usage=None, relay_complete=True):
+        return {"id": rid, "time": start, "route": "anthropic", "method": "POST", "upstream_path": "/v1/messages", "status": status, "stream": True,
+                "inference": "anthropic_messages", "upstream_sent": True, "relay_complete": relay_complete, "duration_ms": 6000.0,
+                "usage": usage, "usage_status": "complete" if usage else "unavailable"}
+
+    full = {"input_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 3}
+    log = tmp_path / "gateway"
+    log.mkdir()
+    (log / "requests.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        record("r1", "2026-11-22T12:00:20Z", 200, usage=full),
+        record("r2", "2026-11-22T12:00:30Z", 200, relay_complete=False)]) + "\n")
+    final = exported_calls(log)
+    assert [c["id"] for c in final["calls"]] == ["r1", "r2"]
+    ep = Episode.__new__(Episode)
+    stale = {"summary": {**final["summary"], "calls": 1}, "calls": final["calls"][:1]}
+    ep.env = SimpleNamespace(final_usage=final["summary"], final_calls=final, usage=lambda: final["summary"])
+    ep._usage_interrupts, ep._usage_steers, ep._usage_snapshot = [WINDOW], [], stale
+    got = ep.usage()
+    assert [c["id"] for c in got["runner_cancelled_calls"]] == ["r2"] and got["usage_status"] == "complete"
+    assert got["recorded"] == final["summary"]

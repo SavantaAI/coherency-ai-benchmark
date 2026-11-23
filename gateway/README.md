@@ -271,11 +271,13 @@ A response with no `Content-Type` to a request whose `Accept` names
 `text/event-stream` is relayed and parsed as an event stream: the ChatGPT
 backend sends Codex its events that way.
 
-A client that closes its connection after the provider's terminal event
-reached it (Codex does, without reading the end of the HTTP stream) had the
-whole response: the log line has `client_closed_after_terminal: true`, usage
+On a subscription route, a client that closes its connection after the
+provider's terminal event reached it (Codex does, without reading the end of
+the HTTP stream) had the whole response: the log line has `client_closed_after_terminal: true`, usage
 is `complete`, and the summary counts the call as `ok`. Its stored response
 body is still the `[not stored]` marker, because the transfer did not end.
+On an API key route such a call is decided as any client that left before
+the end: outcome unknown and usage not complete (round 3, M6).
 
 A stream whose events end in a bare CR waits for the next byte before the
 event is sent, because the CR may be the first half of a CRLF; at the end of

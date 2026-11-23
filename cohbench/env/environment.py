@@ -189,6 +189,7 @@ class Environment:
         self._lock = threading.Lock()
         self.on_closed: list[Callable[["Environment"], None]] = []
         self.final_usage: dict[str, Any] | None = None
+        self.final_calls: dict[str, Any] | None = None  # gateway.summary.calls over the exported log
 
     # ----- clocks and usage --------------------------------------------------------
 

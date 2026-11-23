@@ -151,6 +151,21 @@ def episode(records: Iterable[dict]) -> dict:
     return out
 
 
+def calls(records: Iterable[dict]) -> dict:
+    """The episode totals and one row per call, with what settling a call
+    the client cut needs (`closed_by`, `closed_at`, `conversation`). The
+    driver reads this from the running gateway and, after export, from the
+    exported log, so both readings agree."""
+    records = list(records)
+    rows = []
+    for record in records:
+        one = summarize([record])
+        if one:
+            rows.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"),
+                         "conversation": record.get("conversation"), **one[0]})
+    return {"summary": episode(records), "calls": rows}
+
+
 def read_log(path: str | Path) -> list[dict]:
     out = []
     with open(path, encoding="utf-8") as fh:

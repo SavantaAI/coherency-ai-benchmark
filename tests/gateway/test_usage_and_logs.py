@@ -325,3 +325,42 @@ def test_bodies_not_stored_by_default(gateway, upstream):
 def test_redactor_walks_structures():
     redactor = Redactor(["SECRETKEY123"])
     assert redactor.walk({"a": ["xSECRETKEY123y", {"SECRETKEY123": 1}]}) == {"a": ["x[REDACTED]y", {"[REDACTED]": 1}]}
+
+
+def test_on_an_api_key_route_a_client_leaving_after_message_stop_is_as_on_main(gateway, upstream):
+    """Round 3, M6: `main` wins for Pi. A Messages stream whose usage and
+    `message_stop` reached the client, which then left before the HTTP
+    stream ended, keeps an unknown outcome and incomplete usage; only a
+    subscription route takes the terminal event for the whole response."""
+    import threading
+
+    from gateway.summary import outcome
+
+    release = threading.Event()
+    body = sse(
+        ("message_start", {"type": "message_start", "message": {"id": "m", "model": "claude-x-1", "usage": A_USAGE}}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 42}}),
+        ("message_stop", {"type": "message_stop"}),
+    )
+
+    def stream_then_hold(handler, seen):
+        handler.send_response_only(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        handler.chunk(body)
+        release.wait(5)
+
+    upstream.behavior = stream_then_hold
+    conn = gateway.conn()
+    conn.request("POST", "/anthropic/v1/messages", body=b'{"model":"claude-x","stream":true}', headers={"Content-Type": "application/json"})
+    resp = conn.getresponse()
+    got = b""
+    while b"message_stop" not in got:
+        got += resp.read1(65536)
+    conn.sock.shutdown(socket.SHUT_RDWR)
+    conn.close()
+    line = gateway.log_lines(1)[-1]
+    release.set()
+    assert line["client_disconnected"] is True and "client_closed_after_terminal" not in line
+    assert line["usage_status"] != "complete" and outcome(line) == "unknown"

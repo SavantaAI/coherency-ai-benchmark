@@ -398,7 +398,11 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
         if (stage / "gateway" / "requests.jsonl").exists():
             from cohbench.env.environment import gateway_episode_usage
 
+            from .usage import exported_calls
+
             env.final_usage = gateway_episode_usage(stage / "gateway")
+            # Settling after export reads the exported log too (round 3, M4).
+            env.final_calls = exported_calls(stage / "gateway")
             manifest["gateway_usage"] = env.final_usage
         if reasons:
             raise ExportFailed("artifacts", reasons)

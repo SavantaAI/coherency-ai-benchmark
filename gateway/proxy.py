@@ -1637,8 +1637,9 @@ class Relay:
             return
         # A client that closed once the provider's terminal event reached it
         # (Codex does, without reading the end of the HTTP stream) had the
-        # whole response.
-        closed_after_terminal = (not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
+        # whole response. Subscription routes only: on an API key route the
+        # outcome is decided as before Codex came (round 3, M6).
+        closed_after_terminal = (self.route.credential_kind != "api_key" and not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
                                  and not record.get("upstream_error") and not record.get("gateway_error"))
         if closed_after_terminal:
             record["client_closed_after_terminal"] = True

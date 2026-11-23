@@ -649,8 +649,9 @@ class Episode:
         steers = getattr(self, "_usage_steers", [])
         if not self._usage_interrupts and not steers:
             return self.env.usage()
-        if getattr(self.env, "final_usage", None) is None:
-            self._usage_snapshot = read_calls(self.env)
+        # After export this is the exported log's (round 3, M4), never the
+        # last live reading.
+        self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
             return self.env.usage()
         settled = settled_usage(self._usage_snapshot, self._usage_interrupts, steers)
