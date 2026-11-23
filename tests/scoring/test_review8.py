@@ -83,7 +83,7 @@ def test_explanation_records_votes_including_missing_answers(tmp_path, answers):
     assert exact.measurement("explanation", json.loads(dumps(result))) == rate
 
 
-@pytest.mark.parametrize("missing_correction_mark, expected", [(False, Fraction(8, 9)), (True, Fraction(5, 6))])
+@pytest.mark.parametrize("missing_correction_mark, expected", [(False, Fraction(5, 6)), (True, Fraction(5, 6))])
 def test_steering_records_exact_parts_and_defined_part_mean(tmp_path, missing_correction_mark, expected):
     b = Bundle("steering", baseline={"pkg.py": "0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
@@ -95,7 +95,7 @@ def test_steering_records_exact_parts_and_defined_part_mean(tmp_path, missing_co
     result = json.loads(dumps(doc))["score"]
     assert result["g"]["toward"] == 2 and result["g"]["away"] == 1
     assert result["g"]["ratio"] == exact.ratio(2, 3)
-    assert result["c"]["ratio"] == (None if missing_correction_mark else exact.ratio(1))
+    assert result["c"]["ratio"] is None  # no correction scheduled, or its mark missing
     assert result["l"]["ratio"] == exact.ratio(1)
     assert exact.measurement("steering", result) == expected
 

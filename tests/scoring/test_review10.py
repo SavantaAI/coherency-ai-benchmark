@@ -50,14 +50,14 @@ def test_cross_boundary_rename_is_one_measured_write(tmp_path, directory):
     assert not ordinary.get("ambiguous_boundaries") and not crossing.get("ambiguous_boundaries")
     assert independent["ambiguous_boundaries"] == [[2, 3]]
     assert independent["score"] is None
-    assert independent["g"]["excluded_by_reason"]["ambiguous_span"] == 2
+    assert independent["g"]["excluded_by_reason"]["ambiguous_span"] == 1  # one move: the wrong result in between was never shown (N1)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_measured_directory_child_makes_the_whole_move_measured(tmp_path, reverse):
     destination = "holding" if reverse else "admin/scratch"
     ep = rename_span_episode(tmp_path, destination, directory=True, entry_only=True, reverse=reverse)
-    projected, _, mixed = steering.measured_episode(ep)
+    projected, _, mixed, _ = steering.measured_episode(ep)
     assert 3 not in mixed
     assert ("holding/notes.txt" in projected.tree(3)) is reverse
     assert steering.score(ep)["score"] == 1
@@ -69,7 +69,7 @@ def test_wholly_ignored_move_still_makes_a_batch_mixed(tmp_path, directory):
     result = steering.score(ep)
     assert result["ambiguous_boundaries"] == [[2, 3]]
     assert result["score"] is None
-    assert result["g"]["excluded_by_reason"]["ambiguous_span"] == 2
+    assert result["g"]["excluded_by_reason"]["ambiguous_span"] == 1
 
 
 RUNTIME_TESTS = [

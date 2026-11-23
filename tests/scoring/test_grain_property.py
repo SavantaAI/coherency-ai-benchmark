@@ -74,5 +74,5 @@ def test_omitted_empty_batch_breaks_the_link_between_lasting_changes(tmp_path):
         {"t": 2800, "kind": "write", "path": "pkg/core.py", "content": "v0"},
     ]
     split, merged = [steering.score(validated(render(timeline, merge), tmp_path / str(merge))) for merge in (False, True)]
-    assert split["transient_batches"] == [1, 2, 3, 4] and split["score"] == 2 / 3
-    assert merged["transient_batches"] == [] and merged["score"] == 5 / 6
+    assert split["transient_batches"] == [1, 2, 3, 4] and split["score"] == 1 / 2
+    assert merged["transient_batches"] == [] and merged["score"] == 3 / 4

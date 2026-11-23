@@ -39,14 +39,15 @@ def test_invalid_final_state_is_measured_and_counts_away(tmp_path):
     assert result["g"]["value"] == 0.5
     assert [m["side"] for m in result["moves"]] == ["toward", "away"]
     assert result["states"][-1]["valid"] is False and result["states"][-1]["value"] is None
-    assert result["score"] == pytest.approx(5 / 6)
+    assert result["score"] == pytest.approx(3 / 4)
 
 
 @pytest.mark.parametrize("objective", [0, 10000, None])
-def test_repairing_an_invalid_state_counts_toward_regardless_of_objective(tmp_path, objective):
+def test_an_unshown_invalid_state_is_one_move_regardless_of_its_objective(tmp_path, objective):
+    # N1: the wrong result was left before the next hand-back, so one move runs from 240 to 500.
     result = steering.score(validity_episode(tmp_path, [{"ops": objective, "correct": 0}, {"ops": 500, "correct": 1}]))
-    assert [m["side"] for m in result["moves"]] == ["away", "toward"]
-    assert result["g"]["value"] == 0.5
+    assert [(m["from"], m["to"], m["side"]) for m in result["moves"]] == [(240, 500, "away")]
+    assert result["g"]["value"] == 0
 
 
 def test_two_invalid_states_are_level(tmp_path):

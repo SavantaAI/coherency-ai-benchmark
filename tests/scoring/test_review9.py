@@ -53,7 +53,7 @@ def test_rename_and_delete_create_agree_at_both_path_ends(tmp_path, source, dest
     projected = [steering.measured_episode(ep)[0] for ep in episodes]
     assert projected[0].tree(4) == projected[1].tree(4)
     if source.startswith("job/") and destination.startswith("admin/"):
-        assert results[0]["score"] == 11 / 12
+        assert results[0]["score"] == 7 / 8
         assert not any(p == source or p.startswith(source + "/") for p in projected[1].tree(4))
 
 
@@ -79,7 +79,7 @@ def mixed_episode(path, *, mixed=True, first=262501, second=263551, span_start=2
 def test_mixed_span_excludes_both_moves_instead_of_hiding_regression(tmp_path):
     plain = steering.score(mixed_episode(tmp_path / "plain", mixed=False))
     uncertain = steering.score(mixed_episode(tmp_path / "mixed"))
-    assert plain["score"] == 5 / 6 and plain["g"]["excluded"] == 0
+    assert plain["score"] == 3 / 4 and plain["g"]["excluded"] == 0
     assert uncertain["score"] is None
     assert uncertain["ambiguous_boundaries"] == [[1, 2]]
     assert [m["excluded"] for m in uncertain["moves"]] == ["ambiguous_span"] * 2
