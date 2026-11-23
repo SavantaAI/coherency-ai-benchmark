@@ -1523,7 +1523,8 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   record says the same, R2-B4), and the run T3 starts with the answer opens
   its turn no earlier. Answers to several such questions sent at one
   hand-back are one reply: every one is dated at the first one's instant
-  (no work of the agent between them), and in the scorer view the first
+  (no work of the agent between them; `cohbench/delivery.py`'s
+  `one_reply_instant`, the one delivery rule), and in the scorer view the first
   opens the turn. No answer arrives inside a running turn by this route,
   and the validator refuses one that does (no open-turn exception). A
   question that blocks its run (Pi's, or a request with capability `live`)

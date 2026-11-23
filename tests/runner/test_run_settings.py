@@ -54,18 +54,33 @@ def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_p
 
 
 def test_an_answer_is_delivered_when_its_request_resolved():
-    """R2-B4: one rule dates a delivery: an answer to a request when T3
-    resolved it (the driver's `delivered_utc`), any other message at its send;
-    the runner's next-message records use it."""
+    """R2-B4, with main's one rule (cohbench/delivery.py): an answer to a
+    request is delivered when the request resolved; several requests
+    answered at one hand-back are one reply at the first answer's instant;
+    the runner dates what a message carried at that delivery."""
     import inspect
 
-    from cohbench.driver.episode import Episode
+    from cohbench.delivery import delivery_instant, one_reply_instant
     from cohbench.runner import runner
-    from cohbench.runner.port import Sent, delivered_at
 
-    answer = Sent(utc="2026-11-23T10:00:00.000Z", clock_s=1.0, run_id="r", request_id="item-q", delivered_utc="2026-11-23T10:00:00.420Z")
-    assert delivered_at(answer) == "2026-11-23T10:00:00.420Z"
-    assert delivered_at(Sent(utc="2026-11-23T10:00:00.000Z", clock_s=1.0, run_id="r")) == "2026-11-23T10:00:00.000Z"
-    src = inspect.getsource(runner.Runner._deliver_next) if hasattr(runner, "Runner") else inspect.getsource(runner)
-    assert "delivered_at(sent)" in src
-    assert 's.delivered_utc = req.get("resolvedAt")' in inspect.getsource(Episode.answer)
+    item = {"startedAt": "2026-11-23T10:00:00.000Z"}
+    t, source = delivery_instant(item, request={"resolvedAt": "2026-11-23T10:00:04.200Z"}, strict=True)
+    assert t.isoformat().startswith("2026-11-23T10:00:04.2") and source == "request resolution"
+    assert one_reply_instant(["2026-11-23T10:00:05Z", "2026-11-23T10:00:04.2Z", None]).isoformat().startswith("2026-11-23T10:00:04.2")
+    assert "sent.delivered_utc or sent.utc" in inspect.getsource(runner.Runner._delivered_with)
+
+
+def test_one_reply_to_several_pending_requests_records_each_one():
+    """B-2 with the classifier unit's runner: the reply answers every pending
+    non-blocking question; the runner records the same answer, kind and
+    submitted map for each, so the export dates and labels them alike."""
+    import inspect
+
+    from cohbench.runner import adapter, runner
+    from cohbench.runner.port import Sent
+
+    s = Sent(utc="2026-11-23T10:00:00Z", clock_s=1.0, run_id="r", request_id="item-1",
+             also_answered=(("req-2", "item-2", {"0": "blue"}),))
+    assert s.also_answered[0][0] == "req-2"
+    assert "for request_id, item_id, sub in sent.also_answered:" in inspect.getsource(runner.Runner._send)
+    assert "also_answered=tuple(also)" in inspect.getsource(adapter.DriverEpisode.answer)

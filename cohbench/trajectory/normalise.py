@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-from cohbench.delivery import delivery_instant
+from cohbench.delivery import delivery_instant, one_reply_instant
 
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1294,12 +1294,16 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
     # hand-back, are one reply at one instant: the first one's (round 2, B-2).
     # Together means no work of the agent between them.
     work_ts = sorted(e["_ts"] for e in b.events if e["type"] in ("tool_call", "assistant_message", "question", "user_message"))
-    group_ts: datetime | None = None
+    groups: list[list[dict[str, Any]]] = []
     for ae in sorted((e for e in b.events if e["type"] == "answer" and e.get("_async")), key=lambda e: (e["_ts"], e["_order"])):
-        if group_ts is not None and not any(group_ts < t <= ae["_ts"] for t in work_ts):
-            ae["_ts"] = group_ts
+        if groups and not any(groups[-1][0]["_ts"] < t <= ae["_ts"] for t in work_ts):
+            groups[-1].append(ae)
         else:
-            group_ts = ae["_ts"]
+            groups.append([ae])
+    for group in groups:
+        first = one_reply_instant(e["_ts"] for e in group)
+        for ae in group:
+            ae["_ts"] = first
     # Not an answer to a question that returned at once: it is dated when it
     # was delivered, and nothing moves it earlier (B-B1).
     for ae in [e for e in b.events if e["type"] == "answer" and e.get("_runner_dated") and not e.get("_async")]:

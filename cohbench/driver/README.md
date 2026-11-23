@@ -403,8 +403,12 @@ profile.
   `non_blocking`, closed by the final message when there is one and dated
   when the agent stopped. The runner's one reply answers every one (the
   adapter calls `answer` once per request), and T3's answer message starts
-  the next run. `answer` records when T3 resolved the request
-  (`Sent.delivered_utc`), which is the answer's delivery instant for the
+  the next run. The adapter returns the first answer's `Sent`, with the
+  other requests it answered in `also_answered`, and the runner records the
+  same answer and kind for each. `answer` records when T3 resolved the
+  request (`Sent.delivered_utc`, by `cohbench/delivery.py`'s
+  `delivery_instant`), and several answered at one hand-back are one reply
+  at the first answer's instant (`one_reply_instant`): one rule for the
   runner's records and the trajectory alike (R2-B4). A question that
   blocks its run is a hand-back while the run lives, as before. When the
   hand-back's last runs are silent wake runs T3 started itself, its closing

@@ -2226,6 +2226,14 @@ class Runner:
                     self.answers[k] = text
                     self.user_kinds[k] = kind
                     self.submitted[k] = dict(submitted)
+            # The same reply answered other pending requests (round 2, B-2):
+            # each gets the same answer and kind, delivered as one reply.
+            for request_id, item_id, sub in sent.also_answered:
+                for k in (request_id, item_id):
+                    if k:
+                        self.answers[k] = text
+                        self.user_kinds[k] = kind
+                        self.submitted[k] = dict(sub or requested)
         elif via == "refuse_secret":
             assert pending is not None
             self.user_kinds[pending.item_id] = kind

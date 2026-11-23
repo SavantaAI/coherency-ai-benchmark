@@ -52,6 +52,7 @@ copies' replies:
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import json
 from pathlib import Path
@@ -309,6 +310,7 @@ class DriverEpisode:
         if q is None:
             raise EpisodeFailure(f"no pending question {pending.item_id} from this episode")
         first = self._port_sent(self._call(self.ep.answer, q, dict(value), **self._limit(self.ep.answer, timeout_s)))
+        also: list[tuple[str | None, str | None, dict[str, str] | None]] = []
         # Every other non-blocking question still pending gets the same reply:
         # one user message, delivered at the first answer's instant.
         text = next(iter(value.values()), "")
@@ -317,9 +319,12 @@ class DriverEpisode:
             if not given and other.question_ids:
                 given = {other.question_ids[0]: text}
             if given:
-                self._call(self.ep.answer, other, given, **self._limit(self.ep.answer, timeout_s))
+                ds = self._call(self.ep.answer, other, given, **self._limit(self.ep.answer, timeout_s))
+                sub = getattr(ds, "submitted", None)
+                also.append((other.request_id, other.item_id, dict(sub) if isinstance(sub, dict) else dict(given)))
                 self.absorbed.append(f"non-blocking question {other.item_id} answered with the reply to {pending.item_id}"[:300])
-        return first
+        # One reply: its delivery is the first answer's (cohbench/delivery.py).
+        return dataclasses.replace(first, also_answered=tuple(also)) if also else first
 
     def refuse_secret(self, pending: Pending, text: str, *, timeout_s: float | None = None) -> Sent:
         s = self._pending.get(pending.item_id)
