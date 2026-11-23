@@ -390,8 +390,15 @@ profile.
   option sent by default (a caller may send T3's `reasoningEffort`),
   instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
   under `~/.codex/sessions`, question tool `request_user_input_async` (it
-  returns at once; T3 shows a pending `user_input` request and delivers the
-  answer to Codex as a message), `send_to_user` named
+  returns at once; T3 shows a pending `user_input` request whose
+  `responseCapability` is `message` and delivers the answer to Codex as a
+  message). Such a question stays pending after its run ended: observed on
+  2026-11-23, the agent may stop right after asking, and T3 keeps the
+  request pending and starts the next run with the answer.
+  `turns.pending_requests` therefore counts a message-capability question
+  as pending whatever its run's status, so `wait` hands it back and
+  `answer` answers it; a question that blocks its run ends with the run, as
+  before. `send_to_user` named
   `t3-code.send_to_user` (from inside Codex's `exec`) or
   `t3-code-direct.send_to_user`. T3 reports native steering
   (`supportsActiveSteering`). Exercised in the driver proof on 2026-11-23
@@ -404,16 +411,34 @@ profile.
   not send; it reaches the hand-back as a T3-started run.
 
   Codex cuts the stream of the model reply it is receiving when a steer
-  arrives. Usage settling (`usage.settled_usage`) counts a call of unknown
-  outcome that overlaps a 10 s window after any steer the driver sends
-  (`STEER_CANCEL_S`) as cancelled by the driver, as it already did for calls
-  under a driver interrupt; otherwise the runner would end the episode
-  for incomplete usage with a token limit set.
+  arrives. Usage settling (`usage.settled_usage`, `usage.cut_by_steer`)
+  counts a call of unknown outcome as cancelled by the driver only when the
+  gateway's record shows its connection open at a steer the driver sent and
+  then closed by the client (`closed_by: client`, `closed_at` after the
+  steer) before the response ended. No time window decides it, and a call
+  that started after the steer is never settled this way. Otherwise the
+  runner would end the episode for incomplete usage with a token limit set.
 
-  The login is never refreshed. A run whose model calls the gateway refused
-  for the credential (expired, or rejected by the upstream with 401) ends
-  `wait` with a fatal `DriverFailure` that says to run `codex` once on the
-  host; every later call raises again.
+  The login is never refreshed. `Episode.open` refuses a login whose access
+  token will not outlast the episode's time budget plus 30 minutes
+  (`check_credential_lifetime`; 6 hours plus 30 minutes with no budget).
+  One gateway record with a `credential_problem` (expired, rejected or a
+  refresh attempt) during a turn ends `wait` with a fatal `DriverFailure`
+  that says to run `codex` once on the host, whatever the request was and
+  with no stored body needed; every later call raises again. On an API key
+  route a 401 stays an ordinary refusal, as before.
+
+  Run settings. Where the specification's network rule (only the model API
+  endpoints the harness needs) and "at its defaults" collide, the network
+  rule wins, and each departure from Codex's defaults is a run setting
+  (`HarnessProfile.run_settings`), written to the episode's configuration
+  record (`describe()`, the export manifest and the runner's
+  `run_manifest`, key `run_settings`): analytics off, ChatGPT apps off, the
+  plugin catalog off (`/etc/codex/config.toml`), the WebSocket transport
+  answered 426 so Codex falls back to HTTP (its effect on Codex's behaviour
+  is not measured), Codex's user settings, usage and rate-limit reads
+  (`wham/settings/user`, `wham/usage`, `wham/rate-limit-reset-credits`)
+  answered 403, and the token refresh refused.
 
 `diagnostic_question_tool=True` installs the driver proof's diagnostic Pi
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking

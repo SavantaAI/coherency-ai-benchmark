@@ -151,28 +151,38 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | `/home/node/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
   | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
 
-  The `CHATGPT` placeholder (`placeholder_chatgpt_auth`) is a fresh
-  `auth.json` per container: random access, refresh and id tokens (JWTs with
-  random signatures), a random account id and user id, a neutral email.
-  Only the plan type and the access token's expiry are copied from the real
-  login, so Codex starts and behaves as on that plan. `Provider.load` reads
-  the login with `docker.load_chatgpt_auth`, which refuses one that has
-  expired or expires within 10 minutes, with the hint to run `codex` once on
-  the host. The `KeySource` of a login holds its whole text (what the
+  The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
+  `env/placeholder.py`) is a fresh `auth.json` per container with the form
+  of an ordinary login. Its shape comes from the real login: the same
+  fields, claims and value lengths (`placeholder.shape_of` keeps kinds and
+  lengths, never a value). Its identity is invented per container: a
+  first.last name with two digits at a common mail domain, a random account
+  id and user id. Its JWT signatures have the real length. It was signed in
+  weeks ago, its access token issued hours to days ago, and that token
+  expires ten days after issue. A generated login is drawn again if any of
+  dev, local, test, example, placeholder, fake or the like appears in it,
+  decoded payloads included. Only the plan type is copied, so Codex behaves
+  as on that plan; the values every ChatGPT login shares (issuer, audience,
+  scopes, `auth_mode`) are written from code. `Provider.load` reads the login
+  with `docker.load_chatgpt_auth`, which refuses one that has expired or
+  expires within 10 minutes, with the hint to run `codex` once on the host.
+  The driver's `Episode.open` then refuses a login whose access token will
+  not outlast the episode's time budget plus 30 minutes (6 hours plus 30
+  minutes for an episode with no budget), with the same hint. The `KeySource` of a login holds its whole text (what the
   gateway gets) and scans for each token and the account id separately
   (`KeySource.needles`); every scan in this package uses all of them.
 - **Real upstream.** The gateway reaches the upstream URL over a plain
-  egress network. `Upstream.real` reads the key file once into a
-  `KeySource` snapshot. The gateway container is created first, the
-  snapshot's bytes are copied into it from memory (`docker cp` of a one-file
-  tar) as the provider's credential path (`/run/secrets/anthropic_key`,
-  `/run/secrets/chatgpt_auth`), owned by the gateway's uid 10001 with
-  mode 0400, and only then is it started. So the gateway can read it whatever
-  the host user and uid mapping (a bind mount of a host file owned by
-  another uid would be unreadable on native Linux), no copy is left on the
-  host, and every key scan uses the same bytes, so a key rotated during an
-  episode cannot make the two differ. The scripted upstream's placeholder
-  key goes in the same way. The key file may not lie inside, or be, the
+  egress network. `Upstream.real` reads the key file once per episode into a
+  `KeySource` snapshot. The gateway container is created with stdin open
+  (`docker create -i`, `GATEWAY_CREDENTIAL_STDIN=1`, the route's credential
+  path set to `-`) and started attached (`docker.start_with_stdin`): the
+  snapshot's bytes go down the pipe, stdin closes, the gateway reads them
+  into memory, and the attach client is stopped once the gateway's CA
+  appears. The credential is never in an image, in the container's writable
+  layer or on a mount, and the host file is never bind-mounted. Every key
+  scan uses the same bytes, so a key rotated during an episode cannot make
+  the two differ. The API key route and the scripted upstream's placeholder
+  key go the same way. The key file may not lie inside, or be, the
   workspace directory or the output directory.
 - **Scripted upstream.** A scripted server (cohbench/scripted) on a second
   internal network shared with the gateway only; the gateway's route points

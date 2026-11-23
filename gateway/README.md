@@ -170,12 +170,19 @@ token, which would sign the owner's own Codex out. So:
   failing name resolution.
 - When the access token's `exp` claim is less than 60 seconds away, the
   gateway answers 401 itself (`credential_expired`) and prints "run `codex`
-  once on the host to renew the ChatGPT login". Nothing is forwarded.
-- An upstream 401 is logged with `credential_rejected: true` (on every
-  route), and for a subscription route with the same hint on stderr.
+  once on the host to renew the ChatGPT login". Nothing is forwarded, and
+  no body is stored.
+- An upstream 401 on a subscription route prints the same hint, on any
+  request of the route (the account lookup included), and even when
+  screening then replaces the answer (a 502, say).
 
-The episode driver turns either into a fatal failure with that hint
-(cohbench/driver/README.md).
+Each of these writes `credential_problem` in the request's log line:
+`expired`, `rejected` or `refresh_attempted`. Every log line of a
+subscription route also carries `credential_kind`. The episode driver
+treats one such line during a turn as the fatal renewal failure, with the
+hint, whatever the request was (cohbench/driver/README.md). An API key
+route writes neither field and behaves as before: a 401 is an ordinary
+refusal.
 
 **Responses that name the account.** A route's `projections` maps
 `"METHOD /path"` to a projection (`credentials.PROJECTIONS`). The gateway
@@ -186,7 +193,28 @@ signed-in account, renamed to the placeholder account id the client sent,
 with its routing, plan and structure fields kept and names and pictures
 dropped. An answer without the signed-in account, or whose workspace
 backend is not `chatgpt.com` or `NO_CONSTRAINT`, gets 502
-(`projection_failed`). The log line says `projected`.
+(`projection_failed`). The log line says `projected`. The projection builds
+its answer from an allowlist of fields, whatever the upstream's content type
+or transfer coding (an event stream or a chunked body is buffered whole
+first), and sends it as `application/json`. The gateway asks every upstream
+for an uncoded body and refuses a compressed one, as on every route. A non-2xx account answer becomes
+a generic error body of the same status (`projected: generic_error`).
+
+**Headers a subscription route drops.** On every response of a subscription
+route the gateway drops `Set-Cookie`, `Set-Cookie2`, `Location` and
+`Content-Location`, so no cookie or redirect from the owner's session
+reaches the harness. On a projected answer it also drops `Content-MD5`,
+`Digest`, `Content-Digest`, `Repr-Digest` and `ETag`, which describe the
+upstream body, not the projected one. API key routes relay these headers as
+before.
+
+**Query keys.** A route's `query_keys` maps `"METHOD /path"` to the query
+parameter names the gateway forwards; any other key is dropped (logged as
+`query_dropped`), and such a request's body is never forwarded
+(`body_dropped`). The `chatgpt` route forwards `client_version` on `GET
+/backend-api/codex/models` and nothing on `GET
+/backend-api/wham/accounts/check`, which is what Codex 0.171.0 was seen to
+send.
 
 **Two routes may name one host** (`anthropic` and `anthropic_oauth` both
 answer `api.anthropic.com`) as long as at most one of them is active.
@@ -355,8 +383,18 @@ thread while a request is in flight).
 
 Route fields are `name`, `prefix`, `upstream` (https, no user information,
 query or fragment), `hosts`, `credential` (`header`, `format` containing
-`{key}`, `key_file`), `usage` (`anthropic`, `openai` or `none`) and `allow` (a
-non-empty list of `{method, path, match}`).
+`{key}`, `key_file`), `usage` (`anthropic`, `openai` or `none`), `allow` (a
+non-empty list of `{method, path, match}`), and the optional `blocked_hosts`,
+`projections` and `query_keys` (below).
+
+**The credential on stdin.** A `key_file` or `auth_file` of `-` means the
+credential comes on the gateway's standard input, read once at start (at
+most 1 MiB, with `GATEWAY_CREDENTIAL_STDIN=1`) and held in memory only. The
+benchmark starts every episode's gateway this way, for both kinds
+(cohbench/env/README.md): the credential is never in an image, in the
+container's writable layer or on a mount. A route set to `-` with nothing on
+stdin starts disabled, with the reason "credential expected on stdin, none
+given".
 
 Values are type-checked: a boolean must be a JSON boolean, numbers are
 range-checked, and hostnames, header names and paths are validated. Errors
@@ -433,6 +471,9 @@ Headers are not in it; with `store_bodies` on they go to the meta files.
 | `relay_complete` | The whole response was relayed to the client; a 2xx status alone does not say that |
 | `request_body_withheld`, `response_body_withheld` | Why a stored body is the marker (see below) |
 | `client_disconnected`, `gateway_error`, `upstream_error` | What went wrong |
+| `closed_by`, `closed_at` | Set when the client closed its connection before the response ended: `client`, and when (UTC). `client_closed_after_terminal` marks a client that closed only after the last event. The driver settles a call cut by a steer from these (cohbench/driver/README.md) |
+| `credential_kind`, `credential_problem` | Subscription routes only (above) |
+| `query_dropped`, `body_dropped`, `projected` | A request narrowed by `query_keys`; a projected answer |
 
 The request's `model` and `stream` are found without parsing the body: a scan
 walks the top-level object, skipping nested values by bracket depth, and

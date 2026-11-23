@@ -1128,7 +1128,9 @@ in microseconds, the precision every decision uses, and `t` the same in
 milliseconds (`clock.to_ms`); a run request before the prompt is negative.
 A `tool_call` and a `wait` carry `us_end` beside `t_end`. `excluded` lists
 the intervals the episode clock leaves out (`{us, us_end, reason}`), and
-`post_run` the seqs of the post-run exchange. Every event has `seq`, `t`,
+`post_run` the seqs of the post-run exchange. `agent_started_turns`, present
+only when not empty, lists the main agent's turns that the harness or the
+driver started with no user message (see Codex below). Every event has `seq`, `t`,
 `us`, `type`, `agent` (0 for the main agent, then 1, 2 and so on in the
 order subagents start) and `segment`. The file is in time order: the normaliser
 gives every event a time, sorts once, assigns segments by position, marks
@@ -1481,44 +1483,91 @@ a private identifier sent to the user.
 The Codex profile (`adapters/codex.py`) was written against the Codex driver
 proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5051).
 
-- **What T3 records is what Codex's app server reports, not what the model
-  wrote.** Codex's model calls one tool, `exec`, with a JavaScript program
-  that calls the shell and other tools, and reads only what the program
-  returns with `text()`. T3 shows each nested call as its own item, with the
-  command's whole output. In the proof's export the model's programs printed
-  only the last line of each 1,000-line output, so the trajectory's tool
-  output for Codex is what the command printed, which the model may not have
-  read. The identifier registry built from it can count an identifier as
-  seen that the model never saw. Pi's tool output is what the model read.
-  Not corrected here; see Open questions.
-- **Questions.** `request_user_input_async` returns at once. T3 records a
-  `user_input_request` item and, once answered, a `user_message` with message
-  id `async-answer:<request id>` that carries `<question>\n<answer>` to
-  Codex. The normaliser drops that message (manifest `dropped`, reason "a
-  question's answer, delivered to the harness as a message") because the
-  answer event already holds the answer; a second user message would tell
-  which harness asked. The answer's text comes from the runner, a question
-  tool's output, or, new for an async question, T3's own record on the item
-  (`questionAnswer.answers`, manifest `answer_source` "T3's record of the
-  answer").
-- **T3's wake notices.** When a command ends after the turn that started it,
-  T3 starts a run of its own for Codex with a `notification` item; it maps
-  as before (no user message).
+- **One `exec` program is one call.** Codex's model calls one tool, `exec`,
+  with a JavaScript program that calls the shell and other tools, and reads
+  only what the program returns with `text()`. T3 shows each nested call as
+  its own item, with the command's whole output. A Pi shell call records
+  `a && b | tail -n 1` as one call with what the model read, so a Codex
+  program is recorded the same way (`CodexProfile.merge_calls`). The
+  rollout says which commands each program ran: they complete between the
+  program's `custom_tool_call` and the output that ends it, its own
+  `custom_tool_call_output` or, when its cell yielded, the output of the
+  `wait` on that cell. The program's command items become one `shell` call:
+  its command is the commands, one per line, in order; it runs from the
+  first command's start to the last one's end; its output is what the
+  program returned to the model, from the rollout, without Codex's header
+  (the yielded part and the rest joined); it is an error when the program
+  failed (`Script failed`) or its last command did, as a shell's status is
+  its last command's; its exit code is the last command's. T3's
+  per-command records (command, exit code, status, output, times) stay in
+  the manifest for audit, under `calls.<n>.program`, outside the scorer
+  view, and the output source is "harness session (program output)". The
+  identifier registry and every shell observation then work on what the
+  model received. A driver tool inside a program (`t3-code.send_to_user`)
+  stays its own call. Two classes keep T3's one call per command: a
+  program with no ending output in the rollout (cut by an interrupt, or
+  still running at export), and commands that completed while two cells
+  were running at once, which the rollout cannot assign to either.
+- **Clipped outputs.** The rollout keeps a long output's head and tail
+  around the line `... command output truncated for persistence ...`. The
+  call's output is then marked `truncated`, `clipped: middle`, the line is
+  removed (manifest `decorations`) and the head and tail are joined with a
+  line break. The model received the whole output; the record holds only
+  this. The blindness gate fails on the line if it is left in.
+- **Questions.** `request_user_input_async` returns at once, and T3 records
+  its request with `responseCapability` `message`. Turn boundaries follow
+  the agent's runs, not its questions: the question is an output to the
+  user at its own time, and its turn stays open while the agent works on.
+  The answer is delivered at its true time (the runner's delivery when it
+  dates one, else T3's `resolvedAt`), and no rule moves it earlier: into
+  the open turn when the agent is still working, or before the next turn
+  when it has stopped (T3 then starts the next run with the answer, and
+  that turn starts no earlier than the answer). The validator allows an
+  answer inside an open turn only when that turn asked the question; in the
+  scorer view that answer is a `reply` in the same turn, and the question
+  does not close the turn. A question that blocks its run (Pi's, or a
+  request with capability `live`) still ends the turn `waiting`. T3 also
+  records a `user_message` with message id `async-answer:<request id>`
+  that carries `<question>\n<answer>` to Codex. The normaliser drops that
+  message (manifest `dropped`, reason "a question's answer, delivered to
+  the harness as a message") because the answer event already holds the
+  answer; a second user message would tell which harness asked. The
+  answer's text comes from the runner, a question tool's output, or T3's
+  own record on the item (`questionAnswer.answers`, manifest
+  `answer_source` "T3's record of the answer"). The manifest marks such a
+  question `returns_at_once`.
+- **Runs started without the user.** When a command ends after the turn
+  that started it, T3 wakes Codex with a message it wrote itself
+  ("Background command completed ...", `createdBy` agent, `creationSource`
+  server), which starts a run with no user message item. Such a run belongs
+  to the turn it follows. The full trajectory keeps it as a turn of its own,
+  so each run's last message is that run's final message; the header names
+  it in `agent_started_turns` (present only when not empty, so other
+  trajectories are unchanged); the scorer view joins it to the turn before,
+  so it opens no turn there and its outputs are to_user rows at their own
+  times; the manifest's `wakes` records its origin (run, message, creator,
+  source, text) and `turns.<n>.started_by`. A delegated completion
+  (`Subagent completed: ...`) is not this case: T3 records it as a user
+  message of kind `from_agent`, as before.
 - **Sessions.** The cross-check reads Codex's rollout file: the app
-  server's `item_completed` records, by the ids T3 uses. A long command
-  output is kept there cut in the middle ("... command output truncated for
-  persistence ...") while T3 holds it whole.
+  server's `item_completed` records, by the ids T3 uses. A command with no
+  `aggregated_output` (cut short) is a finding "no native result for the
+  call", never a failure of the export.
 - **Byte identity.** `tests/trajectory/test_identity_codex.py` rewrites
-  three saved Pi records into these Codex shapes (subagent through
-  `delegate_task`, a secret request, a question answered by message) and
-  requires byte-identical trajectories and a passing blindness scan. Pi's
-  `tool_search` and the proof's diagnostic `ask_user` call, which Codex has no
-  counterpart for, are taken out of both sides first.
+  saved Pi records into these Codex shapes (subagent through
+  `delegate_task`, a secret request) and requires byte-identical
+  trajectories and a passing blindness scan. Pi's `tool_search` and the
+  proof's diagnostic `ask_user` call, which Codex has no counterpart for,
+  are taken out of both sides first. The question answered by message is
+  not byte-identical, by the rule above: Pi's question ends its turn and
+  Codex's keeps it open; every event other than the turn boundaries is
+  identical.
 - **Blindness tells added:** `chatgpt` and Codex call and item ids in
   structure; Codex's rollout file name, `~/.codex`, `CODEX_*` variables,
   `request_user_input`, `spawn_agent`, `exec_command`, `apply_patch`, the
   `t3-code.` prefix and the `/bin/bash -lc` wrapper as counted content tells;
-  Codex's `exec` result header as a decoration.
+  Codex's `exec` result header (completed, failed or yielded) and the
+  rollout's persistence line as decorations.
 
 ## The adapter interface
 
@@ -1609,11 +1658,6 @@ The messaging operation saved no thread record, only its `send_to_user`
 item. The pending operation's first round, with stock Pi, saved none either.
 
 ## Open questions
-
-- Codex: should the trajectory's tool output be what the model read (the
-  `exec` program's result in Codex's rollout) rather than what the command
-  printed (T3's record)? The two differ whenever the program filters the
-  output. Only the rollout has the first, and it keeps long outputs cut.
 
 - The real watcher fixture was regenerated on 2026-11-22 with the watcher's
   fifth round (D-036, D-037). Its blob limit is 4,096 bytes, so from the
