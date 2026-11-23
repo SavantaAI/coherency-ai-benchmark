@@ -224,3 +224,44 @@ def test_a_turn_t3_starts_with_its_own_notice_gets_an_empty_reply(server):
     c.user("hi")
     c.input.append({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Background command completed (exit 0): /bin/bash -lc 'sleep 6'"}]})
     assert c.send() == []
+
+
+def test_the_instruction_file_block_is_part_of_the_prompt():
+    agents = "# AGENTS.md instructions for /work/project\n\n<INSTRUCTIONS>\nAsk only what the user can answer.\n</INSTRUCTIONS>"
+    raw = {"model": "m", "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": DEV}]},
+                                   {"type": "message", "role": "user", "content": [{"type": "input_text", "text": agents}]},
+                                   {"type": "message", "role": "user", "content": [{"type": "input_text", "text": ENV}]},
+                                   {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}]}
+    got = codex.to_messages(raw)
+    assert "Ask only what the user can answer." in got["system"] and [m["content"][0]["text"] for m in got["messages"]] == ["hi"]
+
+
+def test_a_reply_codex_dropped_for_a_steer_is_rolled_back(server):
+    server.load({"version": 1, "handlers": [
+        {"steps": [{"do": "bash", "command": "echo one", "timeout": None}, {"do": "bash", "command": "echo two"}], "final": "done", "on_steer": "abandon"},
+        {"steps": [], "final": "steer taken"}]})
+    c = Codex(server)
+    (first,) = c.user("go")
+    c.input.append({"type": "custom_tool_call_output", "call_id": first["call_id"],
+                    "output": [{"type": "input_text", "text": "Script completed\nWall time 0.0 seconds\nOutput:\n"}, {"type": "input_text", "text": "one\n"}]})
+    before = list(c.input)
+    c.send()  # the engine answers with the second call; Codex drops it
+    c.input = before + [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Stop there."}]}]
+    items = c.send()
+    assert [i["content"][0]["text"] for i in items if i["type"] == "message"] == ["steer taken"]
+    log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
+    assert log[-1].get("dropped_reply") and log[-1]["identity"]["decision"] == "resume after a dropped reply"
+
+
+def test_the_messages_api_still_refuses_a_stale_history(server):
+    from .conftest import Convo
+
+    server.load({"version": 1, "handlers": [{"steps": [{"do": "bash", "command": "echo one"}, {"do": "bash", "command": "echo two"}], "final": "done"}]})
+    c = Convo(server, threads=False)
+    c.user("go")
+    call = c.replies[-1]["content"][-1]
+    hist = list(c.history)
+    c.send([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "content": "one"}]}])
+    c.history = hist
+    status, _, data = server.post(c.body([{"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"], "content": "one"}, {"type": "text", "text": "Stop."}]}]))
+    assert server.app.episode.state()["errors"][-1]["code"] == "stale_history"

@@ -57,6 +57,7 @@ _CONTEXT_PREFIXES = ("<environment_context>", "# AGENTS.md instructions", "<user
                      "<permissions instructions>", "<skill", "<subagent_notification>",
                      # T3's own wake messages to Codex (CodexAdapterV2.ts, codexBackgroundCommandDetail and the subagent detail).
                      "Background command completed", "Subagent completed:", "Subagent failed:", "Subagent cancelled:")
+_INSTRUCTIONS = ("# AGENTS.md instructions", "<user_instructions>")
 _EXEC_HEADER = re.compile(r"\AScript (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n?")
 # Codex yields a running `exec` cell when user input arrives (a steer): the
 # call's output then says only this, and `wait` on the cell gives the rest.
@@ -209,6 +210,11 @@ def to_messages(raw: dict) -> dict:
                 system.append(_text(it.get("content")))
         elif t == "message" and role == "user":
             text = _text(it.get("content"))
+            if text.lstrip().startswith(_INSTRUCTIONS) and not messages:
+                # The project instruction file (coached mode), which Codex
+                # sends as a user message: part of the prompt, as for Pi.
+                system.append(text)
+                continue
             if text.lstrip().startswith(_CONTEXT_PREFIXES):
                 continue
             answered = next((cid for cid, q in questions.items() if text.startswith(q + "\n")), None)

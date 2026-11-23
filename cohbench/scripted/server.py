@@ -279,6 +279,8 @@ class App:
                     h._json(200, {"input_tokens": total}, [("request-id", rid)])
                     return
                 req = parse_request(raw)
+                # Codex may drop a reply it was receiving when a steer arrives.
+                req.dropped_reply_ok = path == codex.PATH
                 if req.system is not None:
                     text = _system_text(req.system)
                     self.log.system_prompt(hashlib.sha256(text.encode()).hexdigest(), text)

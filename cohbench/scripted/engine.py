@@ -583,6 +583,19 @@ class Episode:
             if len(prior) == 1:
                 raise self._replay(log, self.nodes[prior[0]], "c",
                                    f"identical to one earlier resume ({prior[0]})")
+            later = [n for n in self.nodes.values() if n.conv == base.conv and n.created > base.created]
+            if getattr(req, "dropped_reply_ok", False) and len(later) == 1 and later[0].stop_reason == "tool_use":
+                # Codex drops a reply it was receiving when a steer arrives
+                # and asks again with the steer (cohbench/scripted/codex.py).
+                # The one reply after `base` was never acted on: the
+                # conversation goes back to `base` and answers the new request.
+                self.conversations[base.conv]["head"] = base.msg_id
+                log["dropped_reply"] = later[0].msg_id
+                check = req.items[last + 1:]
+                log["base"] = base.msg_id
+                self._identity(log, "c", "resume after a dropped reply",
+                               f"the history equals {base.conv} up to {base.msg_id}; its next reply {later[0].msg_id} was dropped by the client")
+                return base, copy.copy(base.state), check, h_end, "create"
             raise self._unplaced(req, now, log, "c", "stale_history",
                                  f"the history ends at {base.msg_id}, but {base.conv} has replied since")
         check = req.items[last + 1:]
