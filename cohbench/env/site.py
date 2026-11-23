@@ -355,7 +355,7 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
         secret = upstream.provider.placeholder()
     gw = registry.add("container", opaque_name())
     names["gateway"] = gw
-    run(["create", "-i", "--security-opt", "seccomp=builtin", "--name", gw, "--network", up_net,
+    run(["create", "-i", "--ulimit", "core=0", "--security-opt", "seccomp=builtin", "--name", gw, "--network", up_net,
          "-v", f"{log_dir}:/var/log/gateway",
          "-v", f"{cfg_path.resolve()}:/etc/gw/config.json:ro",
          "-e", "GATEWAY_CONFIG=/etc/gw/config.json",

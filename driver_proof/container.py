@@ -539,10 +539,14 @@ def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path
     subnet, gw_ip, bridge_ip, bridge_info = _create_internal_network(internal)
     cleanup.append(("network", egress))
     run(["network", "create", egress])
-    log_dir.mkdir(parents=True, exist_ok=True)
+    # Writable by the gateway's own user whatever the host user (native
+    # Linux), as cohbench/env prepares an episode's (A2-B4).
+    from cohbench.env.site import _host_dir
+
+    log_dir = _host_dir(log_dir)
     cleanup.insert(0, ("container", gw_name))
     run([
-        "create", "-i", "--name", gw_name, "--network", egress,
+        "create", "-i", "--ulimit", "core=0", "--name", gw_name, "--network", egress,
         "-v", f"{log_dir}:{GATEWAY_LOG}",
         "-e", "GATEWAY_STORE_BODIES=1",
         # The provider's route takes its credential on stdin, the one

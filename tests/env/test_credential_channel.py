@@ -110,3 +110,51 @@ def test_the_proof_gateway_takes_its_credential_on_stdin(monkeypatch, tmp_path):
     assert "-i" in create and "GATEWAY_KEY_FILE_CHATGPT=-" in create and "GATEWAY_CREDENTIAL_STDIN=1" in create
     assert not any(str(key.path) in " ".join(a) for a in calls)
     assert stdin == [text.encode()]
+
+
+def test_no_core_dump_and_a_writable_proof_log(monkeypatch, tmp_path, recorded):
+    """A2-S1, A2-B4: both gateway containers start with a core limit of 0,
+    the gateway turns core dumps off for itself, and the proof's log
+    directory is writable by the gateway's user as the episode's is."""
+    import inspect
+    import os
+    import stat
+
+    import gateway.__main__ as gm
+    from driver_proof import container as dk
+
+    calls = []
+    monkeypatch.setattr(dk, "run", lambda args, **kw: calls.append(list(args)) or type("P", (), {"stdout": "", "returncode": 0})())
+    monkeypatch.setattr(dk, "_create_internal_network", lambda name: ("172.31.9.0/24", "172.31.9.10", "172.31.9.1", {}))
+    import cohbench.env.docker as edk
+
+    monkeypatch.setattr(edk, "start_with_stdin", lambda name, data: None)
+
+    def copy_out(name, src, dest, key):
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "local-ca.crt").write_bytes(b"ca")
+        return {"ok": True, "files": [dest / "local-ca.crt"], "error": None}
+
+    monkeypatch.setattr(dk, "copy_out_scanned", copy_out)
+    key = KeySource(tmp_path / "auth.json", _login_text(time.time() + 86400), kind="chatgpt_auth")
+    log = tmp_path / "log"
+    dk.start_topology("codex", "gw", key, log, [], provider="chatgpt")
+    (create,) = [a for a in calls if a[0] == "create"]
+    assert "--ulimit" in create and create[create.index("--ulimit") + 1] == "core=0"
+    assert stat.S_IMODE(os.stat(log).st_mode) == 0o777
+    assert '"--ulimit", "core=0"' in inspect.getsource(site_mod.start_site)
+    assert "no_core_dumps()" in inspect.getsource(gm.serve)
+
+
+def test_the_stdin_write_cannot_block_the_launcher(monkeypatch):
+    """A2-S1: a container that never reads its stdin is killed at the timeout."""
+    import subprocess
+
+    import cohbench.env.docker as edk
+
+    real = subprocess.Popen
+    monkeypatch.setattr(edk.subprocess, "Popen", lambda args, **kw: real(["sleep", "30"], **kw))
+    t0 = time.monotonic()
+    with pytest.raises(edk.DockerError, match="in time"):
+        edk.start_with_stdin("never-reads", b"x" * (8 << 20), timeout=1)
+    assert time.monotonic() - t0 < 15

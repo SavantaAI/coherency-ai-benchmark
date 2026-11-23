@@ -233,15 +233,32 @@ def start_with_stdin(name: str, data: bytes, *, timeout: float = 60) -> subproce
     written to a file. Returns the attach client, which the caller stops
     (`stop_attach`) once the container has read the data; stopping it leaves
     the container running."""
+    import threading
+
     proc = subprocess.Popen(["docker", "start", "-a", "-i", name], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     assert proc.stdin is not None
-    try:
-        proc.stdin.write(data)
-        proc.stdin.close()
-    except (BrokenPipeError, OSError):
+    failed: list[BaseException] = []
+
+    def write() -> None:
+        try:
+            proc.stdin.write(data)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            failed.append(exc)
+
+    # The write cannot block the launcher indefinitely (A2-S1): a container
+    # that never reads its stdin is killed at the timeout.
+    t = threading.Thread(target=write, daemon=True)
+    t.start()
+    t.join(timeout)
+    late = t.is_alive()
+    if late or failed:
         proc.kill()
-        proc.wait(timeout=timeout)
-        raise DockerError(f"could not hand {name} its input on stdin")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise DockerError(f"could not hand {name} its input on stdin" + (" in time" if late else ""))
     return proc
 
 

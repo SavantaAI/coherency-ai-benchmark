@@ -39,7 +39,19 @@ def read_stdin_credential() -> bytes | None:
     return data
 
 
+def no_core_dumps() -> None:
+    """The process holds the real credential in memory: it never writes a
+    core file (A2-S1). Its container is also started with a core limit of 0."""
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, ValueError, OSError):
+        pass
+
+
 def serve(config_path: str | None) -> int:
+    no_core_dumps()
     try:
         config = load_config(config_path, stdin_credential=read_stdin_credential())
         for route in sorted(config.routes, key=lambda r: r.prefix):
