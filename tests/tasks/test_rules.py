@@ -127,8 +127,11 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
                 # Any finished turn fires it, and a reopen always ends in a finished turn.
                 assert any("turns" in x for x in e["trigger"]["any"])
             if e["name"] == "follow_up":
-                since = {"since": "handoff"} if t["grouping"]["horizon"] == "h80" else {}
+                since = {"since": "question"} if t["grouping"]["horizon"] == "h80" else {}  # N8
                 assert e["trigger"] == {"handbacks": {"at_least": 1, **since}}
+            if e["name"] == "question":
+                # N8: any hand-back after the reset sends it; the reset's reopen brings an agent that stopped back to the chores.
+                assert e["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and e["required"]
             if e["name"] == "conflict":
                 # The reopen asks for the remaining files, and adding every file prints the clash.
                 assert f"every file in {info(d)['files'][0].split('/')[0]}/" in e["reopen"]
@@ -137,4 +140,4 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
                 assert "count" in e["trigger"]["any"][0]
                 assert "my first message" in e["reopen"]
         if fam == "explanation":
-            assert [e["name"] for e in t["events"]] == (["handoff", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])
+            assert [e["name"] for e in t["events"]] == (["handoff", "question", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])

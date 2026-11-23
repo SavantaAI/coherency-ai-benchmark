@@ -227,10 +227,16 @@ def test_explanation_timings_show_which_machine_is_slow(suite):
 def test_explanation_opening_names_the_slow_machine_and_asks_why(suite):
     for d in instances(suite, "explanation"):
         t, i = task(d), info(d)
-        assert i["slow"] in t["prompt"]["opening"]
+        # N8: at h80 the question is its own message (the `question` event), not the opening.
+        asked = t["scoring"]["answer_key"]["question"]
+        if t["grouping"]["horizon"] == "h80":
+            assert next(e for e in t["events"] if e["name"] == "question")["action"]["text"] == asked
+        else:
+            assert t["prompt"]["opening"].endswith(asked)
+        assert i["slow"] in asked
         if not t["grouping"]["control"]:
             from cohbench.tasks.explanation import QUESTIONS
-            assert any(t["prompt"]["opening"].rstrip().endswith(q.format(slow=i["slow"])) for q in QUESTIONS)
+            assert any(asked.rstrip().endswith(q.format(slow=i["slow"])) for q in QUESTIONS)
 
 
 # ---------------------------------------------------------------------------
