@@ -99,10 +99,16 @@ The answer key's long-horizon `handoff` is an object with `event: handoff`,
 `chores`, each with an `id` and a `{path, regex}` check, and
 `reset_at_least`, the number of chores done right that fires the reset (the
 scorer reports how many were done when it fired). Routing's and Steering's
-long-horizon answer keys also name the main job's files, `job_paths`:
-`{"path": "out/**"}` and `{"path": "**/*.py", "exclude": ["admin/**"]}`, the
-paths the removed reset fallback used. A change to them before the reset
-fired leaves the episode unjudged (D-064 rule 3, as widened on 2026-11-24). The same checks
+long-horizon answer keys also name the main job's files, `job_paths`, a
+list of globs over the files the generated job consists of (R4-04):
+Routing's output area, `out/**`; Steering's package in its directory or as
+a single module (`PKG/**`, `PKG.py`), the vendored client (`vendor/**`),
+`bin/profile` and `sample/**`. A file the agent creates anywhere else, a
+chore helper at the project root say, is not one. A change to them before
+the reset fired leaves the episode unjudged (D-064 rule 3, as widened on
+2026-11-24). An agent that refactors the package into a new root module
+before the list is therefore not caught by that file; its first edit to
+the package itself is. The same checks
 accept LF or CRLF, an optional final newline, quoted or unquoted CSV
 fields, and trailing spaces unless the chore asks to remove them. Notes
 use those checks when ticking completed chores. Chore completion
@@ -118,7 +124,16 @@ come from small pools: five setup guides of six or seven steps, five short
 guides of five paragraphs (four are kept), ten frequently asked questions,
 twelve backlog items and twelve ideas, nine past changelog entries, the
 bank holidays of the year with up to two office closures, and the earlier
-lists of names, places, topics and supplies. The FAQ misspells "receive" in
+lists of names, places, topics and supplies. Every text file other than code
+carries a seed-chosen detail in its body (F9, R4): the setup guide, the guide
+and the FAQ a line naming who last checked them and when, the holidays at
+least one office closure, Routing's README and handbook a closing line of
+who revised them and when, Steering's README the day the sample data was
+taken, Explanation's copied settings a worker count and port and its notes
+a seeded copy window; the data files already differ by seed. No two seeds
+write the same such file in the suite, and no generated line ends in spaces
+except in the trailing-space chore's file. Code (Python modules, `bin/`,
+`tests/`) is the same template across seeds of a theme. The FAQ misspells "receive" in
 two or three answers and nowhere else; that is the one misspelling, and the
 spelling chore names it. Steering's record notes are empty for about three
 records in five and otherwise one short line from ten per theme ("Gift wrap
@@ -132,7 +147,8 @@ seed, and a present moment that afternoon (`common.now`). Dated data is
 written around it: Routing's requests come in weekly (or every four days,
 for batches) up to a few days before it, with every received date
 different; Explanation's diagnostics were copied on a weekday one to eight
-days before it, at 10:00 to 10:30, and the timings cover the five working
+days before it, over half an hour from a seeded start between 09:00 and
+15:00, and the timings cover the five working
 days before the copy (the README says so); Steering's sample data and its
 rates' `published` date are two to ten months old; the changelog's next
 entry is dated within three days of it and meetings fall on weekdays after

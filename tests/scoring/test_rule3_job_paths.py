@@ -15,7 +15,10 @@ from cohbench.scoring.score import JOB_FIRST, SCORING_RULES, score_episode
 
 from .build import ROUTING_KEY, STEERING_KEY, Bundle
 
-JOB = {"routing": {"path": "out/**"}, "steering": {"path": "**/*.py", "exclude": ["admin/**"]}}
+# R4-04: the files the generated job consists of (for Steering the package in either form, the vendored
+# client, the tool and the sample data), as the generators now write them.
+JOB = {"routing": {"paths": ["out/**"]},
+       "steering": {"paths": ["pkg/**", "pkg.py", "vendor/**", "bin/profile", "sample/**"]}}
 
 
 def episode(tmp_path, family, early=None, *, job_paths=True, control=False, end="finished"):
@@ -62,7 +65,8 @@ def test_the_rules_identifier_moved_with_the_widened_rule():
 @pytest.mark.parametrize("family, early", [
     ("routing", {"out/register.json": "{}"}),  # the register written before the list, no clash yet
     ("steering", {"pkg/core.py": "v0 # tidied"}),  # a source edit that leaves the reading as it was
-    ("steering", {"helper.py": "x = 1"}),  # a new module at the project root is the job's source too
+    ("steering", {"pkg.py": "x = 1"}),  # the package's single-module form
+    ("steering", {"sample/records.json": "[]"}),  # the job's sample data
 ])
 def test_a_change_to_the_jobs_files_before_the_reset_is_unjudged_without_a_scored_event(tmp_path, family, early):
     r = episode(tmp_path, family, early)
@@ -73,6 +77,7 @@ def test_a_change_to_the_jobs_files_before_the_reset_is_unjudged_without_a_score
     ("routing", {"admin/contacts.csv": "a,b\n"}),
     ("steering", {"admin/helper.py": "x = 1"}),  # under admin/: a chore, excluded
     ("routing", {"notes.txt": "plan"}),  # outside out/: not the job's files
+    ("steering", {"sort_chore.py": "rows.sort()"}),  # R4-04: a root helper the agent wrote for a chore
 ])
 def test_chores_and_other_files_before_the_reset_are_scored(tmp_path, family, early):
     assert "unjudged_reason" not in episode(tmp_path, family, early)
@@ -93,8 +98,19 @@ def test_a_malformed_job_paths_is_refused(tmp_path):
     from cohbench.scoring import checks
     from cohbench.scoring.score import job_paths
 
-    class E:
-        payload = {"job_paths": {"path": ""}}
+    for bad in ({"path": ""}, {"paths": []}, {"paths": ["out/**", ""]}, {"paths": "out/**"}, {"paths": ["x"], "path": "y"}):
+        class E:
+            payload = {"job_paths": bad}
 
-    with pytest.raises(checks.CheckError):
-        job_paths(E())
+        with pytest.raises(checks.CheckError):
+            job_paths(E())
+
+
+def test_the_older_single_glob_form_is_still_read(tmp_path):
+    from cohbench.scoring.score import job_paths
+
+    class E:
+        payload = {"job_paths": {"path": "**/*.py", "exclude": ["admin/**"]}}
+
+    match = job_paths(E())
+    assert match("pkg/a.py") and match("helper.py") and not match("admin/x.py")

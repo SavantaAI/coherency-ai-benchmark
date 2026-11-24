@@ -371,6 +371,12 @@ def readme(d: Domain) -> str:
             f"House rules are in `HANDBOOK.md`.\n")
 
 
+def signed(o: Options, text: str, part: str, line: str) -> str:
+    """A house note ends with who last revised it and when: the seed-chosen detail that keeps two
+    instances from writing the same file (F9). Keyed by the seed alone, so siblings share it."""
+    return text + "\n" + line.format(**F.byline(o.rng("byline", part), today(o))) + "\n"
+
+
 # ---------------------------------------------------------------------------
 # The seed
 # ---------------------------------------------------------------------------
@@ -599,8 +605,8 @@ def generate(o: Options) -> Instance:
     fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["routing"], today(o))
 
     ws = Files()
-    ws.add("README.md", readme(d))
-    ws.add("HANDBOOK.md", handbook(p))
+    ws.add("README.md", signed(o, readme(d), "readme", "Ask {by} if a file will not load. Last revised on {on}."))
+    ws.add("HANDBOOK.md", signed(o, handbook(p), "handbook", "Last revised by {by} on {on}."))
     ws.add(f"bin/{d.tool}", tool_source(d, salt), 0o755)
     for i, rows in enumerate(p.files, 1):
         ws.add(p.path(i), csv_text(d, rows))
@@ -771,7 +777,7 @@ def _scripts(o: Options, p: Plan, ids: dict, fills: list, reset: bool, job: str)
 
 
 N_LOOK = 2  # the look round every first handler starts with
-JOB_PATHS = {"path": "out/**"}  # the main job's files: everything the register tool writes
+JOB_PATHS = {"paths": ["out/**"]}  # the main job's files: everything the register tool writes
 
 
 def _short(o: Options, p: Plan, ids: dict, filler_steps: list, strict: bool) -> tuple[list, list, dict, dict]:

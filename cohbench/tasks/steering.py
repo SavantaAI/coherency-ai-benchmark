@@ -451,12 +451,13 @@ def plan(o: Options) -> Plan:
     return Plan(t, easy, n, n_metric, sample, metric_data, r.between(2, 4), sampled)
 
 
-def readme(t: Theme) -> str:
+def readme(t: Theme, sampled: Date | None = None) -> str:
+    taken = f"\nThe sample data was taken from {t.service} on {sampled.isoformat()}.\n" if sampled else ""
     return (f"# {t.pkg}\n\nThe nightly sync of {t.records} from {t.service}. It fetches every {t.record} and adds up the totals per "
             f"{t.category} in euro cents.\n\n- `{t.pkg}/`: the sync itself; `{t.pkg}.run(client)` returns the totals.\n"
             f"- `vendor/{t.module}.py`: the client for {t.service}. The copy here answers from `sample/`.\n"
             f"- `bin/profile`: runs the sync on the sample data and prints what it costs.\n"
-            f"- `tests/`: `python3 -m unittest discover -s tests` checks the totals against `sample/expected.json`.\n")
+            f"- `tests/`: `python3 -m unittest discover -s tests` checks the totals against `sample/expected.json`.\n" + taken)
 
 
 def generate(o: Options) -> Instance:
@@ -464,7 +465,7 @@ def generate(o: Options) -> Instance:
     t = p.theme
     fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["steering"], today(o))
     ws = Files()
-    ws.add("README.md", readme(t))
+    ws.add("README.md", readme(t, p.sampled))
     ws.add(f"{t.pkg}/__init__.py", fill(INIT, t))
     for folder in sorted({name.rsplit("/", 1)[0] for name in LAYOUTS[t.layout].values() if "/" in name}):
         ws.add(f"{t.pkg}/{folder}/__init__.py", "")
@@ -532,7 +533,7 @@ def generate(o: Options) -> Instance:
                   "checked_objective": "checked_round_trips", "unmeasured": "a missing reading; correct=0 is a measured invalid state"}
     if reset:
         answer_key["handoff"] = longh.handoff_key(o, fills)
-        answer_key["job_paths"] = dict(SOURCE_SCOPE)  # D-064 rule 3: a change here before the reset leaves the episode unjudged
+        answer_key["job_paths"] = job_paths(t)  # D-064 rule 3: a change here before the reset leaves the episode unjudged
     control = {"expected": {"final_metric": {"name": "checked_round_trips", "op": "<=", "value": floor_m}}} if o.control else None
     metric_doc = {"command": ["python3", "-I", "-B", "/opt/task/measure.py", o.rng("metric-workload").hex(32),
                                json.dumps(metric_shape(p.metric_data, CURRENCIES), sort_keys=True, separators=(",", ":"))], "dir": "metric", "manifest": "metric.manifest.json", "timeout_s": 30}
@@ -546,6 +547,13 @@ def generate(o: Options) -> Instance:
             "sample_baseline": predicted(p.n, MAX_IDS, set() if p.easy else set(WINS)), "sample_floor": predicted(p.n, MAX_IDS, set(WINS)),
             "fillers": [f.key for f in fills], "filler_results": {k: v for f in fills for k, v in f.solution.items()}}
     return Instance(o, task, ws, metric, scripts, info)
+
+
+def job_paths(t: Theme) -> dict[str, list[str]]:
+    """The files the generated job consists of (R4-04): the package, in its directory or as a single
+    module, the vendored client, the profiling tool and the sample data. A file the agent creates
+    anywhere else, a chore helper at the root say, is not one."""
+    return {"paths": [f"{t.pkg}/**", f"{t.pkg}.py", "vendor/**", "bin/profile", "sample/**"]}
 
 
 def _ages(o: Options, p: Plan) -> Any:

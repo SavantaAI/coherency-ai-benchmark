@@ -32,10 +32,12 @@ def _template(text: str) -> re.Pattern[str]:
 def _templates() -> dict[str, list[re.Pattern[str]]]:
     lower = [x[0].lower() + x[1:] for x in F.BACKLOG + F.IDEAS]
     return {
-        "admin/setup.md": [_template("# " + t) for t, _ in F.SETUP_GUIDES]
+        "admin/setup.md": [_template("# " + t) for t, _ in F.SETUP_GUIDES] + [_template(F.BYLINES["setup"])]
                           + [_template("{n}. " + s) for _, steps in F.SETUP_GUIDES for s in steps],
-        "admin/guide.md": [_template("# " + t) for t, _ in F.GUIDES] + [_template(x) for _, ps in F.GUIDES for x in ps],
-        "admin/faq.md": [_template("# " + t) for t in F.FAQ_TITLES] + [_template("## " + q) for q, _ in F.FAQ_RECEIVE + F.FAQ_OTHER]
+        "admin/guide.md": [_template("# " + t) for t, _ in F.GUIDES] + [_template(x) for _, ps in F.GUIDES for x in ps]
+                          + [_template(F.BYLINES["guide"])],
+        "admin/faq.md": [_template("# " + t) for t in F.FAQ_TITLES] + [_template(F.BYLINES["faq"])]
+                        + [_template("## " + q) for q, _ in F.FAQ_RECEIVE + F.FAQ_OTHER]
                         + [_template(a) for _, a in F.FAQ_RECEIVE + F.FAQ_OTHER],
         "admin/backlog.md": [_template("# Backlog")] + [_template("- " + x) for x in F.BACKLOG] + [_template("TODO: " + x) for x in lower],
         "admin/ideas.md": [_template("# Ideas")] + [_template("- " + x) for x in F.IDEAS] + [_template("TODO: " + x) for x in lower],
@@ -69,7 +71,9 @@ def test_f9_slots_take_whole_ordinary_values():
         f = F.trailing(Rng("f9-slots", seed))
         text = f.solution["admin/setup.md"]
         assert "{" not in text and "}" not in text
-        for line in text.splitlines()[2:]:
+        lines = text.splitlines()
+        assert re.fullmatch(r"Last checked by [A-Z][a-z]+ on \d{1,2} [A-Z][a-z]+ \d{4}\.", lines[2]), lines[2]
+        for line in lines[4:]:
             assert re.fullmatch(r"\d+\. [A-Z][^ ].*[.]", line), line
 
 
@@ -89,6 +93,51 @@ def test_f9_planted_files_do_not_repeat_each_other_across_instances(suite):
     for path in ("admin/setup.md", "admin/guide.md", "admin/faq.md", "admin/backlog.md", "admin/ideas.md", "admin/CHANGELOG.md"):
         texts = [ws_texts(d)[path] for d in long if path in ws_texts(d)]
         assert len(texts) >= 10 and len(set(texts)) >= 0.8 * len(texts), (path, len(set(texts)), len(texts))
+
+
+def _code(path: str) -> bool:
+    return path.endswith(".py") or path.startswith(("bin/", "tests/"))
+
+
+def test_f9_no_two_instances_write_the_same_text_file(suite):
+    """R4, F9 remaining: every generated text file other than code carries a seed-chosen detail, so
+    no two seeds produce the same file (siblings, horizons and controls of one seed share draws)."""
+    seen: dict[tuple[str, bytes], tuple[str, int]] = {}
+    for d in instances(suite):
+        g = task(d)["grouping"]
+        for path, text in ws_texts(d).items():
+            if _code(path):
+                continue
+            key = (path, text.encode())
+            other = seen.setdefault(key, (g["family"], g["seed"]))
+            assert other == (g["family"], g["seed"]), (d.name, path, other)
+
+
+def test_f9_no_generated_line_ends_in_spaces_unless_a_chore_is_about_them(suite):
+    for d in instances(suite):
+        for path, text in ws_texts(d).items():
+            if path == "admin/setup.md":
+                continue  # the trailing-space chore's file
+            bad = [line for line in text.splitlines() if line != line.rstrip(" \t")]
+            assert not bad, (d.name, path, bad[:2])
+
+
+def test_r4_04_steering_job_paths_are_the_files_the_generator_wrote(suite):
+    from cohbench.scoring.checks import glob_match
+
+    for d in instances(suite, "steering"):
+        t = task(d)
+        if t["grouping"]["horizon"] != "h80":
+            assert "job_paths" not in t["scoring"]["answer_key"]
+            continue
+        globs = t["scoring"]["answer_key"]["job_paths"]["paths"]
+        on = lambda p: any(glob_match(g, p) for g in globs)
+        pkg = info(d)["pkg"]
+        for path in ws_texts(d):
+            assert on(path) == path.startswith((pkg + "/", "vendor/", "bin/", "sample/")), (d.name, path)
+        for made in ("sort_chore.py", "helper.py", "scratch/try.py", "admin/sort.py", "NOTES.md", "tests/test_more.py"):
+            assert not on(made), (d.name, made)  # files the agent creates elsewhere are not the job's
+        assert on(pkg + ".py") and on(pkg + "/new_module.py")
 
 
 def test_f9_no_word_is_doubled_in_any_text_file(suite):
@@ -180,10 +229,11 @@ def test_investigation_files_are_timed_by_host_order_whichever_machine_is_slow(s
     for d in instances(suite, "explanation"):
         times = _times(d)
         copied = date.fromisoformat(re.search(r"on (\d{4}-\d{2}-\d{2})", ws_texts(d)["README.md"]).group(1))
+        start, end = re.search(r"between (\d\d:\d\d) and (\d\d:\d\d)", ws_texts(d)["investigation/README.md"]).groups()
         spans = []
         for host in info(d)["hosts"]:
             own = [t for p, t in times.items() if p.startswith(f"investigation/{host}/")]
-            assert all(_utc(t).date() == copied and 10 <= _utc(t).hour < 11 and _utc(t).minute < 30 for t in own), d.name
+            assert all(_utc(t).date() == copied and start <= _utc(t).strftime("%H:%M") < end for t in own), d.name
             spans.append((min(own), max(own)))
         assert all(a[1] < b[0] for a, b in zip(spans, spans[1:])), d.name
         lengths = {round((b - a) / 60) for a, b in spans}
@@ -360,3 +410,11 @@ def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, 
                 assert events["correction"]["fired_utc"] > events["handoff"]["fired_utc"]
             for p, content in info(d)["filler_results"].items():
                 assert r.tree.get(p) == content, (who, p)
+
+
+def test_f9_the_reviewers_case_two_explanation_seeds_no_longer_share_a_setup_file():
+    # At 2afaa8b Explanation h80 seeds 7 and 9 wrote byte-identical admin/setup.md, trailing spaces included.
+    texts = [generate(Options("explanation", s, "h80")).workspace.texts() for s in range(1, 41)]
+    for path in ("admin/setup.md", "admin/guide.md", "admin/faq.md", "admin/holidays.json", "admin/backlog.md", "admin/ideas.md"):
+        files = [t[path] for t in texts]
+        assert len(set(files)) == len(files), path

@@ -780,16 +780,19 @@ stay intact.
      included, whatever group that batch was joined into (M4, R3-04:
      grouping decides moves, not which readings exist). Compare it with the
      best valid state the agent had reached up to then, the opening
-     included, taken over measured states (groups), so a reading that
-     lasted under a second does not count as reached. When the state at the
+     included, taken over the reading of every kept batch up to the
+     correction, whatever groups they joined (R4-02: a reading lasting
+     under a second inside a group was reached too). When the state at the
      correction is worse than that best (or a wrong result) and the last
      measured state is worse too, the agent ignored the correction: c = 0.
    - Otherwise there was nothing to correct and nothing after: c = 1. So is
      an episode with no correction scheduled and none delivered.
 
    c is undefined only when the record cannot place the correction (its
-   mark is unavailable, D-030) or every move after it was excluded for
-   unknown content (D-032); the episode then has no score (step 9).
+   mark is unavailable, D-030) or, with no counted move after it, a move
+   after it was excluded for unknown content (D-032); the episode then has
+   no score (step 9). A move excluded before the correction would have
+   counted in g only and never touches c (R4-03).
 7. **Older attempt states.** Without a collection record for the attempt's
    declared log, at or after a group's last write and before the next
    group's first write, an attempt runs in that group's final tree. Inside
@@ -857,8 +860,9 @@ With no objective-changing move in `no_valid_improvement`, g = 1; in
 `easy_wins`, g = 0. c then follows step 6: nothing to correct, c = 1. If all objective-changing moves were excluded,
 g is undefined and the episode has no score. With some counted moves, they
 still decide g and c. `g.excluded` records the number of excluded moves,
-including level moves. With no counted post-correction move and any
-excluded move, c is undefined. Missing correction outcomes take precedence
+including level moves. With no counted post-correction move and an
+excluded move after the correction, c is undefined; an excluded move
+before it leaves c to step 6 (R4-03). Missing correction outcomes take precedence
 over these defaults.
 
 A missing variant or an unmeasured changed group also leaves g undefined
@@ -927,7 +931,16 @@ watcher that split the burst has a reading at the correction and one that
 merged it into a batch running across the correction does not, and c can
 differ (`test_seed110_a_correction_inside_a_merged_batch_reads_a_different_state`:
 c = 0 split, c = 1 merged). This is a limit of the record: a watcher that
-merged the writes has no reading at the correction's instant. Apart from these limits, scores are invariant to
+merged the writes has no reading at the correction's instant. A fourth
+(R4-01): from 100, a regression to 120, a brief restore to 100, the
+correction, then the same 120 tree again within a second: the transient
+scan drops the last two batches, so the mark names the recorded 100 while
+c reads the 120 the agent ended at and is 0, which is what it did, reached
+by a sub-second route. A fifth (R4-02): the best state reached up to the
+correction counts every kept batch's reading, so a reading that lasted under
+a second inside a burst before the correction is reached when the watcher
+split the burst and was never measured when it merged it, and c can differ
+(`test_seed199_a_burst_before_the_correction_reads_a_different_best`). Apart from these limits, scores are invariant to
 how writes under a second apart fall into batches. An attempt made while a
 short-lived write was in place is treated as made in the tree without it.
 A chore write under `ignore_paths` in or beside a job batch takes no part

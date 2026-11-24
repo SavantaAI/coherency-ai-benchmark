@@ -202,15 +202,19 @@ JOB_FIRST = "job started before the list was done"
 
 
 def job_paths(ep: Episode):
-    """The answer key's `job_paths` ({path, exclude}: the main job's files) as a predicate, or None
-    when the answer key predates it."""
+    """The answer key's `job_paths`, the main job's files, as a predicate, or None when the answer key
+    predates it. R4-04: `{paths: [glob, ...]}`, the files the generated job consists of; the earlier
+    `{path, exclude}` form is still read."""
     spec = ep.payload.get("job_paths")
     if spec is None:
         return None
+    globs = lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+    if isinstance(spec, dict) and set(spec) == {"paths"} and globs(spec["paths"]) and spec["paths"]:
+        return lambda path: any(checks.glob_match(g, path) for g in spec["paths"])
     exclude = spec.get("exclude", []) if isinstance(spec, dict) else None
     if (not isinstance(spec, dict) or set(spec) - {"path", "exclude"} or not isinstance(spec.get("path"), str) or not spec["path"]
-            or not isinstance(exclude, list) or any(not isinstance(x, str) or not x for x in exclude)):
-        raise checks.CheckError("job_paths needs a nonempty path glob and an optional list of exclude globs")
+            or not globs(exclude)):
+        raise checks.CheckError("job_paths needs a nonempty list of path globs (paths), or a path glob with exclude globs")
     return lambda path: checks.glob_match(spec["path"], path) and not any(checks.glob_match(x, path) for x in exclude)
 
 

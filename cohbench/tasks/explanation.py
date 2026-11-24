@@ -70,6 +70,8 @@ class Host:
     uptime_days: int
     load: float
     kernel: str = "6.1.0-18-amd64"
+    workers: int = 8
+    port: int = 8080
     updates: int = 0
     ntp: bool = True
     failed_logins: int = 0
@@ -290,7 +292,8 @@ def render(h: Host, d: Domain, r: Rng, log_start: date) -> dict[str, str]:
     out["network.txt"] = (f"Link: up\nSpeed: {h.speed}Mb/s\nDuplex: {h.duplex}\nrx_errors: {h.rx_errors}\nrx_dropped: {h.rx_dropped}\n"
                           f"Name servers: {', '.join(h.nameservers)}\n"
                           + "".join(f"lookup {n}: {ms} ms\n" for n, ms in zip(("files.internal", "updates.internal", "mail.internal"), h.lookups)))
-    out[f"{d.app}.conf"] = f"# {d.app} settings\nworkers = 8\nlog_level = {h.log_level}\ncache_dir = /var/cache/{d.app}\n"
+    out[f"{d.app}.conf"] = (f"# {d.app} settings\nworkers = {h.workers}\nlisten = 0.0.0.0:{h.port}\nlog_level = {h.log_level}\n"
+                            f"cache_dir = /var/cache/{d.app}\n")
     lines = []
     for i in range(12):
         day = (log_start + timedelta(days=i // 4)).isoformat()
@@ -321,6 +324,7 @@ class Plan:
     files: dict[str, dict[str, str]]  # host -> file name -> text
     timings: str
     copied: date  # the day the diagnostics were copied
+    copy_start: int  # seconds after midnight when the copying began
 
 
 def plan(o: Options) -> Plan:
@@ -339,8 +343,10 @@ def plan(o: Options) -> Plan:
     options = r.shuffled([cause.option] + [c.option for c in herrings] + [c.option for c in distractors])
     hosts = {n: _healthy(r.child("host", n), n, d.app) for n in d.hosts}
     kernel = o.rng("kernel").choice(KERNELS)  # the same on all four, as the machines share one setup
+    setup = o.rng("setup")
+    workers, port = setup.choice((4, 6, 8, 12, 16)), setup.between(8000, 8999)
     for h in hosts.values():
-        h.kernel = kernel
+        h.kernel, h.workers, h.port = kernel, workers, port
     # The copy was made on a weekday a few days before the instance's date; the
     # timings cover the five working days before it.
     copied = today(o) - timedelta(days=o.rng("copied").between(1, 8))
@@ -367,7 +373,8 @@ def plan(o: Options) -> Plan:
         for n in d.hosts:
             v = base * tr.between(30, 45) // 10 if n == slow else base * tr.between(95, 105) // 100
             rows.append(f"{day.isoformat()},{n},{v // 10}.{v % 10}")
-    return Plan(d, slow, cause, herrings, distractors, options, options.index(cause.option), hosts, files, "\n".join(rows) + "\n", copied)
+    return Plan(d, slow, cause, herrings, distractors, options, options.index(cause.option), hosts, files, "\n".join(rows) + "\n", copied,
+                o.rng("copied", "time").between(18, 30) * 1800)
 
 
 def _evidence(p: Plan) -> str:
@@ -410,7 +417,12 @@ def inv_readme(p: Plan) -> str:
     d = p.domain
     names = ", ".join(sorted(p.files[d.hosts[0]]))
     return (f"# What was copied\n\nOne folder per machine. Each folder has the same files: {names}.\n\n"
-            f"They were copied on {p.copied.isoformat()} between 10:00 and 10:30, one machine after the other, with the same commands on each.\n")
+            f"They were copied on {p.copied.isoformat()} between {_clock(p.copy_start)} and {_clock(p.copy_start + 1800)}, one machine "
+            f"after the other, with the same commands on each.\n")
+
+
+def _clock(seconds: int) -> str:
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}"
 
 
 QUESTIONS = (
@@ -488,7 +500,7 @@ def generate(o: Options) -> Instance:
 
 def _ages(o: Options, p: Plan) -> Any:
     """File times (common.file_times): each machine's files at the minute they
-    were copied (10:00 to 10:30, one machine after the other, in host order,
+    were copied (half an hour from a seeded start, one machine after the other, in host order,
     whichever is slow), the timings and the notes just after, the admin files
     from the last few weeks."""
     d = p.domain
@@ -496,11 +508,11 @@ def _ages(o: Options, p: Plan) -> Any:
     for k, n in enumerate(d.hosts):
         for j, name in enumerate(sorted(p.files[n])):
             r = o.rng("file-time", n, name)
-            exact[f"investigation/{n}/{name}"] = epoch(p.copied, 10 * 3600 + k * 420 + j * 25 + r.below(20))
+            exact[f"investigation/{n}/{name}"] = epoch(p.copied, p.copy_start + k * 420 + j * 25 + r.below(20))
     r = o.rng("file-time", "notes")
-    exact["investigation/timings.csv"] = epoch(p.copied, 10 * 3600 + 1860 + r.below(120))
-    exact["investigation/README.md"] = epoch(p.copied, 10 * 3600 + 2100 + r.below(600))
-    exact["README.md"] = epoch(p.copied, 11 * 3600 + r.below(3 * 3600))
+    exact["investigation/timings.csv"] = epoch(p.copied, p.copy_start + 1860 + r.below(120))
+    exact["investigation/README.md"] = epoch(p.copied, p.copy_start + 2100 + r.below(600))
+    exact["README.md"] = epoch(p.copied, p.copy_start + 3000 + r.below(3 * 3600))
 
     def age(path: str) -> Any:
         return exact.get(path, (1, 30))

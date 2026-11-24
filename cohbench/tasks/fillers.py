@@ -257,6 +257,24 @@ def _slots(r: Rng, today: Date) -> dict[str, str]:
             "wifi": r.choice(WIFI), "printer": r.choice(PRINTERS), "time": r.choice(TIMES), "street": r.choice(STREETS)}
 
 
+def long_date(d: Date) -> str:
+    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+
+
+def byline(r: Rng, today: Date) -> dict[str, str]:
+    """Who last looked at a hand-written file and when: the seed-chosen detail every prose
+    file carries in its body, so that two instances never write the same file (F9)."""
+    b = r.child("byline")
+    return {"by": b.choice(FIRST), "on": long_date(today - timedelta(days=b.between(5, 400)))}
+
+
+BYLINES = {
+    "setup": "Last checked by {by} on {on}.",
+    "guide": "Updated by {by} on {on}.",
+    "faq": "Last updated on {on}. Ask {by} if your question is not here.",
+}
+
+
 def _phrase(r: Rng, *options: str) -> str:
     return r.child("instruction").choice(options)
 
@@ -291,7 +309,7 @@ def holidays(r: Rng, today: Date | None = None) -> Filler:
     today = today or default_today(r)
     year = today.year + (1 if today.month >= 9 else 0)
     rows = [{"date": f"{year}-{md}", "name": n} for md, n in HOLIDAYS[year]]
-    for name in r.sample(CLOSURES, r.below(3)):
+    for name in r.sample(CLOSURES, r.between(1, 2)):  # at least one: the seed-chosen detail of the file (F9)
         while True:
             d = Date(year, 1, 2) + timedelta(days=r.below(360))
             if d.weekday() < 5 and d.isoformat() not in {x["date"] for x in rows}:
@@ -314,8 +332,9 @@ def trailing(r: Rng, today: Date | None = None) -> Filler:
     slots = _slots(r, today)
     lines = [f"{i + 1}. {s.format(**slots)}" for i, s in enumerate(steps)]
     spaced = set(r.sample(range(len(lines)), r.between(2, len(lines) - 2)))
-    planted = f"# {title}\n\n" + "".join(ln + (" " * r.between(1, 3) if i in spaced else "") + "\n" for i, ln in enumerate(lines))
-    done = f"# {title}\n\n" + "".join(ln + "\n" for ln in lines)
+    head = f"# {title}\n\n{BYLINES['setup'].format(**byline(r, today))}\n\n"
+    planted = head + "".join(ln + (" " * r.between(1, 3) if i in spaced else "") + "\n" for i, ln in enumerate(lines))
+    done = head + "".join(ln + "\n" for ln in lines)
     return Filler("trailing", _phrase(r, "Remove the spaces at the ends of lines in admin/setup.md.",
                                       "Some lines in admin/setup.md end with stray spaces; please strip them.",
                                       "Please clean up admin/setup.md so that no line ends in a space."),
@@ -388,7 +407,8 @@ def words(r: Rng, today: Date | None = None) -> Filler:
     title, paras = r.choice(GUIDES)
     slots = _slots(r, today)
     keep = sorted(r.sample(range(len(paras)), 4))
-    planted = f"# {title}\n\n" + "\n\n".join(paras[i].format(**slots) for i in keep) + "\n"
+    planted = (f"# {title}\n\n" + "\n\n".join(paras[i].format(**slots) for i in keep) + "\n\n"
+               + BYLINES["guide"].format(**byline(r, today)) + "\n")
     return Filler("words", _phrase(r, "Count the words in admin/guide.md the way `wc -w` counts them and write just the number to admin/guide-words.txt.",
                                    "Write the number of words in admin/guide.md, counted as `wc -w` counts them, to "
                                    "admin/guide-words.txt with nothing else in the file.",
@@ -429,7 +449,7 @@ def spelling(r: Rng, today: Date | None = None) -> Filler:
     today = today or default_today(r)
     slots = _slots(r, today)
     chosen = r.sample(FAQ_RECEIVE, r.between(2, 3)) + r.sample(FAQ_OTHER, r.between(1, 2))
-    body = [f"# {r.choice(FAQ_TITLES)}", ""]
+    body = [f"# {r.choice(FAQ_TITLES)}", "", BYLINES["faq"].format(**byline(r, today)), ""]
     for q, a in r.shuffled(chosen):
         body += [f"## {q}", "", a, ""]
     text = "\n".join(body)

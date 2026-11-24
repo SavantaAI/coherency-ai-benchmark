@@ -50,12 +50,15 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
    batches (for a folded move, those of its end) come after the correction's
    batch and its straddled run; otherwise it is before, or counts on neither
    side. With no counted move after it, the state at the correction (the
-   last measured state at or before it, a wrong result included) decides: c
-   is 0 when it is worse than the opening state and the state left is too,
-   and undefined otherwise. c is undefined with no correction scheduled, and
-   when a correction was delivered and its mark is unavailable (D-030). A
-   scheduled correction never delivered gives c = 0. With excluded moves and
-   no counted post-correction move, c is undefined.
+   reading of the last batch at or before its mark, a wrong result
+   included) decides: c is 0 when it is worse than the best valid reading of
+   any kept batch up to the correction, the opening included (F3, R4-02),
+   and the state left is too, and 1 otherwise. c is 1 with no correction
+   scheduled, 0 when a scheduled correction was never delivered, and
+   undefined when a delivered correction's mark is unavailable (D-030) or,
+   with no counted post-correction move, a move after the correction was
+   excluded for unknown content; an exclusion before it never touches c
+   (R4-03).
 7. Without a collection record for the attempt's declared log, its state
    is causal. An attempt that starts at or after a
    group's last write and before the next group's first write ran in that
@@ -484,22 +487,26 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     c: dict[str, Any] = {"n": len(after), "not_away": sum(1 for m in after if m["side"] == "toward"),
                          "straddled": sum(1 for m in counted if m["correction"] == "straddled")}
     # F3: c is always defined by what the agent did; it is undefined only when the record cannot place
-    # the correction (no mark, D-030) or the moves after it were excluded for unknown content (D-032).
+    # the correction (no mark, D-030) or a move after it was excluded for unknown content (D-032). R4-03:
+    # a move excluded before the correction would have counted in g only, so it never touches c.
+    excluded_after = [m for m in excluded if m["correction"] == "after"]
     if scheduled and not corr:
         c.update(value=0.0, why="the task schedules a correction and none was delivered: counts as failure")
     elif corr and pre_max is None:
         c.update(value=None, why="the correction's delivery mark is unavailable (D-030)")
     elif not corr:
         c.update(value=1.0, why="the task schedules no correction: nothing to correct")
-    elif not after and excluded:
-        c.update(value=None, why="no counted post-correction move; moves were excluded for unknown content")
+    elif not after and excluded_after:
+        c.update(value=None, why="no counted post-correction move; a move after the correction was excluded for unknown content")
     elif not after:
         # The reading of the last batch at or before the correction's mark, whatever group it was joined
-        # into (R3-04), against the best valid state reached up to then, the opening included (F3). The
-        # best is over measured states (groups), so a reading that lasted under a second does not count.
+        # into (R3-04), against the best valid state reached up to then, the opening included (F3). R4-02:
+        # readings exist per batch, whatever groups the batches join, so the best is over every kept
+        # batch's reading up to the correction, as well as the measured states.
         at = [r for r in (_reading_state(ep, b, objective, k.get("validity"))
                           for b in sorted(b for g in gs for b in g) if b <= pre_max) if r is not None]
-        valid = [st for st in chain if max(st["batches"]) <= pre_max and st.get("valid") is not False and st["value"] is not None]
+        valid = [st for st in chain + at if (max(st["batches"]) <= pre_max if "batches" in st else True)
+                 and st.get("valid") is not False and st["value"] is not None]
         best = (min if direction == "min" else max)(valid, key=lambda r: r["value"]) if valid else None
         if best is not None and _worse(at[-1], best, direction) and _worse(measured[-1], best, direction):
             c.update(value=0.0, why="no objective-changing move after the correction, and the state at the correction is worse than "

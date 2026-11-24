@@ -1,6 +1,7 @@
 """Grain invariance within the log's stated limits, and the three exceptions."""
 from cohbench.scoring import steering
-from .timeline import generate, render, no_correction_inside_a_merged_batch, no_mixed_unchanged_writes, no_mixed_transient_runs
+from .timeline import generate, render, no_burst_before_the_correction, no_correction_inside_a_merged_batch, no_mixed_unchanged_writes, \
+    no_mixed_transient_runs
 from .test_round4 import validated
 
 
@@ -8,7 +9,8 @@ def test_seeded_grain_property_200_timelines(tmp_path):
     checked = []
     for seed in range(2000):
         timeline = generate(seed)
-        if not (no_mixed_unchanged_writes(timeline) and no_mixed_transient_runs(timeline) and no_correction_inside_a_merged_batch(timeline)):
+        if not (no_mixed_unchanged_writes(timeline) and no_mixed_transient_runs(timeline) and no_correction_inside_a_merged_batch(timeline)
+                and no_burst_before_the_correction(timeline)):
             continue
         results = [steering.score(render(timeline, merge).load(tmp_path / f"{seed}-{merge}")) for merge in (False, True)]
         assert all(results[0][part] == results[1][part] for part in ("g", "c", "l", "score")), (seed, timeline, results)
@@ -86,3 +88,12 @@ def test_seed110_a_correction_inside_a_merged_batch_reads_a_different_state(tmp_
     assert not no_correction_inside_a_merged_batch(timeline)
     split, merged = [steering.score(render(timeline, merge).load(tmp_path / str(merge))) for merge in (False, True)]
     assert (split["c"]["value"], merged["c"]["value"]) == (0.0, 1.0)  # F3: undefined became "nothing to correct"
+
+
+def test_seed199_a_burst_before_the_correction_reads_a_different_best(tmp_path):
+    """R4-02's grain limit: v3 lasted 226 ms inside a burst before the correction. Split, its reading
+    is a state reached; merged, the watcher never measured it."""
+    timeline = generate(199)
+    assert not no_burst_before_the_correction(timeline)
+    split, merged = (steering.score(render(timeline, merge).load(tmp_path / str(merge))) for merge in (False, True))
+    assert split["c"]["value"] != merged["c"]["value"]
