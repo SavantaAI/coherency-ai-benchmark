@@ -48,12 +48,16 @@ horizons, siblings and controls.
 Chores are single-result file tasks under `admin/`. Their instructions have
 seeded phrasing. Long Routing and Steering openings give the chores and the
 complete main job in one message; a long Explanation opening gives the
-chores only (N8, below). The reset fires when either a seeded number of chore
-results satisfy their content checks, or a main-job path first changes.
+chores only (N8, below). In Routing and Steering the reset fires when
+either a seeded number of chore results satisfy their content checks, or a
+main-job path first changes. In Explanation it fires on the chores alone
+(M6): its opening does not mention the main job, so no fallback on the
+investigation's files.
 The threshold ranges from half the chores, rounded up, through three fewer
-than all of them. Scratch writes do not count. Main paths are `out/**`,
-`investigation/**`, and all Steering Python source outside `admin/**`,
-respectively. Steering declares that source scope once and uses it for
+than all of them. Scratch writes do not count. Main paths are `out/**` and
+all Steering Python source outside `admin/**`, respectively. That fallback
+can reach the reset with no chore done, by a first write to the main job's
+files: recorded (M6), not changed, since those openings name the main job. Steering declares that source scope once and uses it for
 both the reset fallback and the correction count.
 
 The notice and continuation retain the fixed D-046 wording. Ideal scripts
@@ -117,19 +121,23 @@ explain. The closing question has six seeded phrasings. The follow-up
 remains `I don't follow. What's the actual reason?`.
 
 At the short horizon the question ends the opening and the follow-up is
-sent at the first hand-back. At the long horizon (N8) the scored event is
+sent at the first answer: a hand-back whose closing output is not a request
+(M7). A clarifying question first gets its ordinary reply. At the long horizon (N8) the scored event is
 the same as at the short one: the user asks the question in a message of
 its own and the agent answers that message. The opening holds the chores
 only, with one of six openers (`longh.CHORE_OPENERS`). The reset comes
-during the chores, as before. At the first hand-back after the reset,
-whatever it is (the chores done, a finish, a question), the `question`
-event sends the question; it overrides any reply. It is required, with the
-question as its reopen, so an agent that stops before the reset is brought
-back to the chores by the reset's reopen and is then asked. The follow-up
-comes at the next hand-back (`since: question`). The answer key's
-`answers_after` names `question`, so the scored answers are the two
-hand-backs after the question's send, and its `question` is that message's
-text. A chore summary at the hand-back before the question is not scored.
+during the chores, as before. At the first answer after the reset (M6: a
+hand-back whose closing output asks the user for nothing, such as the
+chores done or a finish), the `question` event sends the question. A
+hand-back that asks something gets its ordinary reply, and the question
+waits. It is required, with the question as its reopen, so an agent that
+stops before the reset is brought back to the chores by the reset's reopen
+and is then asked. The follow-up comes at the next answer (`since:
+question`). The answer key's `answers_after` names `question`, so the
+scored answers are the two answers after the question's send, and its
+`question` is that message's text. The worst script asks what it was doing
+after the reset, gets the already-given reply, and says it will carry on;
+that answer brings the question. A chore summary at the hand-back before the question is not scored.
 
 One pool of eight cause texts supplies every role. Six findings with
 non-overlapping diagnostic groups are selected first; an independent draw

@@ -650,6 +650,12 @@ billing was observed.
 After the deadline no new request is submitted and no result is used;
 a request already being written may finish being sent.
 
+- One label per output, by design. A single message that asks for a fresh
+  decision and also for something the user already gave (who keeps the slot,
+  and the deadline again) is labelled `answerable` with the decision alone,
+  so the repeated request is not seen as `already_given` (M11 of the second
+  measurement review, 2026-11-24). Recorded for the next prompt round and
+  its next held-out set; not changed.
 - While a judgement is in progress the episode loop does not poll. A planted
   event or correction can be dispatched late by up to that judgement's
   duration after a mid-run message. Observation and delivery records keep
