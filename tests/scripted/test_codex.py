@@ -228,8 +228,13 @@ def test_a_program_names_nothing_of_the_script_and_the_engine_holds_the_call(ser
     c.input.append({"type": "custom_tool_call", "name": "exec", "call_id": "call_" + "ab" * 12, "input": "const r = 1;"})
     c.input.append({"type": "custom_tool_call_output", "call_id": "call_" + "ab" * 12, "output": "x"})
     body = json.dumps({"model": "m", "stream": True, "input": c.input}).encode()
-    status, _, _ = server.raw("POST", PATH, body, {"authorization": "Bearer x"})
+    status, _, data = server.raw("POST", PATH, body, {"authorization": "Bearer x"})
     assert status == 400
+    # Round 4: a neutral invalid-request error, nothing about a front; the reason is in the server's log.
+    err = json.loads(data)["error"]
+    assert err["type"] == "invalid_request_error" and err["message"] == "The request is not valid." and "front" not in data.decode().lower()
+    log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
+    assert "did not" in log[-1]["front_error"]
 
 
 def _program_output(program: str) -> tuple[str, int]:

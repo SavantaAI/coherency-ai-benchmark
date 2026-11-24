@@ -47,21 +47,14 @@ HOP_BY_HOP = {
     "upgrade",
     "expect",
 }
-def _relayed_drop(resp, relay) -> set[str]:
-    """Response header names the client does not get (Relay._send_head):
-    hop-by-hop ones, those the response's Connection header names, and the
-    route's own (`Relay.client_drop`)."""
-    named = {t.strip(" \t").lower() for v in (resp.msg.get_all("Connection") or []) for t in v.split(",")}
-    return HOP_BY_HOP | named | (relay.client_drop() if relay is not None else set())
-
-
 # Credentials a client might send. They are dropped and replaced by the route's.
 CLIENT_CREDENTIALS = {"x-api-key", "authorization"}
 # Response headers a subscription route never relays (A-S4).
 SUBSCRIPTION_DROPPED = {"set-cookie", "set-cookie2", "location", "content-location"}
 # Headers that vouch for the upstream's body; a projected body is another one (A-B4).
 # Request headers that describe a body: dropped with a dropped body (A2-B6).
-BODY_HEADERS = {"content-type", "content-encoding", "content-md5", "digest", "content-digest", "repr-digest", "content-language", "content-location"}
+BODY_HEADERS = {"content-type", "content-encoding", "content-md5", "digest", "content-digest", "repr-digest", "content-language", "content-location",
+                "content-range"}
 INTEGRITY_HEADERS = {"content-md5", "digest", "content-digest", "repr-digest", "etag"}
 READ_CHUNK = 64 * 1024
 MAX_LINE = 8192
@@ -1351,10 +1344,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "upstream_path": record.get("upstream_path"),
             "request_headers_sent": [[n, "[credential]" if n.lower() in masked else v] for n, v in sent_headers],
             "status": record.get("status"),
-            # The header list the client got: hop-by-hop headers, those the
-            # response's Connection names, and the route's dropped ones removed (round 3).
-            "response_headers": ([[n, v] for n, v in resp.getheaders() if n.lower() not in _relayed_drop(resp, relay)]
-                                 if resp is not None and relay.head_clean else None),
+            # The header list the client was sent, as sent (Relay._send_head):
+            # a projected answer's own type and length included (round 4).
+            "response_headers": (relay.client_headers if resp is not None and relay.head_clean else None),
             "request_body": _note(record.get("request_body_withheld")),
             "response_body": _note(record.get("response_body_withheld")),
             "outcome": {
@@ -1390,6 +1382,7 @@ class Relay:
         self.reader: BodyReader | None = None
         self.sent = 0
         self.head_clean = False
+        self.client_headers: list[list[str]] | None = None  # as sent to the client (_send_head)
         self.refused = False
         self._finished = False
 
@@ -1453,23 +1446,28 @@ class Relay:
         # agent's client (A-S4); a projected body has its own type and no
         # integrity header of the upstream's body (A-B4).
         drop = self.client_drop()
+        sent: list[list[str]] = []
         if getattr(self, "projection", None) is not None:
-            h.send_header("Content-Type", "application/json")
+            sent.append(["Content-Type", "application/json"])
         for name, value in resp.getheaders():
             lname = name.lower()
             if lname in HOP_BY_HOP or lname in resp_connection or lname in drop:
                 continue
             if lname == "content-length" and framing != "none":
                 continue
-            h.send_header(name, value)
+            sent.append([name, value])
         if framing.startswith("length:"):
-            h.send_header("Content-Length", framing.split(":", 1)[1])
+            sent.append(["Content-Length", framing.split(":", 1)[1]])
         elif framing == "chunked":
-            h.send_header("Transfer-Encoding", "chunked")
+            sent.append(["Transfer-Encoding", "chunked"])
         elif framing == "close":
             h.close_connection = True
         if h.close_connection:
-            h.send_header("Connection", "close")
+            sent.append(["Connection", "close"])
+        for name, value in sent:
+            h.send_header(name, value)
+        # What the stored metadata says the client got (round 4).
+        self.client_headers = [[n, v] for n, v in sent if n.lower() not in HOP_BY_HOP]
         try:
             h.end_headers()
         except OSError:
@@ -1520,7 +1518,9 @@ class Relay:
         kind = inference_kind(self.route.usage_format, h.command, h._route_path) if ok_2xx else None
         self.parser = UsageParser(self.route.usage_format, kind, streaming)
         self.reader = BodyReader(resp.fp, framing, upstream_length(resp.msg) if framing == "length" else None)
-        self.projection = self.route.projections.get((h.command, h._route_path or ""))
+        # A bodyless answer (a 304, a 204, HEAD) has nothing to project: it
+        # passes with its own headers (round 4).
+        self.projection = self.route.projections.get((h.command, h._route_path or "")) if framing != "none" else None
         if framing == "none":
             self._send_head(resp, "none")
             self._open_store()  # an empty, complete body (204, 304, HEAD)

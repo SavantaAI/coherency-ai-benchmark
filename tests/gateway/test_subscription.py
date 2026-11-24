@@ -610,7 +610,7 @@ def test_allowed_gets_forward_only_the_observed_query_and_no_body(tmp_path, upst
         gw = Gateway(server, tmp_path / "logs")
         body = json.dumps({"model": "gpt-hidden", "stream": True}).encode()
         gw.request("GET", "/chatgpt/backend-api/codex/models?client_version=0.171.0&who=me&x=1", body=body,
-                   headers={**CLIENT, "Content-Encoding": "identity", "Content-MD5": "x"})
+                   headers={**CLIENT, "Content-Encoding": "identity", "Content-MD5": "x", "Content-Range": "bytes 0-9/10"})
         seen = upstream.seen[-1]
         assert seen.path == "/backend-api/codex/models?client_version=0.171.0" and seen.body == b""
         line = gw.log_lines(1)[-1]
@@ -618,7 +618,7 @@ def test_allowed_gets_forward_only_the_observed_query_and_no_body(tmp_path, upst
         # A2-B6: nothing read from the dropped body, and its headers went with it.
         assert line.get("model") is None and line.get("request_stream") is None
         sent = {k.lower() for k, _ in seen.headers}
-        assert not sent & {"content-type", "content-encoding", "content-md5", "content-length"}
+        assert not sent & {"content-type", "content-encoding", "content-md5", "content-length", "content-range"}  # round 4: Content-Range too
         gw.request("GET", "/chatgpt/backend-api/wham/accounts/check?account=1", headers=CLIENT)
         assert upstream.seen[-1].path == "/backend-api/wham/accounts/check"
     finally:
@@ -754,3 +754,28 @@ def _swallow(fn):
         fn()
     except Exception:  # noqa: BLE001
         pass
+
+
+def test_round_4_gateway_minors(chatgpt_factory, upstream):
+    """The stored metadata of a projected account answer holds the type and
+    length the client was sent; a bodyless 304 on the account path passes
+    with its own headers (no added JSON type, ETag kept, nothing projected).
+    (A narrowed GET dropping Content-Range: test_allowed_gets_forward_only_the_observed_query_and_no_body.)"""
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(200, json.dumps(ACCOUNTS).encode(), headers=[("Content-Type", "text/html"), ("ETag", '"e1"')])
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 200
+    line = gw.log_lines(1)[-1]
+    meta = json.loads((gw.log_dir / "bodies" / f"{line['id']}.meta.json").read_text())
+    hdrs = {n.lower(): v for n, v in meta["response_headers"]}
+    assert hdrs["content-type"] == "application/json" and hdrs["content-length"] == str(len(data)) and "etag" not in hdrs
+
+    def not_modified(h, s):
+        h.send_response_only(304)
+        h.send_header("ETag", '"e1"')
+        h.end_headers()
+
+    upstream.behavior = not_modified
+    resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
+    assert resp.status == 304 and data == b"" and resp.getheader("ETag") == '"e1"' and resp.getheader("Content-Type") is None
+    assert "projected" not in gw.log_lines(2)[-1]

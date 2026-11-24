@@ -39,6 +39,9 @@ from .script import ScriptError, load_script
 from .wire import (MAX_BODY_BYTES, ApiError, encode_event, message_body, parse_request, prompt_tokens,
                    sse_events)
 
+# What a client is told about a request a front cannot read: nothing about the front.
+NEUTRAL_INVALID = "The request is not valid."
+
 API_PATHS = ("/v1/messages", "/v1/messages/count_tokens", codex.PATH)
 # Codex's two other calls on a ChatGPT login, answered so it starts as it
 # would on the real backend (cohbench/scripted/codex.py).
@@ -264,7 +267,10 @@ class App:
                     try:
                         raw = codex.to_messages(raw, lookup=self.episode.tool_call, ids=self.episode.wire_ids)
                     except codex.FrontError as e:
-                        raise ApiError(400, "invalid_request_error", str(e)) from None
+                        # The client gets a neutral invalid-request error; the
+                        # reason stays in the server's own log (round 4).
+                        record["front_error"] = str(e)
+                        raise ApiError(400, "invalid_request_error", NEUTRAL_INVALID) from None
                     except (codex.Pending, codex.NothingNew) as e:
                         # Answered by the front alone; the engine sees nothing.
                         items = [e.item] if isinstance(e, codex.Pending) else []
