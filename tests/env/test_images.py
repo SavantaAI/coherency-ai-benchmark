@@ -363,3 +363,27 @@ def test_provision_reuses_services_by_default(fake_docker):
     _, record = images.provision("pi")
     assert record["built"] == []
     assert len(record["reused"]) == 5
+
+
+def test_no_file_the_images_place_in_the_agent_container_carries_commentary():
+    """Round neon, M5: the configuration files copied into a harness image
+    hold settings only; why each is set is in the READMEs."""
+    from cohbench.env.site import REPO_ROOT
+
+    for rel in ("docker/codex/config.toml", "docker/codex/settings.json", "docker/pi/settings.json", "docker/claude/settings.json"):
+        text = (REPO_ROOT / rel).read_text()
+        assert not [line for line in text.splitlines() if line.strip().startswith(("#", "//"))], rel
+    assert 'web_search = "disabled"' in (REPO_ROOT / "docker/codex/config.toml").read_text()
+    entry = (REPO_ROOT / "docker/base/entrypoint.sh").read_text()
+    assert [line for line in entry.splitlines() if line.strip().startswith("#")] == ["#!/bin/sh"]
+
+
+def test_the_host_log_directory_has_the_narrowest_writable_mode(tmp_path):
+    """Round neon, m4: others may create and enter, not list; sticky."""
+    import stat
+
+    from cohbench.env.site import HOST_DIR_MODE, _host_dir
+
+    d = _host_dir(tmp_path / "log")
+    mode = stat.S_IMODE(d.stat().st_mode)
+    assert mode == HOST_DIR_MODE == 0o1733 and mode & stat.S_ISVTX and not mode & stat.S_IROTH
