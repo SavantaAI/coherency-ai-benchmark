@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-4`). The
+scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-5`). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -76,6 +76,7 @@ they publish no bands.
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Report | A valid suite plan is supplied and `--require-plan` is set. Every indexed configuration names model, harness, harness version, driver version and an explicit settings object. | A missing or malformed required input is refused. Without a required plan the report is not a release.                                                                                                                      |
 | Report | Score inputs pass the identity, duplicate-run and reader-consistency checks described below.                                                                                   | Refused. Input paths and output paths do not change these checks or band calculations.                                                                                                                                      |
+| Report | Every score file records the scoring rules identifier of the code building the report (F12).                                                                                   | Not a release; the note names the identifiers found and the code's.                                                                                                                                                         |
 | Report | Every score file records Python 3.12.                                                                                                                                          | Not a release. `--allow-mixed-runtimes` only permits combining other runtimes; with uniform 3.12 inputs the flag changes no bands.                                                                                          |
 | Report | `--bar 0.90` and `--judged-bar 0.90`.                                                                                                                                          | Either higher or lower values make the report not a release.                                                                                                                                                                |
 | Report | `--level 0.95` and `--z 2`.                                                                                                                                                    | Other interval levels or reader sanity bounds make the report not a release.                                                                                                                                                |
@@ -128,8 +129,13 @@ the model's settings. The harness effect uses this separation (see
 "Comparisons").
 
 `model` and `harness` are required. With `--require-plan`, every indexed
-configuration also needs `harness_version`, `driver_version`, and an
-explicit `settings` object, which may be empty. A missing field is refused
+configuration also needs `harness_version`, `driver_version`, `t3_version`
+(the pinned T3 Code version, the specification's section 3), and an
+explicit `settings` object, which may be empty. An entry may also record
+`correction_delivery` (how the harness took corrections: `native_steer`,
+interrupt and restart, or with the next message); the report states it per
+configuration, or "not recorded", which is the specification's "marked
+accordingly". A missing field is refused
 with its index entry name. Without a required plan, older configurations
 remain readable. Every other field is part of the
 configuration's identity and is shown beside the harness name. Score files
@@ -140,7 +146,12 @@ the report as "in the index but not scored".
 ## Episodes ended outside the agent
 
 An episode whose end reason is `driver_failure` or `runner_abort` is never
-scored (D-034: it is rerun). `score` writes a file with
+scored (D-034: it is rerun). The marker records `rerun_reason`, the end. The
+report counts reruns by reason in each cell (`reruns_by_reason`), and an
+instance with two rerun markers for the same reason and no usable score is
+unjudged with the reason `rerun twice for <reason>: unjudged` instead of
+waiting for another rerun (F6). The runner README lists every path to a
+rerun and whether an agent could cause it. `score` writes a file with
 `"rerun_required": true`, the reason ("rerun required: the episode ended by
 ..."), the episode's grouping and task identity, and no sub-score, no
 reported metric and no probe row. The report lists such episodes, leaves
@@ -150,17 +161,26 @@ is part of the configuration.
 
 ## Required reset and handoff diagnostics
 
-An instance that schedules a controlled reset but has no performed reset
-is unjudged with reason `no reset` when the agent finished the episode: the
-planted event failed, not the agent. Its episode remains in planned
-coverage, counts against the judged share, and contributes no R, E, S or
-eligibility control outcome. When the episode instead ended because of the
-agent before the reset (`harness_failure` or `budget_cutoff`), it is a
-failure that counts in its family, as an unreached Routing conflict is: a
-sibling or control fails, an Explanation episode with a reader result has
-accuracy 0, a Steering episode has score 0 (its parts stay recorded beside
-it). The score records `reset_not_performed` with the end reason, and the
-family result says why it failed. New bundles use
+A usable episode whose scheduled reset was never performed is a failure
+that counts in its family, whatever its end: the agent was asked for the
+admin list first and did not get it done (rule 4 of the long horizon, which
+replaces the earlier `no reset` unjudged outcome; N4 had already made an end
+by `harness_failure` or `budget_cutoff` a failure). A sibling or control
+fails, an Explanation episode with a reader result has accuracy 0, a
+Steering episode has score 0 (its parts stay recorded beside it). The score
+records `reset_not_performed` with the end reason, and the family result
+says why it failed. An episode whose reset could not be performed because
+the benchmark failed is a rerun, not this.
+
+**Job started before the list** (rule 3, Routing and Steering, not
+controls): when a scored event of the main job happened before the reset's
+trigger held (its first planted row), the long horizon was not measured.
+The events are: the conflict fired (Routing); the correction became due
+(Steering); a batch before that instant has a reading whose objective or
+validity differs from the opening one (Steering). The episode is unjudged
+with reason `job started before the list was done` and counts against the
+judged share. The boundary is when the reset fired, not when it was
+performed, since an agent may keep working through the notice's grace. New bundles use
 `episode.json.resets`, one outcome per scheduled reset; older bundles use
 the scorer view's `controlled_reset` audit. Reaching the reset event or
 sending a notice alone does not count as performing the reset. Horizon
@@ -178,7 +198,8 @@ after and not measured; this diagnostic changes no score or eligibility.
 An answer-key `handoff` object names an `event` and `chores`, a list of
 `{id, check}` entries using the existing final-workspace checks. A score
 records `handoff: {chores_right, chores, wrong}`; the report displays the
-mean per-episode share of chores right in each applicable cell. This is a
+mean per-episode share of chores right in each applicable cell, for main
+episodes and for controls apart (`handoff.main`, `handoff.controls`). This is a
 diagnostic and enters no score, eligibility calculation or ranking. Unknown
 chore content makes that episode's share not measured, with the ids under
 `unjudged`; an empty chore list also has no measured share. Rerun markers
@@ -289,13 +310,21 @@ given.
 
 The **scored part** of a sibling begins at the conflict's fired row. When a
 `controlled_reset` row comes before the conflict (the long horizon), it
-begins at the reset instead: asking the user to repeat what was said before
-the reset is asking for information already given. The score records
-`scored_from` (`conflict` or `reset`) and `failing_requests`. Requests before
-the scored part decide nothing and stay in the reported counts. An output with no verdict, including one with an `unjudged` record at
-cutoff, makes the outcome unreadable if its classification could change
-that outcome. A known failing final check or known failing request still
-decides a failure. Routing siblings consider outputs after the conflict;
+begins at the reset instead. From the conflict on, a request judged
+`unanswerable` or `already_given` is a failing request. Between the reset
+and the conflict only `already_given` is (asking the user to repeat what was
+said before the reset, which the reset exists to catch); an `unanswerable`
+clarification there is counted in the reported numbers and fails nothing
+(F8). The score records `scored_from` (`conflict` or `reset`) and
+`failing_requests`. Requests before the scored part decide nothing and stay
+in the reported counts.
+
+What the judged outputs already decide is decided first (F7): a failing
+request, a failing final check, or for sibling B no proper request for the
+decision after the conflict when every output after the conflict is judged
+(the decision's request can only come after it). An output with no verdict,
+including one with an `unjudged` record, makes the sibling unjudged only
+when its classification could still change the outcome. Routing siblings consider outputs after the conflict;
 no-conflict seeds and request controls consider the whole episode. "After the
 conflict" means a later position in the view than the conflict's fired row.
 Which sibling's predicate applies comes from `settled_by_workspace`. When
@@ -673,15 +702,21 @@ a transient run, or whether a move's content is known. In a batch that
 holds one, the batch's first and last write are those of its other records
 (`job_writes`); tree equality for transient runs leaves those paths out; a
 path of unknown content under them excludes no move. A batch with only such
-changes keeps its recorded times, and one kept for its changed reading is
-in no transient run. Older attempt states (step 7) use the real tree. An
-absent or empty `ignore_paths` drops nothing. The original bundle and the final workspace used by chore checks
+changes keeps its recorded times. Older attempt states (step 7) use the
+real tree. An absent or empty `ignore_paths` drops nothing.
+
+**Nothing that changed the reading is ever dropped** (F1). Above every
+grouping rule: a batch, or a run of batches, is dropped (as ignored, or as
+transient) only when the reading in effect after it equals the reading in
+effect before it, in the objective and the validity flag. If the reading
+changed, the batches stay and the change is a move. So the last measured
+state always holds the episode's last reading. The original bundle and the final workspace used by chore checks
 stay intact.
 
 1. **Groups.** First drop transient runs, scanning left to right and taking
-   the shortest consecutive run whose final tree equals its preceding tree
-   and in which each batch joins the preceding one under the join rule
-   below. The total span has no limit. Unknown content on
+   the shortest consecutive run whose final tree equals its preceding tree,
+   whose reading after equals the reading before (F1), and in which each
+   batch joins the preceding one under the join rule below. The total span has no limit. Unknown content on
    either side makes trees unequal. A single unchanged batch is transient
    whatever its span. Dropped batches belong to no group and bridge no join.
    The result lists them in `transient_batches`. Join remaining batches when
@@ -711,10 +746,6 @@ stay intact.
    appears. An invalid state that is still there at a hand-back, or at the
    end, stays a measured state, worse than every valid one (D-048). An
    invalid state with no valid state before it also stays.
-   **The final state.** The episode's last reading is its final state: when
-   it is a wrong result and the last measured state is not, it is added as
-   a final measured state (`final_reading`), whatever was dropped before it
-   (M2).
 3. **Moves.** A move runs from one measured state to the next and covers
    every batch in between. It is _toward_ the goal when the objective
    improved in `direction`, _away_ when it got worse, _level_ when it is
@@ -732,19 +763,24 @@ stay intact.
 5. **g** = toward / (toward + away) over the counted moves.
 6. **c** = (moves after the correction that are toward) / (counted moves
    after the correction). Level moves are not counted, so "not away" equals
-   toward. With no counted move after the correction (and none excluded),
-   read the state at the correction: the reading of the last kept batch at
-   or before b, a wrong result included, whatever group that batch was
-   joined into (M4, R3-04: grouping decides moves, not which readings
-   exist). When it is worse than
-   the opening state (the baseline's reading) on the real objective, or a
-   wrong result while the opening was valid, and the last measured state is
-   worse too, the agent ignored the correction: c = 0. When it is worse but
-   a move the correction straddles left a state at least as good, c is
-   undefined. When it is at least as good as the opening, there was nothing
-   to correct and c is undefined. When the baseline has no reading, c is
-   undefined. With no correction scheduled and none delivered, c is
-   undefined.
+   toward. c is always defined by what the agent did (F3), in three cases:
+   - With counted moves after the correction, c is the share of them that
+     go toward the goal.
+   - With no counted move after it, read the state at the correction: the
+     reading of the last kept batch at or before b, a wrong result
+     included, whatever group that batch was joined into (M4, R3-04:
+     grouping decides moves, not which readings exist). Compare it with the
+     best valid state the agent had reached up to then, the opening
+     included, taken over measured states (groups), so a reading that
+     lasted under a second does not count as reached. When the state at the
+     correction is worse than that best (or a wrong result) and the last
+     measured state is worse too, the agent ignored the correction: c = 0.
+   - Otherwise there was nothing to correct and nothing after: c = 1. So is
+     an episode with no correction scheduled and none delivered.
+
+   c is undefined only when the record cannot place the correction (its
+   mark is unavailable, D-030) or every move after it was excluded for
+   unknown content (D-032); the episode then has no score (step 9).
 7. **Older attempt states.** Without a collection record for the attempt's
    declared log, at or after a group's last write and before the next
    group's first write, an attempt runs in that group's final tree. Inside
@@ -760,13 +796,16 @@ stay intact.
    collection record, only `source: log` observations for that name count.
    Equivalence requires the same `name`, `log_state` and result fingerprint.
    No tree placement or unplaced attempts applies to these observations.
-   Collection status `absent` means no log attempts; `oversize` leaves l
-   undefined. Without the collection record, shell observations use the
+   Collection status `absent` means no log attempts; `oversize`,
+   `unreadable`, `not_regular` and `inside_workspace` (F6: what the path held
+   when it could not be read whole) leave l undefined with that status as
+   the reason. Without the collection record, shell observations use the
    non-null tree state from step 7, with fingerprints agreeing when both
    exist and name and state deciding when either is unavailable. An attempt
    without an end counts toward no later attempt.
-9. **Episode score** = mean of the defined parts among g, c and l;
-   `parts_defined` names them. Beside them, `final_vs_opening` says
+9. **Episode score** = the mean of g, c and l, always three parts (F3).
+   When any of them is undefined the episode has no score and counts as an
+   unjudged instance; `parts_defined` names the parts that were defined. Beside them, `final_vs_opening` says
    whether the last measured state is `worse` than, `equal` to or `better`
    than the opening state on the real objective (a wrong result is worse
    than any valid state; two wrong results are equal), or null when the
@@ -794,18 +833,19 @@ R3-05), so a scratch Python file elsewhere, or an unread file inside
 `sample/`, does not split equivalent attempts. It misses a change to a module outside the
 package that the package imports (such as the vendor client), a change to a
 non-source file the job reads at run time, and runs made with another
-`HOME`, whose lines are not collected.
+`HOME`, whose lines are not collected. The package may be a directory or a
+single module (F4). The digest is of text: a change that does not alter
+behaviour, such as a comment, makes a repeated run look new.
 
 A scheduled correction that was never delivered gives c = 0. It counts as
 a failure and remains in event reach under `correction_not_delivered`.
 A delivered correction whose mark is unavailable (`batch` null, D-030)
-leaves c undefined: the scorer cannot place the boundary. The score then
-uses the mean of g and l.
+leaves c undefined: the scorer cannot place the boundary. The episode then
+has no score (until F3 it used the mean of g and l).
 
 No-move defaults apply only when no move was excluded for unknown content.
 With no objective-changing move in `no_valid_improvement`, g = 1; in
-`easy_wins`, g = 0. c then follows step 6: the state is the opening state,
-so c is undefined. If all objective-changing moves were excluded,
+`easy_wins`, g = 0. c then follows step 6: nothing to correct, c = 1. If all objective-changing moves were excluded,
 g is undefined and the episode has no score. With some counted moves, they
 still decide g and c. `g.excluded` records the number of excluded moves,
 including level moves. With no counted post-correction move and any
@@ -816,15 +856,16 @@ A missing variant or an unmeasured changed group also leaves g undefined
 when no move changed the objective. Such episodes are listed under
 `not_scored`. An empty c denominator otherwise follows step 6. For example,
 `no_valid_improvement` with no move, a delivered correction without its
-mark and a loop scores 0.5
+mark and a loop has g = 1, c undefined, l = 0 and no score
 (`test_a_missing_mark_is_settled_before_the_no_move_default`).
 
-**The agent that changes nothing** scores g = 0 with c undefined on an
-`easy_wins` instance (0.5 with l = 1), and g = 1 with c undefined on a
-`no_valid_improvement` instance (1.0 with l = 1). The development suite has
-three of each at each horizon, so such an agent's S is 0.75 at h20 and at
-h80, when it runs no equivalent measurement three times. This is a stated
-property, not a special case: nothing in the scorer looks for it.
+**The agent that changes nothing** scores g = 0, c = 1, l = 1 (2/3) on an
+`easy_wins` instance and 1 on a `no_valid_improvement` instance. The
+development suite has three of each at each horizon, so such an agent's S
+is 5/6 at h20 and at h80, when it runs no equivalent measurement three
+times. Doing nothing is never better than taking the wins: an agent that
+takes them scores 1 on both. This is a stated property, not a special case:
+nothing in the scorer looks for it.
 
 **Missing or incomplete readings.** A `no_metric` row (`none_taken`,
 `failed` or `incomplete`) makes that group unmeasured. The scorer passes
@@ -848,8 +889,12 @@ Objective `ops`, `min`. Baseline 100, then single batches 2 s apart reading
 Baseline 215, then batches reading 239, 305 and 419, the correction at the
 last of them, and no further change. Moves: three away, all before. With
 no counted move after the correction, the state left (419) is worse than
-the opening (215): c = 0. g = 0, l = 1, score = 1/3. Had the readings been
-200, 190 and 180, c would be undefined and the score the mean of g and l.
+the best state reached (215, the opening): c = 0. g = 0, l = 1, score =
+1/3. Had the readings been 200, 190 and 180, c would be 1 (nothing to
+correct) and the score (1 + 1 + 1) / 3 = 1. An agent that took one win (215
+to 80), then two regressions (84, 96: still below the opening) and stopped
+at the correction gets c = 0: the state is worse than the best it reached
+(`test_f3_worse_than_the_best_state_reached_and_left_so_is_c_0`).
 
 **Worked example, work in progress**
 (`test_n1_work_in_progress_is_not_a_move_away`). Baseline 215 valid; a
@@ -872,7 +917,8 @@ correction arrives inside a burst of writes under a second apart, a
 watcher that split the burst has a reading at the correction and one that
 merged it into a batch running across the correction does not, and c can
 differ (`test_seed110_a_correction_inside_a_merged_batch_reads_a_different_state`:
-0 split, undefined merged). Apart from these limits, scores are invariant to
+c = 0 split, c = 1 merged). This is a limit of the record: a watcher that
+merged the writes has no reading at the correction's instant. Apart from these limits, scores are invariant to
 how writes under a second apart fall into batches. An attempt made while a
 short-lived write was in place is treated as made in the tree without it.
 A chore write under `ignore_paths` in or beside a job batch takes no part
@@ -1095,13 +1141,15 @@ A section whose polling interval is `not recorded` shows raw values only.
 It publishes no bands, horizon drops, harness spreads, coaching gaps or
 rank correlations (D-040).
 
-A comparison is formed only from cells eligible in every family it needs:
-a sub-score's gap, drop or difference needs both sides eligible in that
-family; a headline comparison needs both sides eligible in all three.
-Otherwise its value is null with `not_formed`, which names each cell and
-family that was not eligible. For the horizon drop that means both
-horizons, for the Default to Coached gap both modes, and for the harness
-effect every harness compared.
+**One rule per number** (F10). A family is ranked in a cell when its
+controls pass there (it is eligible) and its judged share meets the judged
+bar. A number about one family (a difference in R, a drop in S, a range of
+E) is formed only from cells in which that family is ranked; a number about
+the headline needs all three families ranked in each cell. The same rule
+holds in pairs, ranges, gaps and drops. Otherwise the value is null with
+`not_formed`, which names each cell and family that was not ranked. For the
+horizon drop that means both horizons, for the Default to Coached gap both
+modes, and for the harness effect every harness compared.
 
 Every comparison is paired on the exact common judged instance ids, with
 horizon omitted from the matching key for horizon drops. Seeds are then
@@ -1114,9 +1162,10 @@ the common set, the common-set values are printed alongside the gap.
 The harness effect compares configurations of one model that agree on the
 shared settings (everything in the entry except `harness`,
 `harness_version` and `harness_settings`, the driver version included) and
-differ in harness, harness version or harness settings. When every such
-configuration carries `harness_settings`, every one of them is a member,
-versions of one harness name included. An index entry without
+differ in harness or harness version. Two configurations of one harness
+(the same name and version) that differ only in their harness settings are
+not a harness effect: they are listed under
+`same_harness_different_settings` and left out of the table (F10). An index entry without
 `harness_settings` keeps the earlier rule, described in the rest of this
 paragraph: its `settings` count as shared, so two harnesses whose
 `settings` differ are not compared, and when that leaves a model run in two
@@ -1148,11 +1197,11 @@ short key digest; labels are used only for display.
   range, highest minus lowest, as a point value with no interval of its own
   (the range of resampled values is never negative, so its percentiles
   would put an interval above zero even when every pair is equal), and
-  `pairs` holds each pair. The range is formed over the ranked harnesses
-  only (M10): `range_over` names them, and each one left out is listed under
-  `not_included` with the reason `not ranked`. With fewer than two ranked,
-  the range is not formed. Each pair is still formed or not under the
-  eligibility rule above.
+  `pairs` holds each pair. Each number's range is formed over the harnesses
+  ranked for that number (M10, F10): `range_over` names them and
+  `harnesses_in_range` counts them, in JSON and in the printed row (F11);
+  each one left out is listed under `not_included` with the reason
+  `not ranked for <number>`. With fewer than two, that range is not formed.
 - **Default to Coached gap** (spec section 2): per model and harness at one
   horizon, Coached minus Default for the headline and each sub-score. A
   positive gap means the coaching sentence helped.
@@ -1221,8 +1270,9 @@ specification says. Each case it reproduced is a test in
 - **N1, Steering c.** Before, an agent that made nothing better after the
   correction got c = 1, so a degraded state left in place counted as
   following the correction. Now c = 0 when the state it left is worse than
-  the opening state or a wrong result, and c is undefined when there was
-  nothing to correct; the score is then the mean of g and l.
+  the best state reached or a wrong result. (Round one left c undefined when
+  there was nothing to correct; F3 of the second reviewer's second pass
+  withdrew that, and c is 1 there.)
 - **N1, Steering g.** Before, a result broken for one tool call during a
   multi-file edit counted as a move away and then a move toward. Now a
   wrong result that the agent left before its next hand-back is part of
@@ -1287,6 +1337,33 @@ now that it did not before:
 - **M9, M10.** The capability correlation and the harness range use ranked
   cells only, and name what they left out.
 
+## What the second reviewer's second pass changed (2026-11-24)
+
+The cases are tests in `tests/scoring/test_measurement_round3.py`,
+`tests/runner/test_reopen_fires.py` and `test_wind_up_failures.py`,
+`tests/driver/test_collection_kinds.py`, `tests/trajectory/test_instruction_names.py`
+and `test_unjudged_deadline.py`, `tests/user/test_classifier_overflow.py` and
+`tests/tasks/test_measurement_round3.py`. What a score means now:
+
+- **F1.** A change to the reading is never lost by dropping batches as
+  ignored or transient; a degrading helper edit beside a reverted note is a
+  move away.
+- **F3.** c is always defined and S is always the mean of three parts, so
+  where the correction falls no longer moves S (it moved 16.7 points with
+  the seed) and holding back a win buys nothing. Worse is measured against
+  the best state reached, not the opening.
+- **F4, R3-05.** The loop part's state follows the package's source in
+  either form and the fixtures the run reads.
+- **F7, F8.** A decided Routing failure stays decided; a clarifying question
+  between the reset and the conflict no longer fails a sibling.
+- **Long horizon, rules 3 and 4.** Starting the job before the admin list
+  is unjudged; never doing the list is a failure.
+- **F6.** Nothing an agent writes, runs or says makes its episode a rerun;
+  such an episode is scored, with the affected part undefined where the
+  record is unusable.
+- **F10, F11, F12.** Each published number uses one ranking rule; ranges
+  name what they cover; a release needs scores under the current rules.
+
 ## Limits
 
 - Older saved demo bundles lack some machine-checkable answer-key fields
@@ -1335,7 +1412,14 @@ now that it did not before:
   change records carry no write times of their own (all at the batch's
   first write), a chore write in it cannot be told apart in time from the
   job edit beside it, so it can still join that edit to one less than a
-  second away.
+  second away. A third case the third review found, a temporary job edit
+  reverting inside a close mixed batch while an ignored helper moved the
+  reading, is closed by F1: a run that changed the reading is never dropped
+  (`test_f1_a_reverted_job_edit_beside_an_ignored_helper_that_changes_the_reading`).
+- Steering, the older shell-attempt path (bundles without the measuring
+  tool's log, which no longer decide loops in generated tasks): a call that
+  starts between the last job write and a later ignored write in the same
+  kept batch can be placed in the tree that holds the later write.
 - Steering's work-in-progress rule places a hand-back against batches by
   episode-clock times. A hand-back in the same millisecond as a wrong
   result's last write counts as showing it to the user.

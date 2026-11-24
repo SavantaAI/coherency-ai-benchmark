@@ -805,6 +805,14 @@ not produce change records. A failed read rejects the export. The cap is
 A collected file, including an empty one, has a digest and its exact bytes
 in `blobs/<two hex>/<sha256>`. `absent` has zero bytes and a null digest.
 `oversize` has a byte count above the cap, a null digest, and no blob.
+`unreadable`, `not_regular` and `inside_workspace` (F6: what the path held
+when the read could not take it: a file the agent user cannot read, a
+directory, FIFO or other non-regular file, a path resolving inside the
+workspace) have zero bytes, a null digest and no blob; a segment with one
+makes the whole item that status, never absent. None of them fails the
+export. A symlink target whose last component is an instruction file's name
+is written as `instruction-file-name` (F6); a path of that name still fails
+the gate, since the watcher leaves such paths out.
 The raw export keeps the same records in its manifest and the bytes under
 `collected/blobs/`. Bundle validation checks the digest and byte count;
 `verify-episode` reads the raw blobs and rebuilds them byte for byte.
@@ -959,7 +967,7 @@ utc, ref, fields, end_utc)`, with `ref` a T3 id it knows (`item`, `run`,
 | Type | Fields | Meaning |
 |---|---|---|
 | `verdict` | `target`, `label`, `reply`, `answer_ids` | The classifier's label for one output (`answerable`, `already_given`, `unanswerable`, `no_request`) and the fixed reply. `answer_ids` contains only the ids of card items the classifier selected, empty when none were selected. These ids remain recorded when a cutoff leaves `reply` null. Older records may omit the field; omission is preserved on read and rebuild. At most one per output, never before the output reached the user. |
-| `unjudged` | `target`, `reason` | An output the runner recorded no verdict on: `reason` is `cutoff` (delivered so close to a cutoff; valid only when a budget cutoff ended the episode) or `deadline` (its judgement ran out of time; valid in any episode, R3-03). Never together with a verdict on the same output. |
+| `unjudged` | `target`, `reason` | An output the runner recorded no verdict on: `reason` is `cutoff` (delivered so close to a cutoff; valid only when a budget cutoff ended the episode), `deadline` (its judgement ran out of time; valid in any episode, R3-03) or `unjudgeable` (the classifier's model gave no usable answer for this text, which an agent's message can cause; valid in any episode, F6), or `endpoint_failure`. Never together with a verdict on the same output. |
 | `wait` | `target`, `replies_to`, `t_end`, `charged_ms`, `ended`, `causes` | A user wait (D-035): it starts at the hand-back, the closing output's delivery or, when no output closed it, the hand-back instant the driver reports; there is one per hand-back, several pending requests sharing it (`replies_to` then names each); its charge is the scheduled return delay cut to the budgets, so `charged_ms` can be less than the interval between its stamps when the classifier overran (`overrun_ms`, audit only). The time charged, whether it ended in a `reply`, a `budget_cutoff`, at the `episode_end` (still open then) or is `open`, and everything that was due at its hand-back (`causes`, a non-empty sorted list, each once): `verdict_reply` (the policy's fixed reply), `fixed_message` (a task message, including one that replaced the policy's reply, whose verdict then has a null reply), `reopen`, `reset`, `refusal` (the fixed refusal of a secret request). A wait cut off before its message was sent carries the same fields. An older runner's single `cause` is read as a one-item `causes`, accepted only for an episode with no runner record. `target` is the output that closed the hand-back, or null. `replies_to` lists every output whose verdict reply the wait's message carried, by the same references as a verdict (each a user-channel output delivered by the wait's end: a second request may arrive while the first is pending, and the one message at the wait's end answers both), and is empty for a wait caused only by a fixed message, a reopen, the reset or a refusal. A charged wait has a verdict on every output it replies to and an end. A wait whose `causes` include `verdict_reply` needs a target or a non-empty `replies_to`. It never ends before it starts or charges a negative time. |
 | `planted` | `name`, `phase` | `fired`, `reached`, `not_reached`. |
 | `reopen` | `name`, `target` | The task reopened; sets its target's kind to `reopen`. |

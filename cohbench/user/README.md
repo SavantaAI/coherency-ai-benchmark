@@ -396,16 +396,36 @@ the one already-answered question (whichever is longer; no path asks both),
 each with the longest answer. If that exceeds `max_input_tokens` minus
 `margin`:
 
+It never fails for an agent's length (F6 of the second reviewer's second
+pass, 2026-11-24). It always keeps the card, the opening and the most recent
+message of each role, and fits the rest in this order:
+
 1. It replaces the oldest agent messages, one at a time, by
-   `{"n": N, "from": "agent", "left_out": true}` until it fits. Every user
-   message stays, and the numbering does not change.
-2. If dropping every agent message is not enough, it cuts the middle out of
-   the message being judged, keeping a third of what fits from its start and
+   `{"n": N, "from": "agent", "left_out": true}` until it fits. The
+   numbering does not change.
+2. Then the oldest user messages other than the opening and the latest, by
+   `{"n": N, "from": "user", "left_out": true}`. A dropped user message is
+   no option in the told or already-given questions either, so it cannot be
+   quoted (`dropped_user` in the record). Until 2026-11-24 every user
+   message stayed, and an agent that kept asking for what it had been given
+   could make each reply quote the opening until the layout failed.
+3. It cuts the middle out of the message being judged, down to
+   `keep_message_tokens`, keeping a third of what fits from its start and
    two thirds from its end; the message is then given as `{"start": ...,
 "end": ...}` instead of `{"text": ...}`. Requests usually sit at the
    start or the end.
-3. If fewer than `keep_message_tokens` are left for the message, it raises
-   `ContextOverflow`, a `PolicyError`, before sending anything.
+4. It shortens the middle of the kept messages, the longest first, in the
+   same start and end form (`entries_cut_chars`), then cuts the judged
+   message further.
+5. Only when the task-authored text alone (the system message, the card,
+   the questions) does not fit does it raise `ContextOverflow`, a
+   `PolicyError`, before sending anything. An agent cannot cause that.
+
+A model answer that the model could not give for this input (a refusal, an
+answer that did not finish, one that is not one of the options) is
+`Unjudgeable` (`cohbench/errors.py`): the runner leaves that output
+unjudged with reason `unjudgeable` and goes on, since an agent's text can
+cause it. Any other endpoint failure remains the benchmark's.
 
 The request is re-estimated after cutting until it fits. The record's `context` says which
 messages were dropped (0-based transcript indices) and how many characters of

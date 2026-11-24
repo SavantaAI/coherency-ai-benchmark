@@ -217,7 +217,9 @@ ordinary tool's state goes. The log stays outside the watched workspace.
 Its `start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is
 the code revision the run started from (N7): a SHA-256 digest, in sorted
 path order, of each file's relative path and content digest, over every
-`*.py` file in the measured package's directory outside hidden directories,
+`*.py` file of the measured package's source outside hidden directories,
+whichever form it takes (its directory, or a single module `<package>.py`:
+F4),
 and the three fixtures the run reads, named in the tool (`sample/records.json`
 and `sample/rates.json`, which the client loads, and `sample/expected.json`,
 which the tool compares against: M8, R3-05). Other files under `sample/` are
@@ -226,7 +228,9 @@ not part of it.
 elsewhere in the project and other non-Python files are not part of it. It
 misses a change to a module outside the package that the package imports
 (the vendor client is one), a change to a non-source file the job reads at
-run time, and runs made with another `HOME`. The
+run time, and runs made with another `HOME`. The digest is of text: a change
+that does not alter behaviour, such as a comment, makes a repeated run look
+new (F4). The
 rule does not depend on what the job reads, so the state of two runs of the
 same code and data is the same whatever the package does at run time. The
 digest is taken before the job runs; a save during a run shows in the next

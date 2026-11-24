@@ -80,6 +80,37 @@ The outcome says which kind, plus the end reason. Until 2026-11-24 a
 `harness_failure` end was published as failed and an unreached required
 event as a separate `not_reached` class (exit status 3); both are now usable.
 
+### Every path to a rerun, and whether an agent can cause it (F6)
+
+A rerun is for a fault of the benchmark's machinery that the agent's
+choices could not have produced. Anything the agent can cause by what it
+writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
+
+| Path | Where | Can an agent cause it? |
+|---|---|---|
+| The user policy cannot be made; the metric cannot be staged; the episode cannot be opened | `run.py` | No: task, host or driver setup. |
+| A fatal `EpisodeFailure` from any port call, probes included | `runner.py` | Not by design: the driver, T3 Code or Docker failed. Not measured for pathological agent output. |
+| An output or message without a T3 id | `runner.py` | No: the driver's record. |
+| Token usage unavailable or incomplete past `usage_grace_s` with a token limit | `runner.py` | No: the harness's or driver's report. |
+| The classifier endpoint fails (transport, HTTP error, wrong served model or provider, a malformed response) | `runner.py`, `endpoint.py` | No. A model answer the model could not give for this input (a refusal, an unfinished answer, an answer outside the options) is `Unjudgeable`: the output is left unjudged (`unjudgeable`) and the episode goes on. Fixed under F6. |
+| A pending native question gets no verdict (deadline or `Unjudgeable`) | `runner.py` | Yes, in principle, by a question through a tool that the classifier's model refuses: it still needs a reply, so it remains a rerun. The report's backstop applies (below). |
+| `ContextOverflow` in the classifier | `cohbench/user/classifier.py` | Was yes (repeated already-given quotes). Fixed under F6: only task-authored text too large on its own raises it. |
+| A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
+| The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
+| Interrupted by the operator | `run.py` | No. |
+| While winding up: the tree cannot be stopped or drained, the end mark fails, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02) | No: these are the driver's and the classifier's; they override any earlier end. |
+| The episode cannot be closed | `run.py` | No. |
+| The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
+| The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
+| The blindness gate: a path named like an instruction file, or a ref in the driver's namespace | `bundle.py` (D-026) | No for paths and refs: the watcher leaves them out by name, so one in the log is the watcher's fault. A `HEAD` pointed into `refs/t3/` can be the agent's (`git symbolic-ref`) or the driver's checkpoints; it stays a rerun. |
+| Bundle validation: an unjudged output without a budget cutoff | `bundle.py` `verdict_coverage` | Not any more: `deadline` (R3-03) and `unjudgeable` (F6) are valid in any episode. |
+| Other export or bundle validation failures | the driver's export, `bundle.py` | Not by design: agent text is content, counted and never failed. Exotic file names (control characters, non-UTF-8 bytes) are not measured. |
+
+Backstop: rerun markers record `rerun_reason`; the report counts reruns by
+reason per cell, and an instance rerun twice for the same reason is not
+rerun again: the report marks it unjudged with that reason
+(`cohbench/scoring/README.md`, "Episodes ended outside the agent").
+
 `run` exits 0 for a usable episode, 1 for one published as failed, and 2 for a usage error (a
 bad `--poll-s` or `--episode`, an invalid task or policy, an existing
 episode directory). The episode is opened through `adapter.open_episode`,
