@@ -8,11 +8,15 @@ builds the policy's factory from that file itself (`policy.POLICY_KINDS`),
 so the file admission checks is the file the policy uses. Whatever happens, the episode is closed and the directory
 is published:
 
+There are two kinds of episode, and this module alone decides which is
+which (M5 of the second measurement review):
+
 | Status | Directory | When |
 |---|---|---|
-| `usable` | `<out>/<episode>` | finished or cut off by a budget, every required event fired, export accepted, closed cleanly |
-| `not_reached` | `<out>/<episode>.not_reached` | as usable, except a required event never fired (`planted: not_reached`) |
-| `failed` | `<out>/<episode>.failed-<reason>` | anything else |
+| `usable` | `<out>/<episode>` | the export was made and accepted and the episode closed cleanly, whatever its end reason (`finished`, `budget_cutoff`, `harness_failure`) and whether or not a required event fired: it goes to the scorer, which decides what the end and the reach mean for the score |
+| `failed` | `<out>/<episode>.failed-<reason>` | the benchmark failed it, so it is rerun: a driver failure, a runner abort (a user policy or classifier endpoint failure among them), an export that could not be made or was rejected, a close that failed |
+
+The outcome carries the end reason beside the status.
 """
 
 from __future__ import annotations
@@ -35,14 +39,15 @@ from .port import Description, EpisodePort, EpisodeSpec, ExportRejected, Interva
 from .runner import DISPATCH_ALLOWANCE_S, RunConfig, Runner
 from .task import Task
 
-USABLE_ENDS = ("finished", "budget_cutoff")
+# The ends the agent or its harness caused; any other end is the benchmark's, and the episode is rerun.
+SCOREABLE_ENDS = ("finished", "budget_cutoff", "harness_failure")
 Factory = Callable[[EpisodeSpec], EpisodePort]
 
 
 @dataclass(frozen=True)
 class Outcome:
     path: Path
-    status: str  # usable, not_reached, failed
+    status: str  # usable (goes to the scorer) or failed (rerun)
     end_reason: str | None
     failure: str | None
     detail: str | None
@@ -212,7 +217,7 @@ def run_episode(task: Task, cfg: RunConfig, factory: Factory, policy: tuple[str,
                 s.fail("close_failed", f"the episode could not be closed: {exc!r}")
         r = s.runner
         if s.failure is None:
-            status = "not_reached" if r is not None and r.not_reached else "usable"
+            status = "usable"
         _write_json(d.path("run.json"), record.run_manifest(task, cfg, r, s.desc, started_utc=started_utc, ended_utc=utc_iso(utcnow()),
                                                               wall_s=time.monotonic() - t0, excluded=s.excluded, status=status, failure=s.failure,
                                                               detail=s.detail, export=s.export_info, close=s.close_info))
@@ -240,7 +245,7 @@ def _drive(task: Task, cfg: RunConfig, s: _State, policy: Any, log: EventLog, d:
                 log.write("error", where="classifier cleanup", error=repr(exc))
                 s.fail("runner_abort", "classifier cleanup failed")
     assert r.end is not None
-    if r.end["reason"] not in USABLE_ENDS:
+    if r.end["reason"] not in SCOREABLE_ENDS:
         s.fail(r.end["reason"], r.end["detail"])
     try:
         s.desc = ep.describe()

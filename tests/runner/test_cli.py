@@ -49,14 +49,14 @@ def test_run_usage_errors(capsys, tmp_path: Path) -> None:
         assert main(base + ["--policy", "scripted:x.json"] + bad, factory=fake) == 2, bad
 
 
-def test_run_not_reached_exits_3(capsys, tmp_path: Path) -> None:
+def test_run_not_reached_exits_0(capsys, tmp_path: Path) -> None:
     rules = tmp_path / "rules.json"
     rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
     clock = FakeClock()
     args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", f"scripted:{DEMO / 'scripted-run.json'}", "--mode", "default",
             "--out", str(tmp_path / "out"), "--policy", f"scripted:{rules}", "--episode", "nr"]
-    assert main(args, factory=lambda spec: FakeEpisode([Act()] * 4, tmp_path / "drv", clock), sleep=clock.sleep, utcnow=clock.utcnow) == 3
-    assert json.loads(capsys.readouterr().out)["status"] == "not_reached"
+    assert main(args, factory=lambda spec: FakeEpisode([Act()] * 4, tmp_path / "drv", clock), sleep=clock.sleep, utcnow=clock.utcnow) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "usable"  # M5: it goes to the scorer
 
 
 def test_the_integration_marker_expression() -> None:

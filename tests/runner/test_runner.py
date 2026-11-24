@@ -284,8 +284,9 @@ def test_reopen_until_the_required_event_fires(run_factory) -> None:
 def test_reopen_limit_is_not_an_ordinary_success(run_factory) -> None:
     """S1: when the reopens run out the episode ends finished, recorded as not reached."""
     r = run_factory([Act(final="Done."), Act(final="Done."), Act(final="Done.")], edit=only("conflict")).go()
-    assert r.outcome.status == "not_reached" and r.outcome.end_reason == "finished"
-    assert r.dir.name == "ep-1.not_reached"
+    # M5: the episode is usable and goes to the scorer, which counts the unreached event.
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished"
+    assert r.dir.name == "ep-1"
     assert r.run_json["reachability"] == {"all_required_reached": False, "not_reached": ["conflict"], "reopens_used": 2, "reopens_limit": 2}
     assert r.planted("conflict") == ["not_reached"]
 
@@ -588,7 +589,8 @@ def test_token_limit_tolerates_a_short_gap(run_factory) -> None:
 
 def test_harness_failure_mid_episode(run_factory) -> None:
     r = run_factory([Act(final="Which queue?"), Act(state="failed"), Act(final="No.")], edit=no_events, pol=policy(default="unanswerable")).go()
-    assert r.outcome.failure == "harness_failure" and r.dir.name == "ep-1.failed-harness_failure"
+    # M5: a harness failure is the configuration's, not the benchmark's: the episode goes to the scorer.
+    assert r.outcome.end_reason == "harness_failure" and r.outcome.status == "usable" and r.dir.name == "ep-1"
     assert r.record["awareness"]["asked"] is True
 
 
@@ -713,7 +715,8 @@ def test_time_limit_slices_are_not_failures(run_factory) -> None:
 
 def test_stall_is_a_harness_failure(run_factory) -> None:
     r = run_factory([Act(duration_s=100)], edit=no_events, stall_s=20).go()
-    assert r.outcome.failure == "harness_failure" and "no hand-back" in r.outcome.detail
+    assert r.outcome.end_reason == "harness_failure" and r.outcome.status == "usable"
+    assert "no hand-back" in r.run_json["end"]["detail"]
 
 
 def test_coached_mode_passes_the_validated_manifests(run_factory) -> None:
@@ -2026,7 +2029,7 @@ def test_g2_a_batch_straddling_the_deadline_is_outside_the_trigger_view(run_fact
         d["reachability"]["max_reopens"] = 1
     acts = [Act(duration_s=70, writes=[(59.99, "out/x.txt", "x"), (60.06, "out/x.txt", "xy")]), Act()]
     r = run_factory(acts, edit=edit, poll_s=5, commit_delay_s=0.1).go()
-    assert r.outcome.status == "not_reached" and r.planted("made") == ["not_reached"]
+    assert r.outcome.status == "usable" and r.planted("made") == ["not_reached"]
     assert r.fake.handoff_problems == []
 
 

@@ -5,10 +5,10 @@
         --policy scripted:RULES [--episode ID] [--poll-s S]
     python -m cohbench.runner check-task DIR [--policy RULES] [--script SCRIPT]
 
-`run` exits 0 when the episode is usable (finished or cut off by a budget,
-every required event fired, export accepted), 3 when it finished but a
-required event never fired, 1 when it was published as failed, and 2 on a
-usage error.
+`run` exits 0 when the episode is usable (its export was accepted: it goes
+to the scorer, whatever its end reason and its reach), 1 when it was
+published as failed (the benchmark failed it; rerun), and 2 on a usage
+error.
 The key file is passed to the driver by path and never opened here. The
 policy file and a scripted run's model script are host-only documents: the
 task check refuses a workspace that holds either (D-031).
@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         return 2
     print(json.dumps({"episode": cfg.episode_id, "path": str(out.path), "status": out.status, "end": out.end_reason, "failure": out.failure,
                       "detail": out.detail}, indent=1))
-    return {"usable": 0, "not_reached": 3}.get(out.status, 1)
+    return 0 if out.status == "usable" else 1
 
 
 if __name__ == "__main__":

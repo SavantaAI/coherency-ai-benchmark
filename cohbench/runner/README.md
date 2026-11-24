@@ -64,8 +64,23 @@ policy's factory. The CLI imports `cohbench.user.kind` when that package is
 present and calls its `register()`, so `--policy classifier:<config>` works
 with the classifier unit installed and the CLI still works without it.
 
-`run` exits 0 for a usable episode, 3 for one that finished without reaching
-a required event, 1 for one published as failed, and 2 for a usage error (a
+There are two kinds of episode, decided in one place (`run.py`):
+
+- **Usable**: the export was made and accepted and the episode closed
+  cleanly. It goes to the scorer whatever its end reason (`finished`,
+  `budget_cutoff`, `harness_failure`) and whether or not a required event
+  fired. The scorer decides what a cutoff, a harness failure or an unreached
+  event means for the score; the run manifest records the reach.
+- **Failed**: the benchmark failed the episode, and it is rerun: a
+  `driver_failure`, a `runner_abort` (a user policy or classifier endpoint
+  failure among them), an export that could not be made or was rejected, or a
+  close that failed.
+
+The outcome says which kind, plus the end reason. Until 2026-11-24 a
+`harness_failure` end was published as failed and an unreached required
+event as a separate `not_reached` class (exit status 3); both are now usable.
+
+`run` exits 0 for a usable episode, 1 for one published as failed, and 2 for a usage error (a
 bad `--poll-s` or `--episode`, an invalid task or policy, an existing
 episode directory). The episode is opened through `adapter.open_episode`,
 which provisions the harness images once per process. The runner never opens
@@ -138,8 +153,8 @@ the key file; it passes the path on.
    `since` name one, `all` needs each branch's, `any` only what every branch
    needs, and nothing inside `not` counts. A reopen counts once it was sent.
    Otherwise the episode ends as `finished`. If a required event never
-   fired, the run manifest says so and the episode is published as
-   `not_reached`, never as an ordinary success.
+   fired, the run manifest and the episode record say so (`reach`); the
+   episode is still usable, and the scorer counts the unreached event.
 7. Every message at a hand-back goes out after the task's return delay, a
    real wait (D-020, D-033, D-035). A held request's wait starts no earlier
    than the end of the wait it follows, so no two charges cover one
@@ -1253,9 +1268,8 @@ the grace. Tool-call counts are never limits.
 ## The episode directory
 
 ```
-<out>/<episode>/                   usable: finished or budget cutoff, every required event fired, export accepted, closed
-<out>/<episode>.not_reached/       as usable, except a required event never fired
-<out>/<episode>.failed-<reason>/   anything else, with FAILED.json
+<out>/<episode>/                   usable: export accepted and closed cleanly, whatever the end and the reach
+<out>/<episode>.failed-<reason>/   the benchmark failed it (rerun), with FAILED.json
 <out>/.staging-<episode>-<hex>/    while running; left behind only if the process dies
   run.json             run manifest: status, harness and version, T3 and driver versions, model, mode, upstream kind,
                        task hash, timings with every excluded interval, budgets and consumption with tokens and the

@@ -138,7 +138,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "runner_version": f"{RUNNER_VERSION}+{runner_sources()}",
         "episode": cfg.episode_id,
         "scorer_episode": r.scorer_id if r else None,
-        "status": status,  # usable, not_reached, failed
+        "status": status,  # usable (scoreable) or failed (rerun)
         "harness": desc.harness if desc else cfg.harness,
         "harness_version": desc.harness_version if desc else None,
         "t3_version": desc.t3_version if desc else None,
