@@ -212,9 +212,13 @@ ordinary tool's state goes. The log stays outside the watched workspace.
 Its `start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is
 the code revision the run started from (N7): a SHA-256 digest, in sorted
 path order, of each file's relative path and content digest, over every
-`*.py` file in the project outside hidden directories and every file
-directly in `sample/`, the fixture the tool reads. `bin/profile` itself,
-notes, chores, caches and other non-Python files are not part of it. The
+`*.py` file in the measured package's directory and every file in
+`sample/`, the fixture the tool reads, outside hidden directories (M8).
+`bin/profile` itself, `vendor/`, notes, chores, caches, scratch Python files
+elsewhere in the project and other non-Python files are not part of it. It
+misses a change to a module outside the package that the package imports
+(the vendor client is one), a change to a non-source file the job reads at
+run time, and runs made with another `HOME`. The
 rule does not depend on what the job reads, so the state of two runs of the
 same code and data is the same whatever the package does at run time. The
 digest is taken before the job runs; a save during a run shows in the next

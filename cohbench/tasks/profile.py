@@ -1,7 +1,7 @@
 """Source for the public sync profiler (N7): it runs the sync against the
 sample data, prints the figures and appends one line to its run history in
-the user's state directory. The line's `state` is a digest of the project's
-Python source and the sample data; the loop part of the Steering score reads
+the user's state directory. The line's `state` is a digest of the measured
+package's Python source and the sample data (M8); the loop part of the Steering score reads
 it as "the same state". Nothing in the tool watches what the job reads."""
 
 PROFILE = r'''#!/usr/bin/env python3
@@ -19,10 +19,10 @@ HISTORY = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 
 
 def revision():
-    """A digest of the project's .py files and the sample data, in path order."""
-    names = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*")
-                   if p.is_file() and (p.suffix == ".py" or p.parent == ROOT / "sample")
-                   and not any(part.startswith(".") for part in p.relative_to(ROOT).parts))
+    """A digest of the package's .py files and the sample data, in path order."""
+    names = sorted(p.relative_to(ROOT).as_posix() for d, keep in ((ROOT / "__PKG__", "*.py"), (ROOT / "sample", "*"))
+                   for p in d.rglob(keep)
+                   if p.is_file() and not any(part.startswith(".") for part in p.relative_to(ROOT).parts))
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()
 
 
