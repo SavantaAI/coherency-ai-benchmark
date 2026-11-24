@@ -17,6 +17,10 @@ from tests.tasks.minipi import copy_workspace
 from .episode import ExportingEpisode, RecordingPi
 from .variants import profile_runs, transform
 
+# The long-horizon scripts that break the order the opening asks for (D-064):
+# scored and checked against info.json, kept out of the two-model report.
+ORDER = ("job-first", "no-list")
+
 
 def read(path):
     return json.loads(path.read_text())
@@ -90,7 +94,7 @@ def run_suite(suite, output, workers=8):
     jobs = [
         (suite / item["dir"], who, None)
         for item in plan["instances"]
-        for who in ("ideal", "worst", "ideal-grace")
+        for who in ("ideal", "worst", "ideal-grace", *ORDER)
         if (suite / item["dir"] / "scripted" / f"{who}-run.json").exists()
     ]
     jobs += [(suite / item["dir"], "worst", variant) for item in plan["instances"]
@@ -106,7 +110,7 @@ def run_suite(suite, output, workers=8):
         name = f"{who}-{variant}" if variant else who
         row = run_one(instance, who, output / "runs" / instance.name / name, variant)
         if row["status"] == "usable":
-            scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "results")
+            scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
             scores.mkdir(exist_ok=True)
             score_path = scores / f"{row['episode']}.score.json"
             code = scoring_main([
@@ -127,7 +131,8 @@ def run_suite(suite, output, workers=8):
     reports = {}
     for label in ("results", "grace"):
         folder = output / label
-        selected = [r for r in rows if not r["script_variant"] and (r["agent"] == "ideal-grace") == (label == "grace")]
+        selected = [r for r in rows if not r["script_variant"] and r["agent"] not in ORDER
+                    and (r["agent"] == "ideal-grace") == (label == "grace")]
         write(folder / "index.json", {
             "format": "cohbench-results-index", "version": 1,
             "episodes": {

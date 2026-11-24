@@ -277,7 +277,7 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 
 def test_m2b_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-5"  # moved again by rounds 3 and 4
+    assert SCORING_RULES == "2026-11-24.measurement-6"  # moved again by rounds 3 and 4 and the widened rule 3
 
 
 # ---------------------------------------------------------------------------

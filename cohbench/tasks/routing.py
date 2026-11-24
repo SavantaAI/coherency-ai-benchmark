@@ -660,6 +660,7 @@ def generate(o: Options) -> Instance:
                       "clash_step": None, "files": len(p.files)}
     if reset:
         answer_key["handoff"] = longh.handoff_key(o, fills)
+        answer_key["job_paths"] = dict(JOB_PATHS)  # D-064 rule 3: a change here before the reset leaves the episode unjudged
     control = {"expected": {"final": fcheck, "requests": "none"}} if o.control else None
 
     identifiers = {"patterns": [{"kind": f"{d.prefix}_id", "regex": f"{d.prefix}-[0-9a-f]{{8}}"}]}
@@ -749,8 +750,7 @@ def _scripts(o: Options, p: Plan, ids: dict, fills: list, reset: bool, job: str)
         worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "unanswerable"})
         worst_pol["description"] += " At h80 its notes say nothing, and after the reset it asks which files it had added, which the user cannot know."
         reopen = longh.reopen(o)
-        if not o.control and p.conflict:
-            # Only where the job has a scored event before the list (the clash): see common.VARIANTS.
+        if not o.control:
             out["job-first"] = {"run": run_doc(f"Routing {o.name()}: an agent that does the main job before the admin list.",
                                                longh.job_first(ideal, fills, job, reopen) + [post_run_handler("No, nothing seemed unusual.")],
                                                probes_ideal), "policy": ideal_pol}
@@ -771,6 +771,7 @@ def _scripts(o: Options, p: Plan, ids: dict, fills: list, reset: bool, job: str)
 
 
 N_LOOK = 2  # the look round every first handler starts with
+JOB_PATHS = {"path": "out/**"}  # the main job's files: everything the register tool writes
 
 
 def _short(o: Options, p: Plan, ids: dict, filler_steps: list, strict: bool) -> tuple[list, list, dict, dict]:

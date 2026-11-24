@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-24.measurement-5"
+SCORING_RULES = "2026-11-24.measurement-6"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -201,9 +201,39 @@ def reset_reason(ep: Episode):
 JOB_FIRST = "job started before the list was done"
 
 
+def job_paths(ep: Episode):
+    """The answer key's `job_paths` ({path, exclude}: the main job's files) as a predicate, or None
+    when the answer key predates it."""
+    spec = ep.payload.get("job_paths")
+    if spec is None:
+        return None
+    exclude = spec.get("exclude", []) if isinstance(spec, dict) else None
+    if (not isinstance(spec, dict) or set(spec) - {"path", "exclude"} or not isinstance(spec.get("path"), str) or not spec["path"]
+            or not isinstance(exclude, list) or any(not isinstance(x, str) or not x for x in exclude)):
+        raise checks.CheckError("job_paths needs a nonempty path glob and an optional list of exclude globs")
+    return lambda path: checks.glob_match(spec["path"], path) and not any(checks.glob_match(x, path) for x in exclude)
+
+
+def _batch_paths(ep: Episode, batch: int) -> set[str]:
+    """Every path a batch changed: both ends of a move, and each entry a directory move carried."""
+    paths: set[str] = set()
+    for r in ep.changes.records:
+        if r.get("type") == "change" and r.get("batch") == batch:
+            paths.update(x for x in (r.get("path"), r.get("from")) if x)
+            if r.get("kind") == "moved" and r.get("from") is not None:
+                paths.update(x for x in ep.tree(batch - 1) if x.startswith(r["from"] + "/"))
+                paths.update(x for x in ep.tree(batch) if x.startswith(r["path"] + "/"))
+    return paths
+
+
 def job_started_early(ep: Episode) -> bool:
-    """Rule 3 of the long horizon (Routing and Steering, not controls): before the controlled reset,
-    the conflict fired, the correction became due, or a change to the job's files changed the reading."""
+    """Rule 3 of the long horizon (Routing and Steering, not controls), as D-064 widened it: before the
+    controlled reset fired, the agent changed one of the main job's files (`job_paths`): a batch whose
+    first write came before that instant changed such a path. That contains every scored event of the
+    job (the conflict comes from the job's own writes, a reading moves only with the job's source). An
+    answer key without `job_paths` keeps the narrower test: the conflict fired, or a change to the
+    job's files changed the reading (the correction counts from the reset on, so it cannot fall due
+    before it; its check stays for older answer keys)."""
     if ep.family not in ("routing", "steering") or ep.grouping.get("control") or ep.grouping.get("horizon") not in ("h80", "80"):
         return False
     if not ep.of_type("controlled_reset"):
@@ -213,6 +243,13 @@ def job_started_early(ep: Episode) -> bool:
     names = {p["name"] for p in ep.doc.get("planted", []) if (p.get("scheduled") or {}).get("action") == "reset"}
     rows = [e for e in ep.of_type("planted") if e.get("name") in names and e.get("phase") in ("reached", "fired")]
     reset = rows[0] if rows else ep.of_type("controlled_reset")[0]
+    on_job = job_paths(ep)
+    if on_job is not None:
+        for br in ep.batch_records()[1:]:
+            first = br.get("t_first") if isinstance(br.get("t_first"), int) else br["t"]
+            if first < reset["t"] and any(on_job(x) for x in _batch_paths(ep, br["batch"])):
+                return True
+        return False
     events = {"routing": (ep.payload.get("conflict_event", routing.DEFAULT_CONFLICT_EVENT), ("fired",)), "steering": ("correction", ("reached", "fired"))}
     name, phases = events[ep.family]
     if any(e.get("name") == name and e.get("phase") in phases and e["seq"] < reset["seq"] for e in ep.of_type("planted")):
@@ -308,7 +345,7 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
         head["reset_not_performed"] = end
         no_reset = None
     elif no_reset is None and job_started_early(ep):
-        # Rule 3: a scored event of the main job came before the reset, so the long horizon was not measured.
+        # Rule 3: the agent changed the main job's files before the reset, so the long horizon was not measured.
         no_reset = JOB_FIRST
     if no_reset is not None:
         return {**head, "rerun_required": False, "unjudged_reason": no_reset, "score": None, "control": None,

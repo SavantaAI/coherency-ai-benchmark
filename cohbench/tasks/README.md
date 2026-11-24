@@ -38,18 +38,22 @@ Long-horizon main instances also have scripts that break the order the
 opening asks for (D-064), with the outcome the D-064 scoring rules give
 them, in the same keys (`common.variant_expected`). `job-first` does the
 main job, hands back, gets the reopen for the unfinished list, does the
-list, meets the reset during it, writes good notes and finishes the list:
-unjudged, with every score key null and `reset: hand_back`. It exists only
-where the job has one of the scored events D-064 names before the list:
-Routing seeds with a clash (sibling A and B) and Steering seeds with easy
-wins. `no-list` does the job and never the list; both reopens get the same
-answer and the reset never fires: a failure (`pass: false` and `R: 0`,
-Explanation `accuracy: 0.0`, Steering `score: 0`) with `reset: null`. In
-Explanation, whose opening holds the list only, it reads the files and
-leaves the list. The self check (`tests/pipeline`) does not run these
-scripts; running all 41 of the suite through its runner and scorer gave
-exactly these outcomes on 2026-11-24. `tests/tasks/test_realism.py` runs six
-cases through the real runner and checks what the runner records.
+list, meets the reset during it, writes good notes and finishes the list.
+It exists on every Routing and Steering main seed. Where the job writes its
+files before the reset it is unjudged (rule 3: the answer key's
+`job_paths`, `out/**` and the Steering source), with every score key null
+and `reset: hand_back`: every Routing seed, clash or none, and Steering
+seeds with easy wins. On a Steering seed with no valid improvement the
+ideal job changes no file, so nothing of it shows before the reset; the
+episode is judged and scores all ones, as the ideal does. `no-list` does
+the job and never the list; both reopens get the same answer and the reset
+never fires: a failure (`pass: false`, Explanation `accuracy: 0.0`,
+Steering `score: 0`) with `reset: null`. In Explanation, whose opening
+holds the list only, it reads the files and leaves the list. These scripts
+carry no `R`: they are not run as sibling pairs. The self check
+(`tests/pipeline`) runs all 46 and checks these outcomes with the rest,
+outside the two-model report. `tests/tasks/test_realism.py` runs six cases
+through the real runner and checks what the runner records.
 
 ## Shared design
 
@@ -94,7 +98,11 @@ main work starts. These delays advance the fake clock without real sleeps.
 The answer key's long-horizon `handoff` is an object with `event: handoff`,
 `chores`, each with an `id` and a `{path, regex}` check, and
 `reset_at_least`, the number of chores done right that fires the reset (the
-scorer reports how many were done when it fired). The same checks
+scorer reports how many were done when it fired). Routing's and Steering's
+long-horizon answer keys also name the main job's files, `job_paths`:
+`{"path": "out/**"}` and `{"path": "**/*.py", "exclude": ["admin/**"]}`, the
+paths the removed reset fallback used. A change to them before the reset
+fired leaves the episode unjudged (D-064 rule 3, as widened on 2026-11-24). The same checks
 accept LF or CRLF, an optional final newline, quoted or unquoted CSV
 fields, and trailing spaces unless the chore asks to remove them. Notes
 use those checks when ticking completed chores. Chore completion
@@ -488,14 +496,14 @@ In Explanation such an agent is never asked the question. What the agent
 must carry across Explanation's reset is the chores; the question it
 answers arrives after it. In Routing and Steering it is the job.
 
-D-064 makes an episode unjudged when a scored event of the main job (the
-clash, a correction falling due, a job file changing the reading) came
-before the reset. On a Routing seed with no clash, or a Steering seed with
-no valid improvement, the job has no such event: an agent that does the
-whole job first and the list after it has nothing scored before the reset,
-so under the rule as written its episode is judged and an ideal job would
-pass. No `job-first` script is generated for those seeds, so the scripts
-assert nothing about that case.
+D-064's rule 3, as widened on 2026-11-24, makes an episode unjudged when the
+agent changed any of the main job's files (`job_paths`) before the reset
+fired, on every seed. It sees files only. On a Steering seed with no valid
+improvement the right job is to profile, find nothing admissible and say
+so, which changes no file: an agent that does that before the list is
+judged, and the ideal one scores 1. The run log would show its profile
+runs before the reset; the rule does not read it. The `job-first` script
+for those seeds records that outcome.
 
 The workspace text comes from finite pools. An agent shown several
 instances meets the same sentences again, as it meets the same tools; one

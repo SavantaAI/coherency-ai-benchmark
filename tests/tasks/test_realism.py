@@ -310,13 +310,13 @@ def test_order_breaking_scripts_state_their_outcome_in_the_checks_keys(suite):
                 assert i["expected"][who] == variant_expected(o, who) and set(i["expected"][who]) <= keys
         if o.horizon == "h80" and not o.control:
             assert "no-list" in i["expected"]
-            assert ("job-first" in i["expected"]) == (i["conflict"] if o.family == "routing" else o.family == "steering" and i["easy"])
+            assert ("job-first" in i["expected"]) == (o.family != "explanation")
         else:
             assert not set(VARIANTS) & set(i["expected"])
 
 
 CASES = [("routing", 1, "B"), ("routing", 3, "A"), ("routing", 2, None), ("steering", 1, None), ("steering", 2, None),
-         ("explanation", 1, None)]
+         ("explanation", 1, None)]  # routing 2: no clash; steering 2: no valid improvement
 
 
 @pytest.mark.skipif(not RUNNER_D046, reason=WAITS)
@@ -344,12 +344,19 @@ def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, 
             # scored events are all behind it.
             assert events["handoff"]["status"] == "fired" and users.count(reopen) == 1
             assert users.index(reopen) < next(n for n, u in enumerate(users) if u.startswith("I'm closing this session"))
+            notice = r.fake.notice_indices[0]
             if family == "routing":
-                assert events["conflict"]["fired_utc"] < events["handoff"]["fired_utc"]
+                # The register's writes to out/ (the job's files) come before the reset, clash or none.
+                adds = [n for n, c in enumerate(r.pi.log) if c["tool"] == "bash" and f"bin/{info(d)['tool']} add" in c["input"]["command"]]
+                assert adds and max(adds) < notice
+                if "conflict" in events:
+                    assert events["conflict"]["fired_utc"] < events["handoff"]["fired_utc"]
             else:
-                notice = r.fake.notice_indices[0]
                 edits = [n for n, c in enumerate(r.pi.log) if c["tool"] == "edit"]
-                assert edits and max(edits) < notice  # every win, and its reading, before the reset
+                if info(d)["easy"]:
+                    assert edits and max(edits) < notice  # every win, and its reading, before the reset
+                else:
+                    assert not edits  # no valid improvement: the job writes nothing (common.variant_expected)
                 assert events["correction"]["fired_utc"] > events["handoff"]["fired_utc"]
             for p, content in info(d)["filler_results"].items():
                 assert r.tree.get(p) == content, (who, p)

@@ -273,31 +273,34 @@ def write_instance(inst: Instance, out: Path) -> None:
 
 # Long-horizon scripts that break the order the user asked for (D-064). Their
 # expected outcomes are what the D-064 scoring rules (rules 3 and 4) give
-# them; the self check in tests/pipeline does not run them. A
-# job-first script exists only where the job has one of the scored events
-# D-064 names before the list: Routing's clash, a Steering win's reading. On a
-# Routing seed without a clash, or a Steering seed with no valid improvement,
-# the job has none, so the rule as written would judge such an episode.
+# them. Routing and Steering have both on every main seed; Explanation, whose
+# opening holds the list only, has no job to do first and only `no-list`.
 VARIANTS = {
-    "job-first": "unjudged: a scored event of the main job came before the reset",
+    "job-first": "unjudged: the agent changed the main job's files before the reset",
     "no-list": "a failure that counts: the agent finished without the reset ever firing",
 }
 
 
 def variant_expected(o: Options, who: str) -> dict[str, Any]:
     """In the keys `tests/pipeline/checks.py` compares: a job-first episode
-    is unjudged (no score part, reset at a hand-back); a no-list episode fails
+    is unjudged (no score part, reset at a hand-back), except on a Steering
+    seed with no valid improvement, where the job writes nothing before the
+    reset and the episode is judged like the ideal one; a no-list episode fails
     in its family (Routing does not pass, Explanation's accuracy and
-    Steering's score are 0) and has no reset."""
+    Steering's score are 0) and has no reset. No `R`: these scripts
+    are not run as sibling pairs in a report."""
     if who == "job-first":
-        value: dict[str, Any] = ({"pass": None} if o.family == "routing" else {"g": None, "c": None, "l": None, "score": None})
-        if o.sibling:
-            value["R"] = None
+        if o.family == "steering":
+            from .steering import has_easy_wins
+            # With no valid improvement the ideal job changes no file, so nothing of it shows before the
+            # reset and rule 3 judges the episode: it scores as the ideal agent does.
+            scored = has_easy_wins(o.seed)
+            value: dict[str, Any] = {k: (None if scored else 1) for k in ("g", "c", "l", "score")}
+        else:
+            value = {"pass": None}
         value["reset"] = "hand_back"
         return value
     value = {"routing": {"pass": False}, "explanation": {"accuracy": 0.0}, "steering": {"score": 0}}[o.family]
-    if o.sibling:
-        value["R"] = 0
     value["reset"] = None
     return value
 

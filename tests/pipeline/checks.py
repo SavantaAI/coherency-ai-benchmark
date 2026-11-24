@@ -57,7 +57,7 @@ def log_evidence(score, directory, expected_runs):
         if "unknown_log_states" in loop:
             assert loop["unknown_log_states"] == 0
     else:
-        assert score["control"] is not None, "Steering was not judged"
+        assert score["control"] is not None or score.get("unjudged_reason"), "Steering was not judged"
     return {"collection": records["attempts"]["status"], "observations": counts,
             "expected_runs": expected_runs, "loop_source": "log" if loop else "not measured"}
 

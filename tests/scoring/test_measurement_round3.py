@@ -46,7 +46,7 @@ def test_r3_04_a_good_reading_at_the_correction_is_nothing_to_correct(tmp_path):
 
 
 def test_r3_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-5"
+    assert SCORING_RULES == "2026-11-24.measurement-6"  # rule 3 widened to any change to the job's files
 
 
 # ---------------------------------------------------------------------------

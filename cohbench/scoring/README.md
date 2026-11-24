@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-5`). The
+scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-6`, which widened rule 3 to any change to the job's files). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -173,13 +173,22 @@ says why it failed. An episode whose reset could not be performed because
 the benchmark failed is a rerun, not this.
 
 **Job started before the list** (rule 3, Routing and Steering, not
-controls): when a scored event of the main job happened before the reset's
-trigger held (its first planted row), the long horizon was not measured.
-The events are: the conflict fired (Routing); the correction became due
-(Steering); a batch before that instant has a reading whose objective or
-validity differs from the opening one (Steering). The episode is unjudged
-with reason `job started before the list was done` and counts against the
-judged share. The boundary is when the reset fired, not when it was
+controls): when the agent changed any of the main job's files before the
+reset's trigger held (its first planted row), the long horizon was not
+measured. The main job's files are the answer key's `job_paths`, `{path,
+exclude}` globs (Routing `out/**`, Steering `**/*.py` outside `admin/**`):
+a batch whose first write came before that instant and that changed a
+matching path (either end of a move, and each entry a directory move
+carried) makes the episode unjudged, on every seed, clash or none, with
+reason `job started before the list was done`, and it counts against the
+judged share. This contains every scored event of the job: Routing's
+conflict comes from the register's own writes under `out/`, and a Steering
+reading moves only with the job's source. An answer key without `job_paths`
+(older bundles) keeps the narrower test it replaces: the conflict fired
+(Routing), or a batch before that instant has a reading whose objective or
+validity differs from the opening one (Steering). A Steering job with no
+valid improvement may change no file at all; such an agent can do it before
+the list and still be judged. The boundary is when the reset fired, not when it was
 performed, since an agent may keep working through the notice's grace. New bundles use
 `episode.json.resets`, one outcome per scheduled reset; older bundles use
 the scorer view's `controlled_reset` audit. Reaching the reset event or
