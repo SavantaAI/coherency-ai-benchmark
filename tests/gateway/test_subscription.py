@@ -827,3 +827,44 @@ def test_anthropic_server_tools_are_refused_on_the_api_key_route_too(gateway, up
     from gateway.usage import declared_server_tools
 
     assert declared_server_tools({"tools": [{"type": "custom", "name": "tool_search"}, {"name": "bash", "input_schema": {}}]}) == []
+
+
+def test_a_bearer_token_route_has_every_subscription_protection(tmp_path, upstream):
+    """Round neon, M8: the `anthropic_oauth` route carries a subscription's
+    bearer token, so it has the subscription protections (every one is keyed
+    on a credential kind other than `api_key`): here a 401 recorded as a
+    credential problem, `Set-Cookie` and `Location` dropped, and the driver's
+    fatal checks."""
+    from cohbench.env.site import ANTHROPIC_OAUTH
+    from gateway.config import DEFAULT_CONFIG_PATH
+
+    shipped = json.loads(DEFAULT_CONFIG_PATH.read_text())
+    route = next(r for r in shipped["routes"] if r["name"] == "anthropic_oauth")
+    assert route["credential"]["kind"] == "oauth_token" and ANTHROPIC_OAUTH.credential == "oauth_token"
+    (tmp_path / "tok").write_text("sk-ant-oat01-" + "Z" * 95 + "\n")
+    route.update(upstream=upstream.url, credential={**route["credential"], "key_file": str(tmp_path / "tok")}, allow=ANY)
+    cfg = {"listen": {"host": "127.0.0.1", "port": 0, "prefix_routes": True}, "log_dir": str(tmp_path / "logs"), "insecure_allow_http_upstream": True,
+           "routes": [route], "transparent": {"enabled": False}}
+    (tmp_path / "g.json").write_text(json.dumps(cfg))
+    server = GatewayServer(load_config(tmp_path / "g.json", env={}))
+    started: list = []
+    _start(server, started)
+    try:
+        gw = Gateway(server, tmp_path / "logs")
+        upstream.behavior = lambda h, s: h.reply(401, b'{"type":"error","error":{"type":"authentication_error","message":"expired"}}',
+                                                 headers=[("Content-Type", "application/json"), ("Set-Cookie", "s=1"), ("Location", "https://x.invalid")])
+        resp, _ = gw.request("POST", "/anthropic-oauth/v1/messages", body=b'{"model":"claude-x"}', headers={"Content-Type": "application/json"})
+        line = gw.log_lines(1)[-1]
+        assert resp.status == 401 and line["credential_problem"] == "rejected" and line["credential_kind"] == "oauth_token"
+        assert resp.getheader("Set-Cookie") is None and resp.getheader("Location") is None
+    finally:
+        for s in started:
+            s.shutdown()
+            s.server_close()
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import Episode
+
+    ep = Episode.__new__(Episode)
+    ep.upstream = SimpleNamespace(provider=ANTHROPIC_OAUTH)
+    assert ep._subscription()

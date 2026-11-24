@@ -59,7 +59,7 @@
       "upstream": "https://api.anthropic.com",
       "hosts": ["api.anthropic.com"],
       "blocked_hosts": {"console.anthropic.com": "token_refresh_blocked", "platform.claude.com": "token_refresh_blocked"},
-      "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": "/run/secrets/anthropic_oauth_token"},
+      "credential": {"header": "authorization", "format": "Bearer {key}", "kind": "oauth_token", "key_file": "/run/secrets/anthropic_oauth_token"},
       "usage": "anthropic",
       "allow": [
         {"method": "POST", "path": "/v1/messages", "match": "exact"},

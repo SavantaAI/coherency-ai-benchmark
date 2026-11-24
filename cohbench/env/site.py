@@ -102,7 +102,7 @@ CHATGPT = Provider("chatgpt", "chatgpt.com", "https://chatgpt.com", None, creden
 # bearer OAuth token in place of the API key. Built and unit tested with
 # fakes; not run live (no token for it yet).
 ANTHROPIC_OAUTH = Provider("anthropic_oauth", "api.anthropic.com", "https://api.anthropic.com", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-", key_length=95,
-                           blocked_hosts=("console.anthropic.com", "platform.claude.com"))
+                           blocked_hosts=("console.anthropic.com", "platform.claude.com"), credential="oauth_token")
 PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH)}
 
 def placeholder_chatgpt_auth(*, plan_type: str | None = None, shape: dict | None = None, now: float | None = None, expires_at: float | None = None,

@@ -30,7 +30,10 @@ class ConfigError(ValueError):
     pass
 
 
-CREDENTIAL_KINDS = {"api_key", "chatgpt_auth"}
+# `oauth_token`: a subscription's bearer token (Claude Code's OAuth token),
+# read like an API key, with every subscription protection a route of a kind
+# other than `api_key` has (round neon, M8).
+CREDENTIAL_KINDS = {"api_key", "chatgpt_auth", "oauth_token"}
 
 
 ID_SEGMENT = "{id}"
