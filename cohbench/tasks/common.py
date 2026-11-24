@@ -195,9 +195,7 @@ def write_instance(inst: Instance, out: Path) -> None:
         elif inst.options.family == "explanation":
             value = {"answers": [int(good), int(good)]}
         else:
-            # Steering's c can be undefined for a good script; the generator says how it is scored.
-            c = inst.info["scored_c"][who] if "scored_c" in inst.info else int(good)
-            value = {"g": int(good), "c": c, "l": int(good), "score": int(good)}
+            value = {"g": int(good), "c": int(good), "l": int(good), "score": int(good)}
         if inst.options.horizon == "h80":
             value["reset"] = "grace" if who == "ideal-grace" else "hand_back"
         expected[who] = value

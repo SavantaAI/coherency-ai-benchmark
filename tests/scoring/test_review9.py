@@ -53,7 +53,7 @@ def test_rename_and_delete_create_agree_at_both_path_ends(tmp_path, source, dest
     projected = [steering.measured_episode(ep)[0] for ep in episodes]
     assert projected[0].tree(4) == projected[1].tree(4)
     if source.startswith("job/") and destination.startswith("admin/"):
-        assert results[0]["score"] == 7 / 8
+        assert results[0]["score"] == 11 / 12
         assert not any(p == source or p.startswith(source + "/") for p in projected[1].tree(4))
 
 
@@ -81,7 +81,7 @@ def test_a_mixed_batch_joins_by_its_real_span(tmp_path):
     # kept batch, less than a second after the first edit, so the two edits are one move (D-042).
     plain = steering.score(mixed_episode(tmp_path / "plain", mixed=False))
     mixed = steering.score(mixed_episode(tmp_path / "mixed"))
-    assert plain["score"] == 3 / 4 and [m["side"] for m in plain["moves"]] == ["toward", "away"]
+    assert plain["score"] == 5 / 6 and [m["side"] for m in plain["moves"]] == ["toward", "away"]
     assert [s["batches"] for s in mixed["states"]] == [[0], [1, 2]] and "ambiguous_boundaries" not in mixed
     assert [(m["from"], m["to"]) for m in mixed["moves"]] == [(100, 90)]
 

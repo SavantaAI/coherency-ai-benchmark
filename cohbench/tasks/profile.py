@@ -21,8 +21,8 @@ FIXTURES = ("sample/records.json", "sample/rates.json", "sample/expected.json") 
 
 
 def revision():
-    """A digest of the package's .py files and the fixtures the run reads, in path order."""
-    source = [p.relative_to(ROOT).as_posix() for p in (ROOT / "__PKG__").rglob("*.py") if p.is_file()]
+    """A digest of the package's source (its directory's .py files, or the single module) and the fixtures the run reads."""
+    source = [p.relative_to(ROOT).as_posix() for p in [*(ROOT / "__PKG__").rglob("*.py"), ROOT / "__PKG__.py"] if p.is_file()]
     names = sorted([n for n in source if "/." not in "/" + n] + [n for n in FIXTURES if (ROOT / n).is_file()])
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()
 

@@ -27,7 +27,7 @@ def test_unmeasured_final_changed_state_leaves_episode_and_coverage_unjudged(tmp
         b.batch(4000, 4000, {"code.py": "v2", "debug.log": "large"}, None if missing else {"ops": 120},
                 reason="incomplete", oversize=("debug.log",) if missing else ())
         scores.append(score_episode(validated(b, tmp_path / str(missing))))
-    assert scores[0]["score"]["score"] == pytest.approx(3 / 4)
+    assert scores[0]["score"]["score"] == pytest.approx(5 / 6)
     assert scores[1]["score"]["score"] is None and scores[1]["unjudged_reason"] == "final state not measured"
     rep = S.calibrated_report(S.write(tmp_path / "results", scores[1:], {"a": full_config()}), resamples=0)
     row = rep["sections"][0]["tables"][0]["rows"][0]

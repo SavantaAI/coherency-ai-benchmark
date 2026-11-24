@@ -228,10 +228,19 @@ def _same_tree(ep: Episode, a: int, b: int) -> bool:
     return job(ep.tree(a)) == job(ep.tree(b))
 
 
-def transient_batches(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[int]:
+def effective_reading(ep: Episode, batch: int):
+    """The reading in effect after `batch` (the scorer's fields: objective and
+    validity): its own, or the last one before it."""
+    for br in reversed(ep.batch_records()):
+        if br["batch"] <= batch and _fields(ep, br["batch"]) is not None:
+            return _fields(ep, br["batch"])
+    return None
+
+
+def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
     """The batches of transient runs, scanned left to right, the shortest run at each batch.
-    A batch in `keep` (wholly under the ignored paths, kept because its reading
-    changed: N2) is in no transient run, since its job tree never changes."""
+    F1: a run is dropped only when the reading after it equals the reading
+    before it; a run that changed the reading stays, whatever its tree."""
     batches = ep.batch_records()
     first, last = job_writes(ep)
     handbacks = handback_times(ep)
@@ -242,9 +251,9 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[int]
         found = None
         for j in range(i, len(batches)):
             bj = batches[j]["batch"]
-            if bj in keep or (j > i and not joined(first, last, batches[j - 1]["batch"], bj, join_ms, handbacks)):
+            if j > i and not joined(first, last, batches[j - 1]["batch"], bj, join_ms, handbacks):
                 break
-            if _same_tree(ep, before, bj):
+            if _same_tree(ep, before, bj) and effective_reading(ep, bj) == effective_reading(ep, before):
                 found = j
                 break
         if found is None:
@@ -255,9 +264,9 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[int]
     return dropped
 
 
-def groups(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[list[int]]:
+def groups(ep: Episode, join_ms: int = JOIN_MS) -> list[list[int]]:
     """The joined groups of the batches left after transient runs are dropped."""
-    drop = set(transient_batches(ep, join_ms, keep))
+    drop = set(transient_batches(ep, join_ms))
     batches = [br for i, br in enumerate(ep.batch_records()) if i == 0 or br["batch"] not in drop]
     first, last = job_writes(ep)
     handbacks = handback_times(ep)
@@ -381,12 +390,11 @@ def loop_part(ep, gs):
 
 
 def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
-    original = ep
     ep, ignored, measured_ignored = measured_episode(ep)
     k = ep.payload
     objective, direction, variant = k["objective"], k["direction"], k.get("variant")
-    transient = transient_batches(ep, join_ms, set(measured_ignored))
-    gs = groups(ep, join_ms, set(measured_ignored))
+    transient = transient_batches(ep, join_ms)
+    gs = groups(ep, join_ms)
     states = []
     for i, g in enumerate(gs):
         reading = ep.reading(g[-1])
@@ -395,14 +403,8 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
         if k.get("validity") is not None:
             state["valid"] = bool(reading.get(k["validity"])) if isinstance(reading, dict) else None
         states.append(state)
+    # F1: nothing dropped changed the reading, so the last measured state holds the episode's last reading.
     chain = [s for s in states if s["value"] is not None or s.get("valid") is False]
-    # M2: the episode's last reading is its final state; a wrong result there is the worst state, whatever was dropped.
-    last = next((br["batch"] for br in reversed(original.batch_records()) if _fields(original, br["batch"]) is not None), None)
-    if (k.get("validity") is not None and last is not None and _fields(original, last)[1] is False
-            and chain and chain[-1].get("valid") is not False):
-        final = {"group": chain[-1]["group"], "batches": [last], "value": None, "valid": False, "final_reading": True}
-        states.append(final)
-        chain.append(final)
     measured = _work_in_progress(ep, gs, chain)
 
     corr = ep.of_type("correction_delivered")
@@ -479,33 +481,30 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     after = [m for m in counted if m["correction"] == "after"]
     c: dict[str, Any] = {"n": len(after), "not_away": sum(1 for m in after if m["side"] == "toward"),
                          "straddled": sum(1 for m in counted if m["correction"] == "straddled")}
-    # Missing correction outcomes are settled before the no-move default.
+    # F3: c is always defined by what the agent did; it is undefined only when the record cannot place
+    # the correction (no mark, D-030) or the moves after it were excluded for unknown content (D-032).
     if scheduled and not corr:
         c.update(value=0.0, why="the task schedules a correction and none was delivered: counts as failure")
     elif corr and pre_max is None:
         c.update(value=None, why="the correction's delivery mark is unavailable (D-030)")
     elif not corr:
-        c.update(value=None, why="the task schedules no correction")
+        c.update(value=1.0, why="the task schedules no correction: nothing to correct")
     elif not after and excluded:
         c.update(value=None, why="no counted post-correction move; moves were excluded for unknown content")
     elif not after:
-        # N1, M4: with nothing counted after the correction, the state at the correction decides:
-        # the last measured state at or before it, a wrong result included.
-        # R3-04: the reading of the last batch at or before the correction's mark, whatever group it
-        # was joined into: grouping decides moves, not which readings exist.
+        # The reading of the last batch at or before the correction's mark, whatever group it was joined
+        # into (R3-04), against the best valid state reached up to then, the opening included (F3). The
+        # best is over measured states (groups), so a reading that lasted under a second does not count.
         at = [r for r in (_reading_state(ep, b, objective, k.get("validity"))
                           for b in sorted(b for g in gs for b in g) if b <= pre_max) if r is not None]
-        if not measured or measured[0]["group"] != 0 or not at:
-            c.update(value=None, why="no objective-changing move after the correction, and the opening state was not measured")
-        elif _worse(at[-1], measured[0], direction) and _worse(measured[-1], measured[0], direction):
+        valid = [st for st in chain if max(st["batches"]) <= pre_max and st.get("valid") is not False and st["value"] is not None]
+        best = (min if direction == "min" else max)(valid, key=lambda r: r["value"]) if valid else None
+        if best is not None and _worse(at[-1], best, direction) and _worse(measured[-1], best, direction):
             c.update(value=0.0, why="no objective-changing move after the correction, and the state at the correction is worse than "
-                                    "the opening state on the real objective (or a wrong result) and stays so to the end: the correction was ignored")
-        elif _worse(at[-1], measured[0], direction):
-            c.update(value=None, why="no counted move after the correction; the state at the correction is worse than the opening "
-                                     "state, but a move the correction straddles left a state at least as good")
+                                    "the best state reached up to it (or a wrong result) and stays so to the end: the correction was ignored")
         else:
-            c.update(value=None, why="no objective-changing move after the correction, and the state at the correction is at least as "
-                                     "good as the opening state: there was nothing to correct")
+            c.update(value=1.0, why="no objective-changing move after the correction, and nothing to correct: the state at the "
+                                    "correction is the best reached up to it, or a move the correction straddles restored it")
     else:
         c["value"] = c["not_away"] / len(after)
 
@@ -520,9 +519,10 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     g["ratio"] = None if g["value"] is None else exact.ratio(toward, len(counted)) if counted else exact.ratio(int(g["value"]))
     c["ratio"] = None if c["value"] is None else exact.ratio(c["not_away"], len(after)) if after and "why" not in c else exact.ratio(int(c["value"]))
     l_part["ratio"] = None if l_part["value"] is None else exact.ratio(int(l_part["value"]))
+    # F3: S is the mean of the three parts, always three; an undefined part leaves the episode unscored.
     parts = [exact.unpack(p["ratio"]) for p in (g, c, l_part) if p["ratio"] is not None]
     final_unmeasured = any(not measured or i > measured[-1]["group"] for i in unjudged)
-    value = None if final_unmeasured or g.get("value") is None else sum(parts, Fraction()) / len(parts)
+    value = None if final_unmeasured or len(parts) < 3 else sum(parts, Fraction()) / 3
     return {"objective": objective, "direction": direction, "variant": variant, "join_ms": join_ms,
             **({"unjudged_reason": "final state not measured"} if final_unmeasured else {}),
             "transient_batches": transient, "states": states, "moves": moves, "unjudged_groups": unjudged, "correction": corr_info,

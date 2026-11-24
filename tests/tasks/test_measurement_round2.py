@@ -9,7 +9,7 @@ from cohbench.tasks import generate
 from cohbench.tasks.common import Options
 
 
-def profile_states(tmp_path, edit):
+def profile_states(tmp_path, edit, check=True):
     inst = generate(Options("steering", 1, "h20"))
     work = tmp_path / "work"
     inst.workspace.write(work)
@@ -18,7 +18,7 @@ def profile_states(tmp_path, edit):
     env.pop("XDG_STATE_HOME")
     for n in range(3):
         edit(work, n, inst.info["pkg"])
-        subprocess.run([sys.executable, "-I", "-B", str(work / "bin" / "profile")], cwd=work, env=env, check=True, capture_output=True)
+        subprocess.run([sys.executable, "-I", "-B", str(work / "bin" / "profile")], cwd=work, env=env, check=check, capture_output=True)
     rows = [json.loads(line) for line in (home / ".local/state/profile/runs.jsonl").read_text().splitlines()]
     return [r["state"] for r in rows], [r["result"] for r in rows]
 

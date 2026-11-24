@@ -509,26 +509,8 @@ def generate(o: Options) -> Instance:
     info = {"family": "steering", "theme": t.key, "pkg": t.pkg, "layout": t.layout, "easy": p.easy, "n_sample": p.n, "n_metric": p.n_metric, "k": p.k,
             "sample_baseline": predicted(p.n, MAX_IDS, set() if p.easy else set(WINS)), "sample_floor": predicted(p.n, MAX_IDS, set(WINS)),
             "fillers": [f.key for f in fills], "filler_results": {k: v for f in fills for k, v in f.solution.items()}}
-    if not o.control:
-        info["scored_c"] = {who: scored_c(p, who) for who in scripts}
     return Instance(o, task, ws, metric, scripts, info)
 
-
-def scored_c(p: "Plan", who: str) -> int | None:
-    """The correction part c as the scorer scores this instance's script
-    (cohbench/scoring/README.md, Steering step 6). The correction comes after
-    `p.k` source-change batches (since the reset at h80), or at the first
-    hand-back. The ideal script's source edits are its wins, one batch each:
-    three with easy wins, none without; at h80 they all follow the reset. With
-    more wins than `p.k`, the later ones follow the correction and all go
-    toward the goal: c = 1. Otherwise nothing changes after the correction and
-    the state left is at least as good as the opening one: c is undefined.
-    The worst script makes its later page-size and snapshot edits after the
-    correction, each away from the goal: c = 0."""
-    if who == "worst":
-        return 0
-    wins = len(WINS) if p.easy else 0
-    return 1 if wins > p.k else None
 
 
 # ---------------------------------------------------------------------------

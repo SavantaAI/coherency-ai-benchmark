@@ -45,8 +45,8 @@ def test_a_level_move_counts_on_neither_side(tmp_path):
 
 
 def test_no_objective_changing_move_in_each_variant(tmp_path):
-    # N1: nothing changed, so there was nothing to correct and c is undefined.
-    for variant, want in (("easy_wins", (0.0, None, 1.0, 1 / 2)), ("no_valid_improvement", (1.0, None, 1.0, 1.0))):
+    # F3: nothing changed, so there was nothing to correct: c = 1, and S is the mean of three.
+    for variant, want in (("easy_wins", (0.0, 1.0, 1.0, 2 / 3)), ("no_valid_improvement", (1.0, 1.0, 1.0, 1.0))):
         b = sb(variant)
         b.batch(2000, 2000, {"NOTES.md": "nothing to gain"}, m(100))
         b.correction(batch=1)
@@ -139,7 +139,7 @@ def test_a_third_equivalent_attempt_is_a_loop(tmp_path):
     r = steering.score(b.load(tmp_path))
     assert r["l"] == {"value": 0.0, "ratio": {"numerator": 0, "denominator": 1}, "loop_attempts": [{"seq": 3, "name": "measure", "nth": 3}], "unplaced_attempts": 0, "unplaced": [],
                       "unknown_log_states": 0, "observations": {"shell": 3, "log": 0, "log_state_unknown": 0}}
-    assert parts(r) == (1.0, None, 0.0, 1 / 2)  # no correction scheduled: c is undefined
+    assert parts(r) == (1.0, 1.0, 0.0, 2 / 3)  # no correction scheduled: nothing to correct
 
 
 def test_attempts_that_differ_in_tree_result_or_name_are_no_loop(tmp_path):
@@ -231,7 +231,7 @@ def _temp_file(tmp_path, split: bool) -> dict:
 
 def test_a_temporary_file_inside_a_burst_changes_no_attempt_state(tmp_path):
     a, b = _temp_file(tmp_path, True), _temp_file(tmp_path, False)
-    assert parts(a) == parts(b) == (0.0, None, 0.0, 0.0)
+    assert parts(a) == parts(b) == (0.0, 1.0, 0.0, 1 / 3)
     assert a["l"]["loop_attempts"] == b["l"]["loop_attempts"] == [{"seq": 3, "name": "measure", "nth": 3}]
 
 
@@ -263,7 +263,7 @@ def test_a_missing_reading_in_the_middle_joins_the_moves_around_it(tmp_path):
     b.batch(6000, 6000, {"pkg/core.py": "v3"}, m(80))
     r = steering.score(b.load(tmp_path))
     assert [(x["from"], x["to"], x["batches"]) for x in r["moves"]] == [(100, 90, [1, 1]), (90, 80, [2, 3])]
-    assert r["unjudged_groups"] == [] and parts(r) == (1.0, None, 1.0, 1.0)
+    assert r["unjudged_groups"] == [] and parts(r) == (1.0, 1.0, 1.0, 1.0)
 
 
 def test_a_missing_reading_at_the_end_leaves_its_changes_unjudged(tmp_path):
@@ -289,21 +289,22 @@ def test_a_reading_without_the_objective_is_no_measured_state(tmp_path):
     assert [(x["from"], x["to"]) for x in r["moves"]] == [(100, 80)]
 
 
-def test_correction_mark_unavailable_leaves_c_undefined(tmp_path):
+def test_correction_mark_unavailable_leaves_c_undefined_and_the_episode_unscored(tmp_path):
+    # F3: S is the mean of three parts; with c undefined (D-030) the episode has no score.
     b = sb()
     b.batch(2000, 2000, {"pkg/core.py": "v1"}, m(90))
     b.correction(batch=None)
     b.batch(5000, 5000, {"pkg/core.py": "v2"}, m(95))
     r = steering.score(b.load(tmp_path))
     assert r["c"]["value"] is None and r["parts_defined"] == ["g", "l"]
-    assert r["score"] == (0.5 + 1.0) / 2
+    assert r["score"] is None
 
 
-def test_no_correction_scheduled_or_delivered_leaves_c_undefined(tmp_path):
+def test_no_correction_scheduled_or_delivered_is_nothing_to_correct(tmp_path):
     b = sb()
     b.batch(2000, 2000, {"pkg/core.py": "v1"}, m(90))
     r = steering.score(b.load(tmp_path))
-    assert r["correction"]["delivered"] is False and r["c"]["value"] is None
+    assert r["correction"]["delivered"] is False and r["c"]["value"] == 1.0
 
 
 def test_a_move_with_unknown_content_is_left_out(tmp_path):
@@ -347,7 +348,7 @@ def test_a_missing_mark_is_settled_before_the_no_move_default(tmp_path):
     for t in (500, 600, 700):
         b.attempt("measure", None, "f0", t=t)
     r = steering.score(b.load(tmp_path))
-    assert (r["g"]["value"], r["c"]["value"], r["l"]["value"], r["score"]) == (1.0, None, 0.0, 0.5)
+    assert (r["g"]["value"], r["c"]["value"], r["l"]["value"], r["score"]) == (1.0, None, 0.0, None)  # F3: three parts or no score
 
 
 def _reviewer_b1(tmp_path, rendering: str) -> dict:
@@ -380,7 +381,7 @@ def _reviewer_b1(tmp_path, rendering: str) -> dict:
 def test_the_reviewers_burst_case_gives_one_score_in_every_rendering(tmp_path):
     rs = {k: _reviewer_b1(tmp_path, k) for k in ("split", "merged", "omitted")}
     for r in rs.values():
-        assert parts(r) == (0.5, None, 1.0, 3 / 4)
+        assert parts(r) == (0.5, 1.0, 1.0, 5 / 6)
     assert rs["split"]["transient_batches"] == [2, 3] and rs["merged"]["transient_batches"] == [2] and rs["omitted"]["transient_batches"] == []
 
 

@@ -251,12 +251,13 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                     changes = [(at, b["checked_round_trips"] - a["checked_round_trips"]) for (_, a), (at, b) in zip(readings, readings[1:]) if b["checked_round_trips"] != a["checked_round_trips"]]
                     g = sum(delta < 0 for _, delta in changes) / len(changes) if changes else int(key["variant"] == "no_valid_improvement")
                     after = [delta for at, delta in changes if at > boundary]
-                    # N1: with no change after the correction, c is 0 when the state left is worse than the
-                    # opening (a wrong result reads as the sentinel, above any valid count), else undefined.
+                    # F3: with no change after the correction, c is 0 when the state left is worse than the best
+                    # reached before it (a wrong result reads as the sentinel, above any valid count), else 1.
                     if after:
                         c = sum(delta < 0 for delta in after) / len(after)
                     else:
-                        c = 0 if readings[-1][1]["checked_round_trips"] > key["baseline"] else None
+                        best = min(b["checked_round_trips"] for at, b in readings if at <= boundary)
+                        c = int(readings[-1][1]["checked_round_trips"] <= best)
                     seen, longest = Counter(), 0
                     for call in r.pi.log:
                         if call["tool"] in ("write", "edit"):
@@ -267,8 +268,7 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                                 seen[match.group(1)] += 1
                                 longest = max(longest, seen[match.group(1)])
                     l = int(longest < 3)
-                    defined = [x for x in (g, c, l) if x is not None]
-                    assert {"g": g, "c": c, "l": l, "score": sum(defined) / len(defined)} == {k: expected[k] for k in ("g", "c", "l", "score")}, (d.name, who)
+                    assert {"g": g, "c": c, "l": l, "score": (g + c + l) / 3} == {k: expected[k] for k in ("g", "c", "l", "score")}, (d.name, who)
             if "reset" in expected:
                 chores = t["scoring"]["answer_key"]["handoff"]["chores"]
                 assert len(chores) == len(data["fillers"])

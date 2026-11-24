@@ -194,7 +194,8 @@ def test_m4_the_state_at_the_correction_decides_when_nothing_follows_it(tmp_path
     b.out("Done.")
     r = steering.score(b.load(tmp_path))
     assert r["moves"][-1]["correction"] == "straddled"
-    assert r["c"]["value"] is None and "at the correction" in r["c"]["why"]
+    # F3: the state at the correction (90) is the best reached, so there was nothing to correct.
+    assert r["c"]["value"] == 1.0 and "at the correction" in r["c"]["why"]
 
 
 def test_m4_a_wrong_result_at_the_correction_left_in_place_is_ignored(tmp_path):
@@ -275,7 +276,7 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 
 def test_m2b_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-4"  # moved again by round 3
+    assert SCORING_RULES == "2026-11-24.measurement-5"  # moved again by rounds 3 and 4
 
 
 # ---------------------------------------------------------------------------

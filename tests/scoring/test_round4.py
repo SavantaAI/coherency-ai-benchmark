@@ -49,7 +49,7 @@ def test_adjacent_transient_runs_agree_when_middle_writes_share_a_batch(tmp_path
     timeline = adjacent_transients((1000, 1450, 1550, 2000))
     results = [steering.score(validated(render(timeline, merge), tmp_path / str(merge))) for merge in (False, True)]
     assert [r["transient_batches"] for r in results] == [[1, 2, 3, 4], [1, 2, 3]]
-    assert [r["score"] for r in results] == [0, 0]
+    assert [r["score"] for r in results] == [1 / 3, 1 / 3]
     assert [r["l"]["loop_attempts"] for r in results] == [[{"seq": 3, "name": "measure", "nth": 3}]] * 2
     assert all(results[0][k] == results[1][k] for k in ("g", "c", "l"))
 
@@ -149,7 +149,7 @@ def test_loops_require_two_results_available_at_attempt_start(tmp_path, ends):
 @pytest.mark.parametrize("fingerprints", [(None, None, None), ("a" * 64, None, "a" * 64), (None, "a" * 64, "a" * 64), ("a" * 64, "a" * 64, None)])
 def test_unavailable_fingerprint_uses_name_and_state(tmp_path, fingerprints):
     result = steering.score(validated(attempts_bundle((1000, 1100, 1200), (1010, 1110, 1210), fingerprints), tmp_path))
-    assert result["l"]["value"] == 0 and result["score"] == 0
+    assert result["l"]["value"] == 0 and result["score"] == 1 / 3
 
 
 @pytest.mark.parametrize("partial", [False, True])
@@ -167,9 +167,9 @@ def test_unknown_content_cannot_trigger_no_move_defaults(tmp_path, partial):
         assert known["g"]["value"] == 0.5 and unknown["g"]["value"] == 1
         assert unknown["score"] is not None
     else:
-        assert known["score"] == 1 / 2 and unknown["score"] is None
+        assert known["score"] == 2 / 3 and unknown["score"] is None
         assert unknown["g"]["value"] is None and "excluded" in unknown["g"]["why"]
-        assert unknown["c"]["value"] is None
+        assert unknown["c"]["value"] == 1.0  # F3: no correction scheduled, nothing to correct; the score stays undefined
     assert known["g"]["excluded"] == 0 and unknown["g"]["excluded"] == 1
 
 
