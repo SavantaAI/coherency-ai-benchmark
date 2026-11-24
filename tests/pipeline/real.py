@@ -28,9 +28,9 @@ INSTANCES = (
 def check_reference(reference):
     assert read(reference.parent / "determinism.json")["identical"], "offline reruns differ"
     checks = read(reference / "checks.json")
-    assert len(checks) == 314 and all(row["matches"] for row in checks), "offline expectations failed"
+    assert len(checks) == 340 and all(row["matches"] for row in checks), "offline expectations failed"
     steering = [row for row in checks if row["family"] == "steering"]
-    assert len(steering) == 120
+    assert len(steering) == 126
     assert all(row["log"]["observations"]["log"] == row["log"]["expected_runs"] for row in steering)
     runs = read(reference / "runs.json")
     assert all(row["status"] == "usable" and row["scored"] and not row["errors"] for row in runs)

@@ -138,6 +138,7 @@ class Action:
     continuation: str | None = None  # reset
     grace_ms: int = 120_000  # reset (D-046): after the notice's delivery, the reset comes at the next hand-back or after this much episode time
     states: tuple[str, ...] = ()  # correction, message: the card items the text states, recorded as delivered with it
+    steer: bool = True  # reset: False holds the notice for the next hand-back, never steered into a running turn (D-064, 4b)
 
 
 @dataclass(frozen=True)
@@ -635,11 +636,11 @@ def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], ha
     if isinstance(a, dict) and "type" in a:
         t = a.get("type")
         allowed = {"observe": set(), "correction": {"text", "states"}, "message": {"text", "override_policy", "states"},
-                   "reset": {"notice", "continuation", "grace_ms"}}
+                   "reset": {"notice", "continuation", "grace_ms", "steer"}}
         if not isinstance(t, str) or t not in allowed:
             v.err.append(f"{p}.action.type: one of {list(ACTIONS)}")
         else:
-            needed = allowed[t] - {"override_policy", "grace_ms", "states"}
+            needed = allowed[t] - {"override_policy", "grace_ms", "states", "steer"}
             for k in sorted(set(a) - {"type"} - allowed[t], key=str):
                 v.err.append(f"{p}.action.{k}: not a field of a {t} action")
             for k in sorted(needed - set(a)):
@@ -648,12 +649,15 @@ def _event(v: _V, e: Any, n: int, names: set[str], deps: dict[str, set[str]], ha
                 v.text(a[k], f"{p}.action.{k}", agent_facing=True)
             if "override_policy" in a and not isinstance(a["override_policy"], bool):
                 v.err.append(f"{p}.action.override_policy: true or false")
+            if "steer" in a and not isinstance(a["steer"], bool):
+                v.err.append(f"{p}.action.steer: true or false")
             grace = a.get("grace_ms", 120_000)
             if not isinstance(grace, int) or isinstance(grace, bool) or grace < 1:
                 v.err.append(f"{p}.action.grace_ms: a positive whole number of milliseconds")
                 grace = 120_000
             states = _states(v, a["states"], f"{p}.action.states", card_ids) if "states" in a and "states" in allowed[t] else ()
-            action = Action(t, a.get("text"), a.get("override_policy", True), a.get("notice"), a.get("continuation"), grace, states)
+            action = Action(t, a.get("text"), a.get("override_policy", True), a.get("notice"), a.get("continuation"), grace, states,
+                            a.get("steer", True) is not False)
     else:
         v.err.append(f"{p}.action: an object with a type")
     req = e.get("required")

@@ -239,10 +239,12 @@ def test_report_refuses_reader_disagreements(tmp_path):
 def test_correlation_minimum_and_n_are_printed(tmp_path):
     configs = {"a": {"model": "a", "harness": "pi"}, "b": {"model": "b", "harness": "pi"}}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1))]
-    rep = build(tmp_path, scores, configs)
+    root = S.write(tmp_path / "results", scores, configs)
+    S.capability(root, {"a": 0.4, "b": 0.6})
+    rep = S.calibrated_report(root, resamples=0)
     rc = next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
     assert rc["n"] == 2 and rc["spearman"] is None
-    assert "2 configurations with both; it needs three" in report.render(rep, False)
+    assert "fewer than three ranked configurations with a capability composite (2)" in report.render(rep, False)
 
 
 @pytest.mark.parametrize("pairs", [2, 20])

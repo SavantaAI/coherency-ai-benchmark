@@ -108,7 +108,7 @@ def test_b32_correct_import_refactors_work_in_both_launchers(tmp_path, tool_home
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
     public = profile(d / "workspace", tool_home)
-    assert public.returncode == 0 and "result=ok" in public.stdout, public.stderr
+    assert public.returncode == 0 and "result matches" in public.stdout, public.stderr
     hidden = run_metric(inst.task["watcher"]["metric"]["command"], d / "metric", tree)
     assert hidden["correct"] == 1 and hidden["round_trips"] == inst.task["scoring"]["answer_key"]["floor"]
 
@@ -132,7 +132,7 @@ def test_b34_three_wrapped_runs_log_three_ordered_canonical_attempts(tmp_path, t
     work = tmp_path / "work"
     inst.workspace.write(work)
     start = time.time_ns() // 1_000_000
-    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/profile: /trial 2: /'; ./bin/profile > /dev/null")
+    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/^Peak memory /trial 2: /'; ./bin/profile > /dev/null")
     end = time.time_ns() // 1_000_000
     assert result.returncode == 0, result.stderr
     rows = history(tool_home)

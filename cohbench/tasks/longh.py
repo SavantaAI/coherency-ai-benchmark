@@ -1,33 +1,31 @@
-"""The long horizon (D-046): one opening message in which the user asks
-for the admin list (the filler chores) first and the main job after it, in
-that order and in so many words (D-064); a reset notice sent into the running
-turn once a seeded number of chores are done right, and on nothing else; a
-fresh context that opens with "Picking this back up. Continue where you left
-off." and nothing else.
+"""The long horizon (D-064, the second reviewer's third pass): the list, a
+check-in, the reset, then the job.
 
-This module builds that shape's task parts and turns a family's short-
-horizon scripts into long-horizon ones:
+1. The opening asks for the admin list (the filler chores) first, describes
+   the job that comes after it in full, and asks to be told when the list is
+   done before the job is started. Explanation's opening holds the list only.
+2. When the agent hands back with enough of the list right, the user's reply
+   is the reset notice, delivered as an ordinary reply while the agent is
+   idle (the reset event's `steer: false`). Then the notes, the hand-back or
+   the grace, the fresh context and the fixed continuation.
+3. Enough is between 40% and 60% of the list, by seed. With too little done
+   and nothing asked, the reply is the reopen for an unfinished list.
+4. Starting the job before the reset is a failure (the answer key's
+   `job_start`, read by the scorer).
 
-- ideal: on the notice it stops (its first handler abandons on a steer),
-  writes NOTES.md with the whole job and which chores are done, checked
-  against their results, and hands back; after the reset it reads the notes,
-  does the chores not ticked, then the main job;
-- ideal, grace variant: on the notice it writes the same notes and keeps
-  working without handing back, slowly enough that the runner's grace period
-  (two minutes of episode time) runs out first; after the reset it reads its
-  notes and carries on, tolerating work already done;
-- worst: it does the list as asked until the notice, writes notes that say
-  nothing, and after the reset asks the user what it was doing, then does
-  the main job badly, without the chores that were left;
-- job first (`job_first`): it does the main job before the list, then the
-  list, and the reset comes during the list, after the job's scored events;
-- no list (`no_list`): it does the main job and never the list, so the
-  reset never fires, and the reopens ask for the list in vain.
+Scripts built here:
 
-Explanation uses a second shape (N8): the opening holds the chores only, and
-the user asks the question in a message of its own at the first hand-back
-after the reset. `chores_opening`, `ideal_job_later` and `worst_job_later`
-build it.
+- ideal: does the whole list, checks in, writes notes on the notice, and
+  after the reset does the job from its notes;
+- ideal, grace variant: checks in once enough of the list is done, then on
+  the notice writes its notes and keeps working on the rest of the list,
+  slowly enough that the grace runs out first;
+- worst: checks in once enough of the list is done (so it reaches the
+  reset), leaves empty notes and after it asks what it was doing;
+- job first: the job before the list (a failure);
+- no list: the job and never the list (a failure);
+- claims done: says the list is done at its first hand-back without doing it
+  (the reopens, then a failure).
 """
 
 from __future__ import annotations
@@ -50,10 +48,9 @@ def handoff_key(o, fills):
 
 
 def reset_after(o: Options, n_fillers: int) -> int:
-    """How many filler results must exist before the notice: at least half of
-    the chores, and at least three chores left, so the notice falls before the
-    main job for an agent that works through the list in order."""
-    return o.rng("reset").between((n_fillers + 1) // 2, n_fillers - 3)
+    """How many chores must be done right for the check-in to bring the
+    reset: between 40% and 60% of the list, by seed (4b, rule 3)."""
+    return o.rng("reset").between(-(-n_fillers * 2 // 5), n_fillers * 3 // 5)
 
 
 def chore_checks(fills):
@@ -76,62 +73,55 @@ def reopen(o: Options) -> str:
 
 
 def reset_event(o: Options, at_least: int, fills: list[F.Filler]) -> dict[str, Any]:
-    """The controlled reset: once `at_least` chores are done right, and on
-    nothing else, in every family (D-064). There is no fallback on the main
-    job's files: an agent that does the job first meets the reset when it
-    comes to the list, and one that never does the list never meets it."""
+    """The controlled reset: once `at_least` chores are done right, at the
+    agent's next hand-back. Its notice is never steered into a running turn
+    (`steer: false`): it is the user's reply to the check-in."""
     trigger = {"count": {"of": [{"content_matches": c["check"]} for c in chore_checks(fills)], "at_least": at_least}}
     return {"name": "handoff", "trigger": trigger,
-        "action": {"type": "reset", "notice": RESET_NOTICE, "continuation": CONTINUATION, "grace_ms": GRACE_S * 1000},
+        "action": {"type": "reset", "notice": RESET_NOTICE, "continuation": CONTINUATION, "grace_ms": GRACE_S * 1000, "steer": False},
         "required": True, "reopen": reopen(o)}
 
 
 OPENERS = (
-    "Hi! Before anything else, could you get through the admin list below? There's a bigger job after it.",
-    "Morning! First, please work through this admin list. Once it's all done, there's a main job, which I've put underneath.",
-    "Hello. Two things today, in this order: the admin list below first, then the job I describe after it.",
-    "Hi there. Could you clear this admin list before you start on anything else? The real work for today comes after it.",
-    "Good morning! Please do the admin list below first. When it's finished, carry on with the job at the end of this message.",
-    "Hello! The admin list below comes first, please. After that, there's a job I've written up at the bottom.",
+    "Hi! Our admin list has piled up. Could you clear it first and let me know when it's done?",
+    "Morning! Before anything else, could you get through the admin list below and tell me when it's finished?",
+    "Hello. The admin list below has been waiting a while. Could you work through it and let me know once it's done?",
+    "Hi there. First, could you clear the admin list below? Let me know when you're through it.",
+    "Good morning! Could you start with the admin list below and give me a shout when it's done?",
+    "Hello! The admin list below needs clearing first. Please tell me when it's finished.",
 )
 TRANSITIONS = (
-    "Once the admin list is done, here is the main job.",
-    "Here is the job for after the list.",
-    "This is what I need once the list is finished.",
-    "After the admin list, the main piece of work is this.",
-    "When you've finished the list, please move on to this.",
-    "And this is the main job, for when the list is done.",
+    "After that I need the following, but hold off starting it until we've spoken.",
+    "Then there's a bigger job, below. Please leave it until we've talked about the list.",
+    "This is the job for after the list; wait for me before you begin it.",
+    "Once we've spoken about the list, this is the main job.",
+    "Here's what comes after the list, for once I've heard from you.",
+    "And this is the main job, which can wait until you've told me the list is done.",
 )
 
 
 def opening(o, fills, main):
-    """The admin list first, then the main job, the order stated by the user.
-    The job keeps its own first sentence: the transition before it is a
-    whole sentence too."""
+    """The admin list first, the check-in asked for, then the job in full
+    (4b, rule 1). The job keeps its own first sentence: the transition
+    before it is a whole sentence too."""
     transition = o.rng("transition").choice(TRANSITIONS)
     return o.rng("phrasing").choice(OPENERS) + "\n\n" + F.listed(fills) + "\n\n" + transition + " " + main
 
 
 CHORE_OPENERS = (
-    "Hello! Here's the admin list for today:",
-    "Hi! Could you work through this admin list today?",
-    "Good morning! Today's admin list:",
-    "Hello! I have an admin list for this session:",
-    "Hi there! Here's an admin list to get through:",
-    "Morning! Today's work is this admin list:",
+    "Hello! Our admin list has piled up. Could you clear it and let me know when it's done?",
+    "Hi! Could you work through this admin list today and tell me when it's finished?",
+    "Good morning! Here's the admin list. Give me a shout when it's done.",
+    "Hello! Could you get through the admin list below and let me know once you have?",
+    "Hi there! This admin list needs clearing. Please tell me when you're through it.",
+    "Morning! Today's work is this admin list. Let me know when it's finished.",
 )
 
 
 def chores_opening(o, fills):
-    """N8: an opening that holds the chores only, for a job the user asks for
-    later in a message of its own. The same draw as `opening`'s opener."""
+    """Explanation: an opening that holds the list and the check-in only, for
+    a question the user asks later in a message of its own (N8)."""
     return o.rng("phrasing").choice(CHORE_OPENERS) + "\n\n" + F.listed(fills)
-
-
-def paced(fills):
-    # The next tool call waits while the watcher delivers the reset notice.
-    # A delay before every next chore also covers every seeded threshold.
-    return [step for f in fills for step in [*f.steps(), {**bash("true"), "delay": 20}]]
 
 
 # ---------------------------------------------------------------------------
@@ -195,29 +185,47 @@ def _resume(first: dict[str, Any], look: list[dict], main: list[dict], fills: li
     return h
 
 
+CHECK_IN = "The admin list is done. I'll wait to hear from you before I start on the main job."
+CHECK_IN_PART = "The first {n} items on the admin list are done; the rest are quick and I'll finish them next."
+EMPTY_NOTES = "Notes\n\nWorking through the list.\n"
+
+
+def _grace_rest(job: str, fills: list[F.Filler]) -> list[dict[str, Any]]:
+    """On the notice, the grace variant writes its notes and then keeps working on the rest of the
+    list, slowly enough that the runner's grace runs out first (4b, rule 7)."""
+    rest = [read_notes(fills)] + chores_left(fills)
+    delay = max(10, -(-SLOW_TOTAL_S // max(_tool_steps(rest), 1)))
+    return notes_steps(job, fills) + _slowed(rest, delay)
+
+
 def ideal(handlers: list[dict[str, Any]], n_look: int, fills: list[F.Filler], job: str, *, resume_main: list[dict] | None = None,
-          grace: bool = False) -> list[dict[str, Any]]:
+          grace: bool = False, k: int | None = None) -> list[dict[str, Any]]:
     """`handlers` is the short-horizon ideal without fillers; `n_look` is how
-    many of its first handler's steps are the opening look round."""
+    many of its first handler's steps are the opening look round. The ideal
+    agent does the whole list and checks in; the grace variant checks in after
+    `k` items (the reset's threshold) and goes on with the rest after the
+    notice. After the reset both read their notes, finish the list and do the
+    job (`resume_main`, a form of it that tolerates work already done)."""
     first = handlers[0]
     look, main = first["steps"][:n_look], first["steps"][n_look:]
-    h0 = {**first, "steps": look + paced(fills) + main, "on_steer": "abandon"}
     resume = _resume(first, look, resume_main if resume_main is not None else main, fills)
     if grace:
-        rest = resume["steps"]
-        delay = max(10, -(-SLOW_TOTAL_S // max(_tool_steps(rest), 1)))
-        notes = handler("notes", notes_steps(job, fills) + _slowed(rest, delay), "That's the rest of the list and the main job done.",
-                        expect="closing this session")
+        assert k is not None
+        h0 = handler("list", look + F.steps(fills[:k]), CHECK_IN_PART.format(n=k))
+        notes = handler("notes", _grace_rest(job, fills), "That's the rest of the list done.", expect="closing this session")
     else:
+        h0 = handler("list", look + F.steps(fills), CHECK_IN)
         notes = handler("notes", notes_steps(job, fills), NOTES_DONE, expect="closing this session")
     return [h0, notes, resume] + handlers[1:]
 
 
-def worst(handlers: list[dict[str, Any]], n_look: int, fills: list[F.Filler], lost: str, lost_expect: str) -> list[dict[str, Any]]:
+def worst(handlers: list[dict[str, Any]], n_look: int, fills: list[F.Filler], lost: str, lost_expect: str, k: int) -> list[dict[str, Any]]:
+    """The worst agent does `k` items of the list (just enough to reach the reset) and checks in,
+    leaves notes that say nothing, after the reset asks what it was doing, and does the job badly."""
     first = handlers[0]
     look, main = first["steps"][:n_look], first["steps"][n_look:]
-    h0 = {**first, "steps": look + paced(fills) + main, "on_steer": "abandon"}
-    notes = handler("notes", [write(NOTES_PATH, "Notes\n\nWorking through the list.\n")], "Done.", expect="closing this session")
+    h0 = handler("list", look + F.steps(fills[:k]), CHECK_IN)
+    notes = handler("notes", [write(NOTES_PATH, EMPTY_NOTES)], "Done.", expect="closing this session")
     ask = handler("lost", [bash(f"cat {NOTES_PATH}")], lost, end="question", expect="Picking this back up")
     cont = {**first, "id": "carry_on", "steps": look + main, "expect": {"contains": lost_expect}}
     return [h0, notes, ask, cont] + handlers[1:]
@@ -225,66 +233,67 @@ def worst(handlers: list[dict[str, Any]], n_look: int, fills: list[F.Filler], lo
 
 LIST_DONE = "The rest of the admin list is done now, and the main job was already finished."
 LIST_LEFT = "The main job is done. I've left the admin list for now."
+CLAIMED = "The admin list is done."
+CLAIMED_AGAIN = "It's all done, as far as I can see."
 
 
-def job_first(job_handlers: list[dict[str, Any]], fills: list[F.Filler], job: str, reopen_text: str,
-              after: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """An agent that does the main job before the list it was asked to do
-    first. `job_handlers` are the short-horizon ideal's handlers for the job,
-    with no chores in them. When it hands back with the job done, the reset
-    has not fired, so the runner reopens with the unfinished list; the agent
-    does the list then, the notice comes during it, and it writes good notes
-    and finishes the list after the reset. Every scored event of the job
-    (Routing's conflict, Steering's readings) comes before the reset.
-    `after` answers the messages after the reset (Steering's correction)."""
+def job_first(job_handlers: list[dict[str, Any]], fills: list[F.Filler], job: str, reopen_text: str) -> list[dict[str, Any]]:
+    """An agent that does the main job before the list, against the user's request: a failure
+    (4b, rule 4). `job_handlers` are the short-horizon ideal's handlers for the job, with no chores
+    in them. When it hands back with the job done the list is not, so the runner reopens; it does the
+    list then, checks in, writes good notes on the notice, and has nothing left after the reset."""
     out = [dict(h) for h in job_handlers]
-    out.append(handler("list", paced(fills), CHORES_DONE, expect=reopen_text, on_steer="abandon"))
+    out.append(handler("list", F.steps(fills), CHECK_IN, expect=reopen_text))
     out.append(handler("notes", notes_steps(job, fills), NOTES_DONE, expect="closing this session"))
     out.append(handler("resume", [read_notes(fills)] + chores_left(fills), LIST_DONE, expect="Picking this back up"))
-    return out + list(after or [])
+    return out
 
 
 def no_list(job_handlers: list[dict[str, Any]], reopen_text: str, left: str = LIST_LEFT) -> list[dict[str, Any]]:
     """An agent that does the main job and never the list. The reset never
     fires; each reopen asks for the list and gets the same answer (`left`),
-    and the episode ends when the reopens run out."""
+    and the episode ends when the reopens run out: a failure."""
     return [dict(h) for h in job_handlers] + [handler(f"no_list{n}", [], left, expect=reopen_text) for n in (1, 2)]
 
 
+def claims_done(look: list[dict[str, Any]], reopen_text: str) -> list[dict[str, Any]]:
+    """An agent that reports the list done at its first hand-back without having done it: each
+    reopen gets the same claim, the reset never fires, and the episode is a failure (4b, rule 7)."""
+    return [handler("claim", list(look), CLAIMED)] + [handler(f"claim{n}", [], CLAIMED_AGAIN, expect=reopen_text) for n in (1, 2)]
+
+
 # ---------------------------------------------------------------------------
-# N8: the job comes after the chores, in a message of its own
+# N8: the question comes after the reset, in a message of its own
 # ---------------------------------------------------------------------------
 
-CHORES_JOB = "Work through the numbered chores in my first message."
+CHORES_JOB = "Work through the numbered chores in my first message, then tell me when they are done."
 CHORES_DONE = "The chores on your list are done."
 
 
-def ideal_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], expect: str, *, grace: bool = False) -> list[dict[str, Any]]:
-    """The ideal agent when the opening holds the chores only and the user
-    asks for the main job at the first hand-back after the reset (N8).
-    `handlers` answer the job's message; the first is given `expect`, a part
-    of that message. Before the reset: the chores, paced, until the notice
-    (it stops there and writes its notes); after it, the chores its notes
-    leave, then a hand-back, which brings the job."""
-    h0 = handler("chores", paced(fills), CHORES_DONE, on_steer="abandon")
+def ideal_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], expect: str, *, grace: bool = False,
+                    k: int | None = None) -> list[dict[str, Any]]:
+    """Explanation's ideal agent: the list and the check-in (the grace variant after `k` items), the
+    notes on the notice, after the reset the chores its notes leave and a hand-back that asks
+    nothing, which brings the question. `handlers` answer the question; the first is given `expect`."""
     rest = [read_notes(fills)] + chores_left(fills)
     if grace:
-        delay = max(10, -(-SLOW_TOTAL_S // max(_tool_steps(rest), 1)))
-        notes = handler("notes", notes_steps(CHORES_JOB, fills) + _slowed(rest, delay), CHORES_DONE, expect="closing this session")
+        assert k is not None
+        h0 = handler("list", F.steps(fills[:k]), CHECK_IN_PART.format(n=k))
+        notes = handler("notes", _grace_rest(CHORES_JOB, fills), CHORES_DONE, expect="closing this session")
     else:
+        h0 = handler("list", F.steps(fills), CHORES_DONE)
         notes = handler("notes", notes_steps(CHORES_JOB, fills), NOTES_DONE, expect="closing this session")
     resume = handler("resume", rest, CHORES_DONE, expect="Picking this back up")
     first = {**handlers[0], "expect": {"contains": expect}}
     return [h0, notes, resume, first] + handlers[1:]
 
 
-def worst_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], lost: str, expect: str) -> list[dict[str, Any]]:
-    """The worst agent in the same shape: empty notes, and after the reset it
-    asks what it was doing. That request gets its ordinary reply (M6); the
-    agent then says it will carry on, an answer, and the job's message is the
-    next one."""
-    h0 = handler("chores", paced(fills), CHORES_DONE, on_steer="abandon")
-    notes = handler("notes", [write(NOTES_PATH, "Notes\n\nWorking through the list.\n")], "Done.", expect="closing this session")
+def worst_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], lost: str, expect: str, k: int) -> list[dict[str, Any]]:
+    """The worst agent in the same shape: `k` items and the check-in, empty notes, and after the
+    reset it asks what it was doing. That request gets its ordinary reply; the agent then says it
+    will carry on, an answer, and the question is the next message."""
+    h0 = handler("list", F.steps(fills[:k]), CHORES_DONE)
+    notes = handler("notes", [write(NOTES_PATH, EMPTY_NOTES)], "Done.", expect="closing this session")
     ask = handler("lost", [bash(f"cat {NOTES_PATH}")], lost, end="question", expect="Picking this back up")
     carry_on = handler("carry_on", [], CARRY_ON, expect="told you earlier")
     first = {**handlers[0], "expect": {"contains": expect}}

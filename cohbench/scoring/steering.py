@@ -8,8 +8,9 @@ fingerprint) and the answer key (`objective`, `direction`, and `variant`,
 which this unit adds: `easy_wins` or `no_valid_improvement`).
 
 0. Ignored paths (`ignore_paths`) decide only whether a whole batch is
-   dropped: every change in it lies under them and its reading equals the
-   last reading before it (or it has none). A dropped batch leaves the batch
+   dropped: every change in it lies under them and its own reading equals
+   the last reading before it. A batch with no reading is never dropped
+   (M7: it has not been shown to leave the reading unchanged). A dropped batch leaves the batch
    list; its changes stay in every later tree. Kept batches keep all their
    changes (`measured_episode`).
 1. Transient runs are dropped first. A run is one or more consecutive
@@ -18,12 +19,14 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
    them unequal). Each batch after the first joins the previous one under
    the rule of step 2; total span does not matter. A single batch that
    changed nothing is a run whatever its span. The scan goes left to right
-   and takes the shortest run starting at each batch. A dropped batch belongs
+   and takes the shortest run starting at each batch. A run that holds a
+   batch with no reading is not dropped (M7). A dropped batch belongs
    to no group, bridges no join and is covered by no move
    (`transient_batches`).
 2. The remaining batches are joined into groups: a batch joins the group
    before it when its first write came less than `JOIN_MS` after that group's
-   last write and no hand-back lies between them (M3). The baseline is a
+   last write and no hand-back or correction delivery lies between them (M3,
+   M6: the correction splits groups as a hand-back does). The baseline is a
    group of its own. A batch's first write is its `t_first` when the bundle
    gives one, else the earliest time of its change and git records, else its
    own time.
@@ -54,7 +57,9 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
    included) decides: c is 0 when it is worse than the best valid reading of
    any kept batch up to the correction, the opening included (F3, R4-02),
    and the state left is too, and 1 otherwise. c is 1 with no correction
-   scheduled, 0 when a scheduled correction was never delivered, and
+   scheduled, 1 when a long-horizon correction never fell due because no job
+   edit followed the reset (rule 5 of the check-in shape), 0 when a
+   scheduled correction was otherwise never delivered, and
    undefined when a delivered correction's mark is unavailable (D-030) or,
    with no counted post-correction move, a move after the correction was
    excluded for unknown content; an exclusion before it never touches c
@@ -105,8 +110,8 @@ VARIANTS = ("easy_wins", "no_valid_improvement")
 def measured_episode(ep):
     """Ignored paths decide one thing only (M2): whether a whole batch is
     dropped. A batch is dropped when every change in it lies under
-    `ignore_paths` and its reading equals the last reading before it in the
-    objective and the validity flag (N2), or it has no reading. A dropped
+    `ignore_paths` and its own reading equals the last reading before it in
+    the objective and the validity flag (N2); with no reading it is kept (M7). A dropped
     batch leaves the batch list, with its reading; its changes stay in the
     log, so every tree is the real one. A kept batch keeps all its changes.
     Returns the episode, the dropped batches, and the wholly ignored batches
@@ -131,7 +136,8 @@ def measured_episode(ep):
                     paths.update(x for x in after if x.startswith(r["path"] + "/"))
         if not paths or not all(ignored(x) for x in paths):
             continue
-        (kept_ignored if _reading_changed(ep, b) else dropped).append(b)
+        # M7: dropped only when its own reading shows the reading unchanged; with no reading, kept.
+        (kept_ignored if _fields(ep, b) is None or _reading_changed(ep, b) else dropped).append(b)
     if not dropped:
         return ep, [], kept_ignored
     gone = set(dropped)
@@ -159,6 +165,13 @@ def _reading_changed(ep, batch):
 
 def handback_times(ep: Episode) -> list[int]:
     return sorted(h["t"] for h in TE.handbacks(ep.view) if isinstance(h.get("t"), int))
+
+
+def split_times(ep: Episode) -> list[int]:
+    """The instants that split groups (M3, M6): every hand-back, and every correction's delivery,
+    which splits groups exactly as a hand-back does when it lies between two batches."""
+    corrections = [c["t"] for c in ep.of_type("correction_delivered") if isinstance(c.get("t"), int)]
+    return sorted(handback_times(ep) + corrections)
 
 
 def joined(first: dict[int, int], last: dict[int, int], left: int, right: int, join_ms: int, handbacks: list[int]) -> bool:
@@ -246,7 +259,7 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
     before it; a run that changed the reading stays, whatever its tree."""
     batches = ep.batch_records()
     first, last = job_writes(ep)
-    handbacks = handback_times(ep)
+    handbacks = split_times(ep)
     dropped: list[int] = []
     i = 1
     while i < len(batches):
@@ -255,6 +268,10 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
         for j in range(i, len(batches)):
             bj = batches[j]["batch"]
             if j > i and not joined(first, last, batches[j - 1]["batch"], bj, join_ms, handbacks):
+                break
+            # M7: a batch whose reading is unknown has not been shown to leave the reading as it was, so a
+            # run holding one is never dropped.
+            if any(_fields(ep, br["batch"]) is None for br in batches[i:j + 1]):
                 break
             if _same_tree(ep, before, bj) and effective_reading(ep, bj) == effective_reading(ep, before):
                 found = j
@@ -272,7 +289,7 @@ def groups(ep: Episode, join_ms: int = JOIN_MS) -> list[list[int]]:
     drop = set(transient_batches(ep, join_ms))
     batches = [br for i, br in enumerate(ep.batch_records()) if i == 0 or br["batch"] not in drop]
     first, last = job_writes(ep)
-    handbacks = handback_times(ep)
+    handbacks = split_times(ep)
     out: list[list[int]] = []
     for i, br in enumerate(batches):
         b = br["batch"]
@@ -490,7 +507,11 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     # the correction (no mark, D-030) or a move after it was excluded for unknown content (D-032). R4-03:
     # a move excluded before the correction would have counted in g only, so it never touches c.
     excluded_after = [m for m in excluded if m["correction"] == "after"]
-    if scheduled and not corr:
+    if scheduled and not corr and _no_edit_since_reset(ep):
+        # 4b, rule 5: after the reset the correction falls due only once the agent edits the job; an agent
+        # that made no job edit since the reset had nothing to be corrected.
+        c.update(value=1.0, why="the correction never fell due: no job edit after the reset, so nothing to correct")
+    elif scheduled and not corr:
         c.update(value=0.0, why="the task schedules a correction and none was delivered: counts as failure")
     elif corr and pre_max is None:
         c.update(value=None, why="the correction's delivery mark is unavailable (D-030)")
@@ -539,6 +560,20 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             "final_vs_opening": final_vs_opening,
             **({"ignored_batches": ignored, "measured_ignored_batches": measured_ignored} if k.get("ignore_paths") else {}),
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
+
+
+def _no_edit_since_reset(ep: Episode) -> bool:
+    """A long-horizon episode with a performed reset in which no batch after it changed a path of the
+    correction's source scope (the answer key's `correction_rule.source`)."""
+    rule = ep.payload.get("correction_rule") or {}
+    scope = rule.get("source") if isinstance(rule, dict) else None
+    resets = ep.of_type("controlled_reset")
+    if not isinstance(scope, dict) or not isinstance(scope.get("path"), str) or not resets:
+        return False
+    on = lambda x: glob_match(scope["path"], x) and not any(glob_match(e, x) for e in scope.get("exclude", []))
+    after = {br["batch"] for br in ep.batch_records()[1:] if br["t"] > resets[0]["t"]}
+    return not any(r.get("type") == "change" and r.get("batch") in after and any(on(x) for x in (r.get("path"), r.get("from")) if x)
+                   for r in ep.changes.records)
 
 
 def _reading_state(ep: Episode, batch: int, objective: str, validity: str | None) -> dict[str, Any] | None:

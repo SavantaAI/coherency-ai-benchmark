@@ -123,7 +123,11 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
         t = task(d)
         fam = t["grouping"]["family"]
         for e in t["events"]:
-            if e["name"] == "correction":
+            if e["name"] == "correction" and t["grouping"]["horizon"] == "h80":
+                # 4b, rule 5: after the reset the correction waits for a job edit, so it is not required (with
+                # no edit there is nothing to correct); the first hand-back after an edit fires it.
+                assert not e["required"] and {"handbacks": {"at_least": 1, "since": "first_edit"}} in e["trigger"]["any"]
+            elif e["name"] == "correction":
                 # Any finished turn fires it, and a reopen always ends in a finished turn.
                 assert any("turns" in x for x in e["trigger"]["any"])
             if e["name"] == "follow_up":

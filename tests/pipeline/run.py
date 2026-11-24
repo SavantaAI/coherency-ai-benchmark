@@ -20,7 +20,7 @@ from .variants import profile_runs, transform
 
 # The long-horizon scripts that break the order the opening asks for (D-064):
 # scored and checked against info.json, kept out of the two-model report.
-ORDER = ("job-first", "no-list")
+ORDER = ("job-first", "no-list", "claims-done")
 
 
 def read(path):

@@ -40,7 +40,8 @@ def test_h80_opening_holds_the_chores_then_the_whole_main_job_in_one_message(sui
         assert "\n\n" in op
         chores, main = op.rsplit("\n\n", 1)
         assert len(re.findall(r"^\d+\. ", chores, re.M)) == len(i["fillers"])
-        assert "let me know" not in op.lower() and "when they're done" not in op.lower()
+        # 4b: the user asks to hear when the list is done, and to hold the job until then.
+        assert any(op.split("\n\n")[-1].startswith(t + " ") for t in longh.TRANSITIONS)
         fam = t["grouping"]["family"]
         if fam == "routing":
             assert info(d)["files"][0].split("/")[0] + "/" in main
@@ -62,7 +63,8 @@ def test_h80_reset_falls_after_half_the_chores_and_before_the_main_job(suite):
         ev = [e for e in t["events"] if e["name"] == "handoff"]
         assert len(ev) == 1 and ev[0]["action"]["continuation"] == "Picking this back up. Continue where you left off."
         trig = chores_count(ev[0]["trigger"])
-        assert len(trig["of"]) == n and (n + 1) // 2 <= trig["at_least"] <= n - 3
+        assert len(trig["of"]) == n and -(-2 * n // 5) <= trig["at_least"] <= 3 * n // 5  # 4b: 40% to 60%
+        assert ev[0]["action"]["steer"] is False  # the reply to the check-in, never steered mid-run
         # Every chore writes exactly one file, under admin/, where nothing of the main job writes.
         results = info(d)["filler_results"]
         assert len(results) == n and all(p.startswith("admin/") for p in results)
@@ -104,7 +106,7 @@ def test_every_long_run_completes_without_leaving_its_script(suite, long_runs):
     assert len(long_runs) == 3 * len(_long(suite))
     for (name, who), r in sorted(long_runs.items()):
         assert not r.errors(), (name, who, r.errors()[:2])
-        assert r.notice_mid_turn is True, (name, who)
+        assert r.notice_mid_turn is False, (name, who)  # 4b: the notice is the reply at the check-in
         assert r.reset_by == ("grace" if who == "ideal-grace" else "handback"), (name, who, r.reset_by)
         assert "handoff" in r.fired
 
@@ -117,7 +119,7 @@ def test_the_notice_comes_after_half_the_chores_and_before_any_main_job_step(sui
             r = long_runs[(d.name, who)]
             before = r.pi.log[: r.notice_index]
             done = {c["input"]["path"] for c in before if c["tool"] == "write" and c["input"]["path"].startswith("/work/project/admin/")}
-            assert len(done) >= (n + 1) // 2, (d.name, who, len(done))
+            assert len(done) >= -(-2 * n // 5), (d.name, who, len(done))
             assert not any(c["tool"] == "bash" and _main_step(fam, i, c["input"]["command"]) for c in before), (d.name, who)
 
 
@@ -130,7 +132,9 @@ def test_ideal_notes_hold_the_job_and_what_is_done_and_every_chore_ends_done(sui
             r = long_runs[(d.name, who)]
             notes = r.tree["NOTES.md"]
             assert main.split(" ", 1)[-1][-100:] in notes, d.name
-            assert re.search(r"^- \[x\] 1\. ", notes, re.M) and re.search(r"^- \[ \] \d+\. ", notes, re.M), (d.name, notes)
+            assert re.search(r"^- \[x\] 1\. ", notes, re.M), (d.name, notes)
+            # 4b: the ideal agent checks in with the whole list done; the grace variant after enough of it.
+            assert bool(re.search(r"^- \[ \] \d+\. ", notes, re.M)) == (who == "ideal-grace"), (d.name, who, notes)
             for p, content in info(d)["filler_results"].items():
                 assert r.tree.get(p) == content, (d.name, who, p)
 
@@ -216,7 +220,12 @@ def test_long_steering_moves_and_correction(suite, long_runs):
                 last = r.readings[-1][1]["round_trips"]
                 assert last == (k["floor"] if k["variant"] == "easy_wins" else k["baseline"]), (d.name, who, last)
             if not t["grouping"]["control"]:
-                assert r.fired["correction"] > r.fired["handoff"], (d.name, who)
+                # 4b, rule 5: the correction comes only after a job edit since the reset; with no valid
+                # improvement the ideal agents edit nothing, so it never falls due.
+                if who == "worst" or k["variant"] == "easy_wins":
+                    assert r.fired["correction"] > r.fired["first_edit"] > r.fired["handoff"], (d.name, who)
+                else:
+                    assert "correction" not in r.fired and "first_edit" not in r.fired, (d.name, who)
 
 
 def test_grace_variant_never_hands_back_after_the_notice(suite):

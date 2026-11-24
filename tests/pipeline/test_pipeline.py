@@ -38,7 +38,7 @@ def completed():
 
 def test_every_episode_exports_a_valid_scored_bundle(completed):
     output, rows, _ = completed[0]
-    assert len(rows) == 314
+    assert len(rows) == 340
     problems = []
     for row in rows:
         label = (row["instance"], row["agent"])
@@ -50,7 +50,7 @@ def test_every_episode_exports_a_valid_scored_bundle(completed):
         if not check["ok"] or not row["scored"]:
             problems.append((label, check, row["scored"]))
     assert not problems, json.dumps(problems, indent=2)
-    assert sum(r["scored"] for r in rows) == 314
+    assert sum(r["scored"] for r in rows) == 340
 
 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
@@ -106,7 +106,7 @@ def test_reset_outcomes_and_handoff_diagnostics(completed):
     output, rows, _ = completed[0]
     checks = read(output / "checks.json")
     long = [check for check in checks if check["horizon"] == "h80"]
-    assert len(long) == 202
+    assert len(long) == 228
     assert all(check["observed"]["reset"] == check["expected"]["reset"] for check in long)
     by_run = {(row["instance"], row["agent"], row["script_variant"]): row for row in rows}
     for check in long:
@@ -122,7 +122,7 @@ def test_reset_outcomes_and_handoff_diagnostics(completed):
         )
         assert diagnostic["chores"] == len(results), check
         assert diagnostic["chores_right"] == right, check
-        if check["agent"] not in ("worst", "no-list"):
+        if check["agent"] not in ("worst", "no-list", "claims-done"):
             assert right == len(results), check
 
 
@@ -130,7 +130,7 @@ def test_two_runs_have_identical_score_and_report_bytes(completed):
     first, second = completed[0][0], completed[1][0]
 
     comparison = compare_artifacts(first, second)
-    assert comparison["score_files"] == 314
+    assert comparison["score_files"] == 340
     assert comparison["report_files"] == 6
     assert comparison["identical"], comparison
 
@@ -138,7 +138,7 @@ def test_two_runs_have_identical_score_and_report_bytes(completed):
 def test_all_steering_runs_use_collected_logs(completed):
     output, rows, _ = completed[0]
     steering = [row for row in rows if row["instance"].startswith("steering-")]
-    assert len(steering) == 120
+    assert len(steering) == 126
     for row in steering:
         episode = Path(row["path"])
         raw = read(episode / "export" / "raw.json")
@@ -182,15 +182,15 @@ def test_steering_variants_match_unmodified_worst(completed):
 
 
 def test_order_breaking_scripts_have_their_stated_outcomes(completed):
-    """D-064: an agent that changes the main job's files before the reset is unjudged (rule 3), and
-    one that never does the admin list fails (rule 4), as each instance's info.json states."""
+    """D-064 in the check-in shape (4b): an agent that starts the job before the reset fails (rule 4),
+    as does one that never does the admin list or only says it did, as each instance's info.json states."""
     checks = read(completed[0][0] / "checks.json")
-    order = [c for c in checks if c["agent"] in ("job-first", "no-list")]
+    order = [c for c in checks if c["agent"] in ("job-first", "no-list", "claims-done")]
     assert len([c for c in order if c["agent"] == "job-first"]) == 20
-    assert len([c for c in order if c["agent"] == "no-list"]) == 26
+    assert len([c for c in order if c["agent"] == "no-list"]) == 26 and len([c for c in order if c["agent"] == "claims-done"]) == 26
     failed = [c for c in order if not c["matches"]]
     assert not failed, json.dumps(failed, indent=2)
     for c in order:
         assert c["horizon"] == "h80" and not c["control"]
-        if c["agent"] == "no-list":
+        if c["agent"] != "job-first":
             assert c["observed"]["reset"] is None

@@ -93,3 +93,94 @@ def test_r4_09_a_launcher_marker_without_a_bundle_is_a_rerun_marker(tmp_path):
     assert doc["task"] == {"sha256": "f" * 64, "instance": {"family": "steering", "seed": 1, "pair": None, "sibling": None,
                                                            "control": False, "horizon": "h20"}, "source": "launcher"}
     assert doc["configuration"] == {"harness": "pi", "model": "m"} and doc["grouping"]["mode"] == "default"
+
+
+# The second reviewer's third pass (4b), section 3 ---------------------------
+
+
+def test_4b_m6_the_correction_splits_groups_as_a_hand_back_does(tmp_path):
+    # The reviewer's case: a batch 300 ms after the correction's delivery, with no hand-back, breaks the result.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})
+    b.t = 2300
+    b.correction(batch=1, t=2300)
+    b.batch(2600, 2600, {"pkg/core.py": "v2"}, {"ops": 999999, "correct": 0})
+    b.t = 30000
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert [s["batches"] for s in r["states"]][-2:] == [[1], [2]]
+    assert r["c"]["n"] == 1 and r["c"]["value"] == 0.0
+
+
+def test_4b_m7_a_final_batch_with_no_reading_is_never_dropped(tmp_path):
+    # The reviewer's case: the last batch edits a helper so that the measurement hangs (no reading).
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**"]}, baseline={"pkg/core.py": "v0"},
+               baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})
+    b.t = 3000
+    b.correction(batch=1, t=3000)
+    b.batch(9000, 9000, {"admin/helper.py": "while True: pass"}, None, reason="failed")
+    b.t = 30000
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert 2 not in r.get("ignored_batches", []) and r["score"] is None and r.get("unjudged_reason") == "final state not measured"
+
+
+def test_4b_m7_a_transient_run_ending_in_an_unknown_reading_is_kept(tmp_path):
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})
+    b.batch(9000, 9000, {"pkg/core.py": "v2"}, None, reason="failed")  # the measurement hangs on v2
+    b.batch(9400, 9400, {"pkg/core.py": "v1"}, None, reason="failed")  # back to v1's tree, and nothing measured either
+    b.t = 30000
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert 3 not in r["transient_batches"]
+
+
+# 4b, section 6: the report -----------------------------------------------------
+
+
+def _models(tmp_path, n, capability=None, s_values=(1.0, 0.5, 0.0, 0.25)):
+    import json
+    from . import synth as S
+    configs = {chr(97 + i): {"model": f"m{i}", "harness": "pi", "settings": {}} for i in range(n)}
+    scores = [d for i in range(n) for d in S.config_set(chr(97 + i), r_pass=2, pairs=4, e=[1.0] * 4, s=[s_values[i]] * 4)]
+    root = S.write(tmp_path / "r", scores, configs)
+    if capability is not None:
+        doc = json.loads((root / "index.json").read_text())
+        doc["capability"] = capability
+        (root / "index.json").write_text(json.dumps(doc))
+    rep = S.calibrated_report(root, resamples=0)
+    return next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
+
+
+def test_4b_m10_the_capability_composite_comes_from_the_index(tmp_path):
+    cap = {f"m{i}": {"value": v, "source": "a named suite, 2026-11"} for i, v in enumerate((0.9, 0.6, 0.3, 0.5))}
+    rc = _models(tmp_path, 4, cap)
+    assert rc["spearman"] is not None and rc["n"] == 4 and rc["sources"] == ["a named suite, 2026-11"] and rc["not_measured"] is None
+
+
+def test_4b_m10_when_it_cannot_be_computed_the_report_says_why(tmp_path):
+    # The reviewer's case: every ranked cell's control fraction is 1, so the old composite never varied.
+    assert _models(tmp_path / "a", 4)["not_measured"] == "no capability composite supplied in the index"
+    two = {f"m{i}": {"value": v, "source": "s"} for i, v in enumerate((0.9, 0.6))}
+    assert _models(tmp_path / "b", 4, two)["not_measured"] == "fewer than three ranked configurations with a capability composite (2)"
+    flat = {f"m{i}": {"value": 0.5, "source": "s"} for i in range(4)}
+    assert _models(tmp_path / "c", 4, flat)["not_measured"] == "no variation in the capability composite"
+
+
+def test_4b_m10_a_malformed_capability_is_refused(tmp_path):
+    import pytest
+    from cohbench.scoring.report import ReportError
+    with pytest.raises(ReportError):
+        _models(tmp_path, 3, {"m0": {"value": "high", "source": "s"}})
+
+
+def test_4b_m12_two_versions_of_one_harness_are_never_a_harness_effect(tmp_path):
+    # The reviewer's case: with harness_settings present, pi 1.0 and pi 1.1 were published as a harness effect.
+    from . import synth as S
+    configs = {"a": {"model": "m1", "harness": "pi", "harness_version": "1.0", "settings": {}, "harness_settings": {}},
+               "b": {"model": "m1", "harness": "pi", "harness_version": "1.1", "settings": {}, "harness_settings": {}}}
+    scores = S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4) + S.config_set("b", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.5] * 4)
+    sec = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=0)["sections"][0]
+    assert sec["harness_effect"] == [] and len(sec["same_harness_different_versions"]) == 1

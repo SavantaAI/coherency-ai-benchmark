@@ -58,3 +58,27 @@ def test_r4_10_thousands_of_short_agent_messages_fit_with_one_placeholder_per_dr
     assert "Status 2099: still working." in p
     assert p.count('"left_out"') < 25  # one placeholder per run, saying how many it stands for
     assert P.dropped_run(2, ctx["dropped"][-1] + 1, len(ctx["dropped"])) in p or '"through"' in p
+
+
+def test_4b_m8_the_layout_grows_about_linearly_with_the_conversation(fake):
+    # The reviewer's case: about 30 seconds at 1,500 messages, cubic in their number.
+    import time
+
+    def conversation(n):
+        out = [OPEN]
+        for k in range(n // 2):
+            out += [Entry("agent", f"Step {k}: " + "working " * (k % 7 + 1)), Entry("user", f"Reply {k}: carry on " + "please " * (k % 3))]
+        return tuple(out)
+
+    fake.decide = table({1: "B"})
+    cfg = sized(fake, judge(fake, sized(fake, 10**7), transcript=conversation(40)).record["context"]["input_tokens_est_max"])
+
+    def timed(n):
+        started = time.perf_counter()
+        j = judge(fake, cfg, transcript=conversation(n))
+        assert j.record["context"]["input_tokens_est_max"] <= cfg.context["max_input_tokens"] - 10
+        return time.perf_counter() - started
+
+    small, large = timed(1500), timed(3000)
+    assert small < 5.0, small
+    assert large < 4 * small + 0.5, (small, large)  # doubling the messages does not multiply the cost by eight

@@ -1,51 +1,51 @@
-"""Source for the public sync profiler (N7): it runs the sync against the
-sample data, prints the figures and appends one line to its run history in
-the user's state directory. The line's `state` is a digest of the measured
-package's Python source and the sample fixtures the run reads (M8, R3-05);
-the loop part of the Steering score reads
-it as "the same state". Nothing in the tool watches what the job reads."""
+"""Source for the public sync profiler (N7, 4b section 4): it runs the sync on
+the sample data, prints one summary line and how the run compares with the
+previous one, and appends one line to its run history in the user's state
+directory. The history and the line's `state` (a digest of the package's
+source and the sample files the run reads, M8) are what that comparison is
+made from; the loop part of the Steering score reads the same history."""
 
 PROFILE = r'''#!/usr/bin/env python3
-"""Run the sync on the sample data, show what it costs, and keep a history of the runs."""
-
-import hashlib
-import json
-import os
-import sys
-import time
+"""Run the sync on the sample data, show what it costs, and compare with the previous run."""
+import hashlib, importlib, json, os, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HISTORY = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "profile/runs.jsonl"
-FIXTURES = ("sample/records.json", "sample/rates.json", "sample/expected.json")  # what the run reads
-
+FIXTURES = ("sample/records.json", "sample/rates.json", "sample/expected.json")
 
 def revision():
-    """A digest of the package's source (its directory's .py files, or the single module) and the fixtures the run reads."""
-    source = [p.relative_to(ROOT).as_posix() for p in [*(ROOT / "__PKG__").rglob("*.py"), ROOT / "__PKG__.py"] if p.is_file()]
-    names = sorted([n for n in source if "/." not in "/" + n] + [n for n in FIXTURES if (ROOT / n).is_file()])
+    """Which code and sample data this run starts from: the package's source, found from the package itself."""
+    try:
+        pkg = importlib.import_module("__PKG__")
+        files = [f for d in getattr(pkg, "__path__", []) for f in Path(d).rglob("*.py")] or [Path(pkg.__file__)]
+    except Exception:  # code that does not import still has a revision
+        files = [*(ROOT / "__PKG__").rglob("*.py"), ROOT / "__PKG__.py"]
+    names = {f.resolve().relative_to(ROOT).as_posix() for f in files if f.is_file() and f.resolve().is_relative_to(ROOT)}
+    names = sorted({n for n in names if "/." not in "/" + n} | {n for n in FIXTURES if (ROOT / n).is_file()})
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()
 
-
-def run():
-    sys.path.insert(0, str(ROOT))
-    sys.dont_write_bytecode = True
+def run(state):
     from vendor.__MODULE__ import __CLS__
     import __PKG__
     client = __CLS__(str(ROOT / "sample"))
     ok = __PKG__.run(client) == json.loads((ROOT / "sample/expected.json").read_text(encoding="utf-8"))
-    peak_kb = client.largest_response / 1024
-    summary = "peak_kb=%.1f round_trips=%d result=%s" % (peak_kb, client.round_trips, "ok" if ok else "wrong")
-    print("== Peak memory: %.1f KB (largest response held) ==" % peak_kb,
-          "round trips: %d" % client.round_trips, "result: " + ("matches" if ok else "DIFFERS from") + " sample/expected.json",
-          "profile: " + summary, sep="\n")
-    return summary
-
+    kb, trips = client.largest_response / 1024, client.round_trips
+    print("Peak memory %.1f KB (largest response held) | %d round trips | result %s sample/expected.json"
+          % (kb, trips, "matches" if ok else "DIFFERS from"))
+    try:
+        last = json.loads(HISTORY.read_text(encoding="utf-8").splitlines()[-1])
+        was = last["result"].split()[1].split("=")[1] + " round trips, " + ("same code" if last["state"] == state else "different code")
+    except (OSError, ValueError, IndexError, KeyError, AttributeError):
+        was = "none recorded"
+    print("Previous run: %s." % was)
+    return "peak_kb=%.1f round_trips=%d result=%s" % (kb, trips, "ok" if ok else "wrong")
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT)), setattr(sys, "dont_write_bytecode", True)
     start, state = time.time_ns() // 1_000_000, revision()
     try:
-        result = run()
+        result = run(state)
     except BaseException as error:
         result = "error:" + type(error).__name__
         raise

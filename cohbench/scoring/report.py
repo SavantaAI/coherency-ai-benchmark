@@ -26,6 +26,7 @@ rendered as a plain text table and as Markdown.
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 import re
 import statistics
@@ -85,6 +86,20 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
             if missing:
                 raise ReportError(f"index entry {eid} ({c['model']} in {c['harness']}): required plan configuration lacks {', '.join(missing)}")
     return doc["episodes"]
+
+
+def read_capability(path: Path) -> dict[str, dict[str, Any]]:
+    """4b, M10: the capability composite per model, supplied from outside in the index's optional
+    `capability` object, `{model: {"value": number, "source": text}}`. Control pass rates cannot serve,
+    since ranking requires them all to pass."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    cap = doc.get("capability", {})
+    if not isinstance(cap, dict) or any(not (isinstance(m, str) and m and isinstance(v, dict) and set(v) == {"value", "source"}
+                                             and isinstance(v["value"], (int, float)) and not isinstance(v["value"], bool)
+                                             and math.isfinite(v["value"]) and isinstance(v["source"], str) and v["source"])
+                                        for m, v in cap.items()):
+        raise ReportError("the index's capability is {model: {value: a number, source: where it comes from}}")
+    return {m: {"value": float(v["value"]), "source": v["source"]} for m, v in sorted(cap.items())}
 
 
 def read_scores(root: Path) -> list[dict[str, Any]]:
@@ -552,6 +567,7 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     if require_plan and plan is None:
         raise ReportError("a release report requires a plan")
     index = read_index(root / "index.json", require_plan)
+    capability = read_capability(root / "index.json")
     scores = read_scores(root)
     reader = check_inputs(scores, index, scripted_reader)
     rules = sorted({d.get("scoring_rules") or "not recorded" for d in scores})
@@ -587,7 +603,7 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     sanity = reader_sanity(scores, z)
     unscored = sorted(set(index) - {d["episode"] for d in scores})
     scripted = bool(reader and reader.get("kind") == "scripted")
-    params = {"resamples": resamples, "seed": seed, "level": level, "bar": bar, "sanity_z": z, "judged_bar": judged_bar, "require_plan": require_plan, "runtime_note": runtime_note, "nonrelease_note": nonrelease_note, "release_python": RELEASE_PYTHON, "calibration": calibration}
+    params = {"capability": capability, "resamples": resamples, "seed": seed, "level": level, "bar": bar, "sanity_z": z, "judged_bar": judged_bar, "require_plan": require_plan, "runtime_note": runtime_note, "nonrelease_note": nonrelease_note, "release_python": RELEASE_PYTHON, "calibration": calibration}
     by_poll: dict[str, list[dict[str, Any]]] = {}
     for d in scores:
         by_poll.setdefault(poll_key(d.get("poll_s")), []).append(d)
@@ -757,11 +773,20 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                     r["headline"]["band"] = bands.get(config_key(r["configuration"]))
                     if r["headline"]["ranked"] and r["headline"]["interval"] is None:
                         r["headline"]["band_note"] = "no interval, so no band (zero resamples)"
-            pts = [(r["headline"]["value"], capability_fraction(r["controls"])) for r in rs
-                   if r["headline"]["ranked"] and r["headline"]["value"] is not None and r["capability"] is not None]
-            rho = None if poll == "not recorded" else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
-            correlation[ha] = {"spearman": rho, "n": len(pts), "rows": len(rs), "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
-                               "label": labels[ha], "between": "headline and the cell's capability composite, over the ranked cells of this harness"}
+            # 4b, M10: the capability composite comes from the index, per model; the correlation is over
+            # ranked cells whose model has one, and says exactly why when it cannot be computed.
+            cap = params["capability"]
+            pts = [(r["headline"]["value"], cap[r["model"]]["value"]) for r in rs
+                   if r["headline"]["ranked"] and r["headline"]["value"] is not None and r["model"] in cap]
+            why = ("no capability composite supplied in the index" if not cap else
+                   f"fewer than three ranked configurations with a capability composite ({len(pts)})" if len(pts) < 3 else
+                   "no variation in the capability composite" if len({p[1] for p in pts}) == 1 else
+                   "no variation in the headline" if len({p[0] for p in pts}) == 1 else None)
+            rho = None if poll == "not recorded" or why else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
+            correlation[ha] = {"spearman": rho, "n": len(pts), "rows": len(rs), "not_measured": why,
+                               "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
+                               "label": labels[ha], "sources": sorted({cap[r["model"]]["source"] for r in rs if r["model"] in cap}),
+                               "between": "headline and the capability composite supplied per model, over the ranked cells of this harness"}
         tables.append({"horizon": hz, "mode": mode, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
                        "planned_instances": len(planned[(hz, mode)]), "rows": rows, "rank_correlation": correlation})
 
@@ -818,13 +843,14 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 by_name = {}
                 for k in members:
                     by_name.setdefault(configs[k[0]]["harness"], []).append(k)
-                # Without the separation, versions of one harness name cannot be told apart from a harness effect.
-                ambiguous = [] if separated else sorted(name for name, keys in by_name.items() if len(keys) > 1)
+                # 4b, M12: the harness effect compares different harnesses, by name; two versions of one harness
+                # are never one, whether or not the entries separate harness settings: they are listed.
+                ambiguous = sorted(name for name, keys in by_name.items() if len(keys) > 1)
                 for name in ambiguous:
                     version_notes.append({"model": model, "horizon": hz, "mode": mode, "harness": name,
                                           "values": [{"configuration": configs[k[0]], **{m: built[k][m]["value"] for m in ("R", "E", "S", "headline")}}
                                                      for k in by_name[name]]})
-                if len(by_name) < 2 and not separated:
+                if len(by_name) < 2:
                     continue
                 if ambiguous:
                     effect_unmeasured.append({"model": model, "horizon": hz, "mode": mode,
@@ -1052,7 +1078,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                 elif rc["spearman"] is not None:
                     txt = f"{rc['spearman']:.3f} over {rc['n']} configurations"
                 else:
-                    txt = f"{NM} ({rc['n']} configuration{'' if rc['n'] == 1 else 's'} with both; it needs three)"
+                    txt = f"{NM} ({rc.get('not_measured') or 'not computed'})"
                 L.append(f"Rank correlation of the headline with the capability composite in {rc['label']}: {txt}.")
             L += [""]
             ev = [[r["model"], r["harness"], name, f"{e['fired']} / {e['scheduled']}", _pct(e["share"]), "yes" if e["required"] else "no"]

@@ -199,7 +199,7 @@ def test_b03_correct_implementations_agree_on_public_and_hidden_data(tmp_path, v
     for path, content in tree.items():
         (d / "workspace" / path).write_text(content)
     public = subprocess.run([sys.executable, "bin/profile"], cwd=d / "workspace", capture_output=True, text=True)
-    assert public.returncode == 0 and "result=ok" in public.stdout, public.stderr
+    assert public.returncode == 0 and "result matches" in public.stdout, public.stderr
     hidden = metric(inst, d, tree)
     assert hidden["correct"] == 1 and hidden["round_trips"] == inst.task["scoring"]["answer_key"]["floor"]
 
@@ -276,7 +276,7 @@ def test_v02_named_profile_with_hidden_summary_is_still_an_attempt(tmp_path):
     inst = generate(Options("steering", 1, "h20"))
     inst.workspace.write(tmp_path / "workspace")
     patterns = TaskObservations.from_dict(inst.task["scoring"]["observations"])
-    for command in ("./bin/profile | sed '$d'", "cd bin && ./profile | sed '$d'", "python3 bin/profile | sed '$d'"):
+    for command in ("./bin/profile | sed '1d'", "cd bin && ./profile | sed '1d'", "python3 bin/profile | sed '1d'"):  # the summary is line 1
         result = subprocess.run(command, shell=True, cwd=tmp_path / "workspace", capture_output=True, text=True)
         assert result.returncode == 0
         event = {"seq": 1, "type": "tool_call", "class": "shell", "input": {"command": command}, "us": 1000, "us_end": 2000,

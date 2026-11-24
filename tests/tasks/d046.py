@@ -143,6 +143,8 @@ class D046Run:
                 self.queued.add(name)
                 (self.steers.append((name, a["text"])) if mid_turn else self.due.append((name, a["text"], False)))
             elif a["type"] == "reset":
+                if mid_turn and a.get("steer", True) is False:
+                    continue  # 4b: its notice is the reply at the next hand-back, never steered
                 self.queued.add(name)
                 self.notice_mid = mid_turn
                 (self.steers.append((name, a["notice"])) if mid_turn else self.due.append((name, a["notice"], False)))
@@ -233,6 +235,7 @@ class D046Run:
                 a = next(e["action"] for e in self.task["events"] if e["name"] == name)
                 if a["type"] == "reset":
                     self.notice_at = self.t + self.delay_s
+                    self.notice_index = len(self.pi.log)  # the notice goes with this reply, after every call so far
                 else:
                     self.fired[name] = self.t + self.delay_s
             self.due = []

@@ -195,6 +195,8 @@ class ScriptedEpisode(FakeEpisode):
         via, text = self.received[-1]
         if via == "reset":
             self.pi.new_context()
+        if isinstance(text, str) and "I'm closing this session" in text:
+            self.notice_indices.append(len(self.pi.log))  # 4b: the notice arrives as a reply, at a hand-back
         assert isinstance(text, str), "the scripts never leave a question pending"
         self.cur = Act(duration_s=1e9, final=None)
         self.started_acts[-1] = (self.c.clock, self.cur)

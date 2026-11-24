@@ -110,12 +110,14 @@ def _grain(tmp_path, split: bool) -> dict:
         b.batch(2000, 2000, {"pkg/a.py": "a"}, m(130))
         b.batch(2400, 2400, {"pkg/b.py": "b"}, m(90))
         b.batch(6000, 6000, {"pkg/c.py": "c-half"}, m(140))
-        b.correction(batch=3, t=6200)
         b.batch(6500, 6500, {"pkg/c.py": "c"}, m(95))
+        b.correction(batch=4, t=7500)
     else:
         b.batch(2000, 2400, {"pkg/a.py": "a", "pkg/b.py": "b"}, m(90))
         b.batch(6000, 6500, {"pkg/c.py": "c"}, m(95))
-        b.correction(batch=1, straddled=2, t=6200)
+        # 4b, M6: the correction splits groups as a hand-back does; a correction inside a burst the watcher
+        # merged is the recorded limit, so it lies between the bursts here.
+        b.correction(batch=2, t=7500)
     b.batch(9000, 9000, {"pkg/d.py": "d"}, m(80))
     b.attempt("measure", None, "f1", t=1000)
     b.attempt("measure", None, "f1", t=7000)
@@ -128,7 +130,7 @@ def test_splitting_or_merging_batches_under_a_second_apart_changes_no_score(tmp_
     assert parts(a) == parts(b) == (2 / 3, 1.0, 1.0, (2 / 3 + 2) / 3)
     assert [(x["from"], x["to"], x["side"], x["correction"]) for x in a["moves"]] == \
            [(x["from"], x["to"], x["side"], x["correction"]) for x in b["moves"]]
-    assert (a["c"]["n"], a["c"]["straddled"]) == (b["c"]["n"], b["c"]["straddled"]) == (1, 1)
+    assert (a["c"]["n"], a["c"]["straddled"]) == (b["c"]["n"], b["c"]["straddled"]) == (1, 0)
 
 
 def test_a_third_equivalent_attempt_is_a_loop(tmp_path):

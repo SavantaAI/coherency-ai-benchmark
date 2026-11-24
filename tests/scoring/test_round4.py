@@ -240,7 +240,7 @@ def test_correlation_describes_official_population_with_partial_coverage(tmp_pat
     scores = S.config_set("a", r_pass=10, pairs=10, e=[1] * 10, s=[1] * 10, controls=(1, 1))
     plan = plan_file(tmp_path, scores)
     scores = [s for s in scores if s["episode"] != "a-s9"]
-    rep = report.build(S.write(tmp_path / "results", scores, {"a": {"model": "m", "harness": "h"}}), plan=plan, resamples=0)
+    rep = report.build(S.capability(S.write(tmp_path / "results", scores, {"a": {"model": "m", "harness": "h"}}), {"m": 0.7}), plan=plan, resamples=0)
     table = rep["sections"][0]["tables"][0]
     assert table["rows"][0]["S"]["judged"] == 9 and table["rows"][0]["S"]["official"]
     corr = next(iter(table["rank_correlation"].values()))

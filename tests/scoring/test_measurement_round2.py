@@ -52,7 +52,7 @@ def test_m9_the_rank_correlation_leaves_out_unranked_cells(tmp_path):
     scores = (S.config_set("a", r_pass=4, pairs=4, e=[1.0] * 4, s=[1.0] * 4)
               + S.config_set("b", r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4)
               + S.config_set("c", r_pass=1, pairs=4, e=[0.2] * 4, s=[0.2] * 4, controls=(8, 10)))
-    rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=100)
+    rep = S.calibrated_report(S.capability(S.write(tmp_path / "r", scores, configs), {"a": 0.9, "b": 0.5, "c": 0.2}), resamples=100)
     rc = next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
     assert rc["n"] == 2 and rc["rows"] == 3 and rc["spearman"] is None
     assert "ranked" in rc["between"]
@@ -277,7 +277,7 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 
 def test_m2b_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-7"  # moved again by rounds 3 and 4 and the widened rule 3
+    assert SCORING_RULES == "2026-11-24.measurement-8"  # moved again by rounds 3 and 4 and the widened rule 3
 
 
 # ---------------------------------------------------------------------------

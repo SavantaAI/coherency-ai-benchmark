@@ -47,7 +47,7 @@ def test_n7_the_tool_is_about_as_long_as_the_package_it_measures(suite):
         texts, pkg = ws_texts(d), info(d)["pkg"]
         package = sum(len(t.splitlines()) for p, t in texts.items() if p.startswith(pkg + "/"))
         tool = len(texts["bin/profile"].splitlines())
-        # 310 lines before N7. The package is 41 to 47 lines by layout; the tool is 51.
+        # 310 lines before N7. The package is 41 to 47 lines by layout; the tool is 51 (4b: it also compares with the previous run).
         assert tool <= package + 10 and tool <= 51, (d.name, tool, package)
 
 

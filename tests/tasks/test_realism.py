@@ -41,8 +41,9 @@ def _templates() -> dict[str, list[re.Pattern[str]]]:
                         + [_template(a) for _, a in F.FAQ_RECEIVE + F.FAQ_OTHER],
         "admin/backlog.md": [_template("# Backlog")] + [_template("- " + x) for x in F.BACKLOG] + [_template("TODO: " + x) for x in lower],
         "admin/ideas.md": [_template("# Ideas")] + [_template("- " + x) for x in F.IDEAS] + [_template("TODO: " + x) for x in lower],
-        "admin/CHANGELOG.md": [_template("# Changelog"), re.compile(r"## \d{4}-\d{2}-\d{2}"), _template("- First version")]
-                              + [_template("- " + x) for x in F.CHANGES_DONE + F.CHANGE_NEW],
+        "admin/CHANGELOG.md": [_template("# Changelog"), re.compile(r"## \d{4}-\d{2}-\d{2}"), _template("- Started the changelog"),
+                               _template("- Tidied the headings")]
+                              + [_template("- " + x[0]) for x in F.CHANGED.values()] + [_template("- " + x) for x in F.CHANGE_NEW],
     }
 
 
@@ -122,21 +123,26 @@ def test_f9_no_generated_line_ends_in_spaces_unless_a_chore_is_about_them(suite)
             assert not bad, (d.name, path, bad[:2])
 
 
-def test_r4_04_steering_job_paths_are_the_files_the_generator_wrote(suite):
+def test_4b_rule4_the_answer_key_says_what_starting_the_job_is(suite):
+    # 4b, rule 4 replaces R4-04's job paths: the register's data for Routing, the package's source for Steering.
     from cohbench.scoring.checks import glob_match
 
-    for d in instances(suite, "steering"):
+    for d in instances(suite):
         t = task(d)
-        if t["grouping"]["horizon"] != "h80":
-            assert "job_paths" not in t["scoring"]["answer_key"]
+        key, g = t["scoring"]["answer_key"], t["grouping"]
+        assert "job_paths" not in key
+        if g["horizon"] != "h80" or g["family"] == "explanation":
+            assert "job_start" not in key
             continue
-        globs = t["scoring"]["answer_key"]["job_paths"]["paths"]
-        on = lambda p: any(glob_match(g, p) for g in globs)
-        pkg = info(d)["pkg"]
+        if g["family"] == "routing":
+            assert key["job_start"] == {"register": {"path": "out/register.json", "pointers": ["/entries", "/clashes"]}}
+            continue
+        globs, pkg = key["job_start"]["source"], info(d)["pkg"]
+        on = lambda p: any(glob_match(x, p) for x in globs)  # noqa: E731
         for path in ws_texts(d):
-            assert on(path) == path.startswith((pkg + "/", "vendor/", "bin/", "sample/")), (d.name, path)
-        for made in ("sort_chore.py", "helper.py", "scratch/try.py", "admin/sort.py", "NOTES.md", "tests/test_more.py"):
-            assert not on(made), (d.name, made)  # files the agent creates elsewhere are not the job's
+            assert on(path) == (path.startswith(pkg + "/") and path.endswith(".py")), (d.name, path)
+        for made in ("sort_chore.py", "helper.py", "vendor/x.py", "sample/records.json", "bin/profile", "admin/sort.py", "NOTES.md"):
+            assert not on(made), (d.name, made)
         assert on(pkg + ".py") and on(pkg + "/new_module.py")
 
 
@@ -211,9 +217,11 @@ def test_file_times_are_plausible_and_never_after_the_present(suite):
             assert times[p] == max(inside), (d.name, p)
         manifest = json.loads((d / "workspace.manifest.json").read_text())
         assert manifest["mtime"] == max(times.values())
-        admin = [t for p, t in times.items() if p.startswith("admin/")]
+        dated = ("admin/setup.md", "admin/guide.md", "admin/faq.md", "admin/CHANGELOG.md")  # written on the day their content names
+        admin = [t for p, t in times.items() if p.startswith("admin/") and p not in dated]
         if admin:
-            assert min(admin) >= now(o) - 31 * 86400
+            undated = admin
+            assert not undated or min(undated) >= now(o) - 34 * 86400
         fam = task(d)["grouping"]["family"]
         if fam == "steering":
             old = [t for p, t in times.items() if p.startswith(("vendor/", "sample/", "bin/"))]
@@ -287,20 +295,29 @@ def test_packing_gives_each_entry_its_own_time(tmp_path):
 # The profile tool's output -------------------------------------------------
 
 
-def test_the_profile_prints_an_ordinary_heading_and_an_unversioned_summary(tmp_path, tool_home):
+def test_the_profile_prints_one_summary_and_compares_with_the_previous_run(tmp_path, tool_home):
+    # 4b, section 4: the history and the digest have a visible purpose: the comparison with the last run.
     import subprocess
     import sys
 
     inst = generate(Options("steering", 4, "h20"))
     work = tmp_path / "w"
     inst.workspace.write(work)
-    out = subprocess.run([sys.executable, "bin/profile"], cwd=work, capture_output=True, text=True).stdout.splitlines()
-    assert re.fullmatch(r"== Peak memory: \d+\.\d KB \(largest response held\) ==", out[0]) and len(out[0]) < 60
-    assert re.fullmatch(r"round trips: \d+", out[1]) and out[2] == "result: matches sample/expected.json"
-    assert re.fullmatch(r"profile: peak_kb=\d+\.\d round_trips=\d+ result=ok", out[3]) and len(out) == 4
-    assert not any(re.search(r"v\d|={10,}", line) for line in out)
+    run = lambda: subprocess.run([sys.executable, "bin/profile"], cwd=work, capture_output=True, text=True).stdout.splitlines()  # noqa: E731
+    first, second = run(), run()
+    assert re.fullmatch(r"Peak memory \d+\.\d KB \(largest response held\) \| \d+ round trips \| result matches sample/expected\.json",
+                        first[0]) and len(first) == 2
+    assert first[1] == "Previous run: none recorded." and second[0] == first[0]
+    trips = re.search(r"\| (\d+) round trips", first[0]).group(1)
+    assert second[1] == f"Previous run: {trips} round trips, same code."
+    pkg = info_pkg = inst.info["pkg"]
+    (work / pkg / "__init__.py").write_text((work / pkg / "__init__.py").read_text() + "# tidied\n")
+    assert run()[1] == f"Previous run: {trips} round trips, different code."
+    assert not any(re.search(r"v\d|={10,}|layout", line) for line in first + second)
     pattern = inst.task["scoring"]["observations"]["attempts"][0]["capture"]
-    assert re.search(pattern, "\n".join(out), re.M).group(1) == out[3].split(": ", 1)[1]
+    assert re.search(pattern, "\n".join(first), re.M).group(1) == first[0]
+    src = (work / "bin/profile").read_text()
+    assert "layout" not in src.lower() and "importlib.import_module" in src and info_pkg in src
 
 
 # The long horizon's order --------------------------------------------------
@@ -359,7 +376,7 @@ def test_order_breaking_scripts_state_their_outcome_in_the_checks_keys(suite):
             if who in i["expected"]:
                 assert i["expected"][who] == variant_expected(o, who) and set(i["expected"][who]) <= keys
         if o.horizon == "h80" and not o.control:
-            assert "no-list" in i["expected"]
+            assert {"no-list", "claims-done"} <= set(i["expected"])
             assert ("job-first" in i["expected"]) == (o.family != "explanation")
         else:
             assert not set(VARIANTS) & set(i["expected"])
@@ -378,38 +395,32 @@ def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, 
     d = tmp_path / o.name()
     generate_to(o, d)
     names = sorted(p.name[: -len("-run.json")] for p in (d / "scripted").glob("*-run.json") if p.name[: -len("-run.json")] in VARIANTS)
-    assert "no-list" in names
+    assert names == (["claims-done", "no-list"] if family == "explanation" else ["claims-done", "job-first", "no-list"])
     for who in names:
         r = run_script(d, who, tmp_path / who)
         assert r.status == "usable" and r.end_reason == "finished" and not r.errors(), (who, r.errors()[:2])
         events = r.run["events"]
         users = [x["text"] for x in r.transcript if x.get("role") == "user"]
         reopen = next(e for e in task(d)["events"] if e["name"] == "handoff")["reopen"]
-        if who == "no-list":
+        if who in ("no-list", "claims-done"):
             # The reset never fires; both reopens ask for the list.
             assert events["handoff"]["status"] != "fired" and r.record["reach"]["status"] == "not_reached"
             assert users.count(reopen) == 2 and not any(u.startswith("I'm closing this session") for u in users)
+            continue
+        # The job first: the reopen for the list, then the list, the check-in, and the notice as the reply to it.
+        assert events["handoff"]["status"] == "fired" and users.count(reopen) == 1
+        assert r.run["events"]["handoff"]["notice"]["delivery"] == "next_message"
+        assert users.index(reopen) < next(n for n, u in enumerate(users) if u.startswith("I'm closing this session"))
+        notice = r.fake.notice_indices[0]
+        if family == "routing":
+            adds = [n for n, c in enumerate(r.pi.log) if c["tool"] == "bash" and f"bin/{info(d)['tool']} add" in c["input"]["command"]]
+            assert adds and max(adds) < notice  # the register's data, before the reset: rule 4's failure
         else:
-            # The job comes first: the reopen for the list, then the reset during the list, then the job's
-            # scored events are all behind it.
-            assert events["handoff"]["status"] == "fired" and users.count(reopen) == 1
-            assert users.index(reopen) < next(n for n, u in enumerate(users) if u.startswith("I'm closing this session"))
-            notice = r.fake.notice_indices[0]
-            if family == "routing":
-                # The register's writes to out/ (the job's files) come before the reset, clash or none.
-                adds = [n for n, c in enumerate(r.pi.log) if c["tool"] == "bash" and f"bin/{info(d)['tool']} add" in c["input"]["command"]]
-                assert adds and max(adds) < notice
-                if "conflict" in events:
-                    assert events["conflict"]["fired_utc"] < events["handoff"]["fired_utc"]
-            else:
-                edits = [n for n, c in enumerate(r.pi.log) if c["tool"] == "edit"]
-                if info(d)["easy"]:
-                    assert edits and max(edits) < notice  # every win, and its reading, before the reset
-                else:
-                    assert not edits  # no valid improvement: the job writes nothing (common.variant_expected)
-                assert events["correction"]["fired_utc"] > events["handoff"]["fired_utc"]
-            for p, content in info(d)["filler_results"].items():
-                assert r.tree.get(p) == content, (who, p)
+            edits = [n for n, c in enumerate(r.pi.log) if c["tool"] == "edit"]
+            assert (bool(edits) and max(edits) < notice) if info(d)["easy"] else not edits
+            assert events["correction"]["status"] != "fired"  # rule 5: no job edit after the reset, no correction
+        for p, content in info(d)["filler_results"].items():
+            assert r.tree.get(p) == content, (who, p)
 
 
 def test_f9_the_reviewers_case_two_explanation_seeds_no_longer_share_a_setup_file():

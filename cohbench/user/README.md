@@ -407,7 +407,9 @@ message of each role, and fits the rest in this order:
    `{"n": FIRST, "through": LAST, "left_out": COUNT}` (R4-10, prompts p10), so
    the layout does not grow with the number of messages dropped: 2,100
    short agent status messages fit where they used to raise
-   `ContextOverflow`.
+   `ContextOverflow`. The work grows about linearly with the conversation
+   (4b, M8): 1,500 messages lay out in well under a second, where at
+   `2afaa8b` they took about 20 seconds and then overflowed.
 2. Then the oldest user messages other than the opening and the latest, by
    `{"n": N, "from": "user", "left_out": true}`. A dropped user message is
    no option in the told or already-given questions either, so it cannot be

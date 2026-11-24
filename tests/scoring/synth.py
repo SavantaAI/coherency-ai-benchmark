@@ -107,6 +107,14 @@ def write(root: Path, scores: list[dict[str, Any]], configs: dict[str, dict[str,
     return root
 
 
+def capability(root: Path, values: dict[str, float], source: str = "a test composite") -> Path:
+    """4b, M10: the capability composite per model, supplied in the index."""
+    doc = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    doc["capability"] = {m: {"value": v, "source": source} for m, v in values.items()}
+    (root / "index.json").write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
+    return root
+
+
 def manifest(root):
     """Synthetic attestations for report arithmetic tests, never release evidence."""
     from cohbench.scoring.calibration import FORMAT, template_digest, THRESHOLDS

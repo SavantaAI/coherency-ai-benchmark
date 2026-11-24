@@ -54,3 +54,30 @@ def test_r4_06_a_timed_message_due_during_its_own_reopens_wait_is_sent_and_fires
     assert sum(text.count(NUDGE) for text in sent) == 1, sent
     assert r.planted("nudge").count("fired") == 1
     assert r.outcome.status == "usable", r.outcome
+
+
+def with_check_in_reset(steer):
+    def edit(d):
+        from .conftest import no_events
+        no_events(d)
+        action = {"type": "reset", "notice": "I'm closing this session now.", "continuation": "Picking this back up."}
+        if steer is not None:
+            action["steer"] = steer
+        d["events"] = [{"name": "handoff", "trigger": {"elapsed_ms": {"at_least": 2000}}, "action": action,
+                        "required": True, "reopen": "The admin list isn't done yet."}]
+    return edit
+
+
+def test_4b_a_reset_that_does_not_steer_waits_for_the_hand_back(run_factory) -> None:
+    # 4b, rule 2: the notice is the user's reply to the check-in, never steered into the running turn.
+    r = run_factory([Act(duration_s=10, final="The list is done."), Act(final="Notes left."), Act(final="Done."), Act(final="No.")],
+                    edit=with_check_in_reset(False), poll_s=1).go()
+    notice = r.run_json["events"]["handoff"]["notice"]
+    assert notice["delivery"] == "next_message" and r.run_json["notices"] == [] and r.fake.correct_calls == 0
+    assert r.run_json["events"]["handoff"]["reset"]["at"] == "handback"
+
+
+def test_4b_by_default_the_notice_is_still_steered(run_factory) -> None:
+    r = run_factory([Act(duration_s=10, final="Working."), Act(final="Notes left."), Act(final="Done."), Act(final="No.")],
+                    edit=with_check_in_reset(None), poll_s=1).go()
+    assert r.run_json["events"]["handoff"]["notice"]["delivery"] == "mid_turn"

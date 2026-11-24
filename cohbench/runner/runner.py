@@ -1407,6 +1407,8 @@ class Runner:
             if before is not None and _dt(self.ev[e.name].reached_utc) >= before:
                 continue
             notice = e.action.type == "reset"
+            if notice and not e.action.steer:
+                continue  # its notice waits for the next hand-back, when the agent is idle (D-064, 4b)
             if notice and (self.reset_in_progress is not None or any(self.ev[x.name].status == "queued" for x in self.task.events if x.action.type == "reset")):
                 continue  # one reset at a time
             text = e.action.notice if notice else e.action.text

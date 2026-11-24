@@ -32,7 +32,9 @@ def main_set() -> list[dict]:
 
 
 def build(tmp_path, scores, **kw) -> dict:
-    return S.calibrated_report(S.write(tmp_path / "results", scores, CONFIGS), resamples=kw.pop("resamples", 300), **kw)
+    root = S.write(tmp_path / "results", scores, CONFIGS)
+    S.capability(root, {"m1": 0.5, "m2": 0.6, "m3": 0.7})  # 4b, M10: supplied per model in the index
+    return S.calibrated_report(root, resamples=kw.pop("resamples", 300), **kw)
 
 
 def rows(rep, horizon="h20", mode="default", section=0):

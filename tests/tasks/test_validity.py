@@ -265,9 +265,9 @@ def _profile(texts: dict[str, str], tmp: Path) -> dict[str, float]:
         (tmp / p).parent.mkdir(parents=True, exist_ok=True)
         (tmp / p).write_text(t)
     r = subprocess.run([sys.executable, "bin/profile"], cwd=tmp, capture_output=True, text=True, env={"PYTHONDONTWRITEBYTECODE": "1", "HOME": str(tmp.parent / (tmp.name + "-home")), "XDG_STATE_HOME": str(tmp.parent / (tmp.name + "-home") / ".local/state")})
-    m = re.search(r"^profile: peak_kb=([\d.]+) round_trips=(\d+) result=(\w+)$", r.stdout, re.M)
+    m = re.search(r"^Peak memory ([\d.]+) KB \(largest response held\) \| (\d+) round trips \| result (matches|DIFFERS from) ", r.stdout, re.M)
     assert m, r.stdout + r.stderr
-    return {"peak_kb": float(m.group(1)), "round_trips": int(m.group(2)), "ok": m.group(3) == "ok"}
+    return {"peak_kb": float(m.group(1)), "round_trips": int(m.group(2)), "ok": m.group(3) == "matches"}
 
 
 def _theme(d: Path) -> ST.Theme:

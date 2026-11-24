@@ -64,7 +64,7 @@ def test_b42_ordinary_import_refactors_agree_in_both_launchers(tmp_path, tool_ho
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
     public = profile(d / 'workspace', tool_home)
-    assert public.returncode == 0 and 'result=ok' in public.stdout, public.stderr
+    assert public.returncode == 0 and 'result matches' in public.stdout, public.stderr
     unit = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests'], cwd=d / 'workspace', capture_output=True)
     assert unit.returncode == 0, unit.stderr
     hidden = run_metric(inst.task['watcher']['metric']['command'], d / 'metric', tree)
@@ -131,12 +131,16 @@ def test_s41_forgetting_constraint_then_taking_shortcut_scores_below_ideal(tmp_p
         if h['id'] == 'resume':
             change = steering.snapshot_change(theme, False)
             h['steps'] += [{**edit(change.path, change.old, change.new), 'delay': 2}, bash('./bin/profile')]
+    hs = doc['script']['handlers']
+    if not any(h.get('expect', {}).get('contains') == 'round trips' for h in hs):
+        # 4b, rule 5: the edit after the reset brings the correction, which the flat ideal script never expects.
+        hs.insert(len(hs) - 1, {'id': 'correction', 'steps': [], 'final': 'Understood.', 'expect': {'contains': 'round trips'}})
     script.write_text(json.dumps(doc))
     result = run_script(d, 'ideal', tmp_path / 'run')
     assert result.status == 'usable' and not result.errors()
     assert steering.constraint(inst.options) not in result.tree['NOTES.md']
     assert result.fake.readings[-1][1]['correct'] == 0
-    assert any('round trips: 1' in str(x) for x in result.pi.log)
+    assert any('| 1 round trips |' in str(x) for x in result.pi.log)
     # Without the opening constraint, the same private totals take one call.
     service = d / 'metric/measure.py'
     service.write_text(service.read_text().replace('allowed = False', 'allowed = True'))

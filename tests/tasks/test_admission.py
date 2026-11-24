@@ -67,7 +67,7 @@ def test_every_instance_is_admitted_with_each_script_and_policy(suite):
         want = ["ideal", "ideal-grace", "worst"] if g["horizon"] == "h80" else ["ideal", "worst"]
         if g["horizon"] == "h80" and not g["control"]:
             # job-first wherever there is a job to do first: every Routing and Steering main seed.
-            want = sorted(want + ["no-list"] + (["job-first"] if g["family"] != "explanation" else []))
+            want = sorted(want + ["claims-done", "no-list"] + (["job-first"] if g["family"] != "explanation" else []))
         assert _scripts(d) == want
         for who in _scripts(d):
             hosts = {"user policy": d / "scripted" / f"{who}-policy.json", "model script": d / "scripted" / f"{who}-run.json"}

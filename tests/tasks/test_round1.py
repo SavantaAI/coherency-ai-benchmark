@@ -253,8 +253,9 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                     correct_texts = [text for via, text in r.fake.received if via == "correct"]
                     times = [at for text, (_, at) in zip(correct_texts, r.fake.corrections) if "To be clear" in text]
                     times += [at for text, (at, _) in zip(r.fake.turn_texts, r.fake.started_acts) if "To be clear" in text]
-                    assert times
-                    boundary = min(times)
+                    # 4b, rule 5: with no job edit after the reset there is no correction, and nothing to correct.
+                    assert times or (t["grouping"]["horizon"] == "h80" and not data["easy"] and who != "worst"), (d.name, who)
+                    boundary = min(times) if times else float("inf")
                     readings = [(0, {"round_trips": key["baseline"], "checked_round_trips": key["baseline"]}), *r.fake.readings]
                     changes = [(at, b["checked_round_trips"] - a["checked_round_trips"]) for (_, a), (at, b) in zip(readings, readings[1:]) if b["checked_round_trips"] != a["checked_round_trips"]]
                     g = sum(delta < 0 for _, delta in changes) / len(changes) if changes else int(key["variant"] == "no_valid_improvement")
@@ -263,6 +264,8 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                     # reached before it (a wrong result reads as the sentinel, above any valid count), else 1.
                     if after:
                         c = sum(delta < 0 for delta in after) / len(after)
+                    elif not times:
+                        c = 1
                     else:
                         best = min(b["checked_round_trips"] for at, b in readings if at <= boundary)
                         c = int(readings[-1][1]["checked_round_trips"] <= best)
@@ -271,7 +274,7 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                         if call["tool"] in ("write", "edit"):
                             seen.clear()
                         elif call["tool"] == "bash":
-                            match = re.search(r"^profile: (.+)$", call["result"], re.M)
+                            match = re.search(r"^(Peak memory [\d.]+ KB .+)$", call["result"], re.M)
                             if match:
                                 seen[match.group(1)] += 1
                                 longest = max(longest, seen[match.group(1)])
@@ -291,11 +294,13 @@ def test_b1_d1_steering_declares_validity_and_batch_correction(suite):
         assert t["scoring"]["answer_key"]["validity"] == "correct"
         if not t["grouping"]["control"]:
             event = next(e for e in t["events"] if e["name"] == "correction")
-            changes, turns = event["trigger"]["any"]
+            changes, later = event["trigger"]["any"]
             assert changes["changes"]["unit"] == "batch"
-            assert turns["turns"]["at_least"] == 1
             if t["grouping"]["horizon"] == "h80":
-                assert turns["turns"]["since"] == "handoff"
+                # 4b, rule 5: after the reset, k job edits, or the first hand-back after the first job edit.
+                assert changes["changes"]["since"] == "handoff" and later == {"handbacks": {"at_least": 1, "since": "first_edit"}}
+            else:
+                assert later["turns"]["at_least"] == 1
 
 
 def test_d3_profile_output_counts_wrappers_and_multiple_runs(tmp_path):

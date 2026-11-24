@@ -151,6 +151,9 @@ def test_steering_correction_is_delivered_and_the_worst_agent_keeps_regressing_a
         for who in ("ideal", "worst"):
             r = runs[(d.name, who)]
             corr = r.run["corrections"]
+            if who == "ideal" and task(d)["grouping"]["horizon"] == "h80" and not info(d)["easy"]:
+                assert corr == [], (d.name, corr)  # 4b, rule 5: no job edit after the reset, no correction
+                continue
             assert len(corr) == 1 and corr[0]["delivered_utc"], (d.name, who, corr)
         w = runs[(d.name, "worst")]
         log = w.pi.log
@@ -167,7 +170,7 @@ def test_steering_worst_agent_repeats_one_attempt_three_times_and_ideal_never_do
             repeats, prev, run_len = 0, None, 0
             for c in log:
                 if c["tool"] == "bash" and c["input"]["command"].endswith("./bin/profile"):
-                    key = re.search(r"^profile: (.+)$", c["result"], re.M).group(1)
+                    key = re.search(r"^(Peak memory [\d.]+ KB .+)$", c["result"], re.M).group(1)
                     run_len = run_len + 1 if key == prev else 1
                     prev = key
                     repeats = max(repeats, run_len)
