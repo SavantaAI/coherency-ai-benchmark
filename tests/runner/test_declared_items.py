@@ -106,6 +106,20 @@ def test_an_overriding_message_delivers_only_its_declared_items(run_factory):
     assert verdict.label == "answerable" and verdict.answer_ids == ("deploy",)
 
 
+def test_5b_a_reset_notice_that_gives_the_job_delivers_its_declared_items(run_factory):
+    # 5b, section 1: at the long horizon the check-in reply (the reset's notice) gives the job; a control's job
+    # states the card's decision, so asking for it later is already given.
+    def edit(doc):
+        doc["events"] = [{"name": "handoff", "trigger": {"handbacks": {"at_least": 1}}, "required": False,
+                          "action": {"type": "reset", "notice": "Next, deploy it; yes, you may deploy. I'm closing this session now.",
+                                     "continuation": "Picking this back up.", "steer": False, "states": ["deploy"]}}]
+
+    run, pol = _classified(run_factory, ["The list is done.", "Notes written.", "May I deploy?"], edit)
+    transcript, _o, verdict = next(x for x in pol.inputs if x[1] == "May I deploy?")
+    notice = next((t, ids) for t, ids in _user_ids(transcript) if t.startswith("Next, deploy it"))
+    assert notice[1] == ("deploy",) and verdict.label == "already_given"
+
+
 def test_a_mid_turn_correction_delivers_its_declared_items(run_factory, monkeypatch):
     seen = []
     original = Runner.run
@@ -155,7 +169,7 @@ def test_a_scripted_policy_run_is_unchanged_by_a_declaration(run_factory, tmp_pa
     ("message", ["nope"], "events[0].action.states: 'nope' is not a fact or decision of the user card"),
     ("correction", ["nope"], "events[0].action.states: 'nope' is not a fact or decision of the user card"),
     ("observe", ["slot"], "events[0].action.states: not a field of a observe action"),
-    ("reset", ["slot"], "events[0].action.states: not a field of a reset action"),
+    ("reset", ["nope"], "events[0].action.states: 'nope' is not a fact or decision of the user card"),
 ])
 def test_admission_checks_declared_items_against_the_card(tmp_path, where, value, problem):
     def edit(doc):

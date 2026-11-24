@@ -12,7 +12,7 @@ from cohbench.scoring import reader as R
 from cohbench.scoring.score import SCORING_RULES, score_episode
 
 from . import synth as S
-from .build import STEERING_KEY, Bundle
+from .build import MEASURED, STEERING_KEY, Bundle
 from .test_explanation import cfg
 from .test_measurement_review import correction
 
@@ -100,7 +100,7 @@ def test_minor_whole_answer_groups_keep_their_read_field():
 # M2. Ignored paths only decide whether a whole batch is dropped
 # ---------------------------------------------------------------------------
 
-VALID = {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**"]}
+VALID = {**STEERING_KEY, "validity": "correct", "measured_paths": MEASURED}
 
 
 def m2(tmp_path, helper):
@@ -245,7 +245,7 @@ def timed_batch(b, writes, metric, unknown=()):
 
 
 def chore_beside_job(tmp_path, unknown=()):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     b.batch(262501, 262501, {"job.py": "v1"}, {"ops": 80})
     # A chore write 980 ms after the first edit, then the next job edit 1,050 ms after it, in one batch.
@@ -267,7 +267,7 @@ def test_m2b_a_chore_file_of_unknown_content_excludes_no_move(tmp_path):
 
 def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
     # A job edit and its revert around a chore are a transient run; the chore file stays in the tree.
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
     b.batch(1000, 1000, {"job.py": "temporary", "admin/notes": "x"}, {"ops": 90})
     b.batch(1500, 1500, {"job.py": "v0"}, {"ops": 100})
     b.batch(4000, 4000, {"job.py": "v1"}, {"ops": 80})
@@ -277,7 +277,7 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 
 def test_m2b_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-9"  # moved again by rounds 3 and 4 and the widened rule 3
+    assert SCORING_RULES == "2026-11-24.measurement-10"  # moved again by rounds 3, 4 and 5
 
 
 # ---------------------------------------------------------------------------

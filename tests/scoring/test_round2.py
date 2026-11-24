@@ -120,7 +120,9 @@ def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1))]
     rep = build(tmp_path, scores[:2 * len(scores) // 3], configs)
     assert rep["sections"][0]["harness_effect"] == []
-    assert len(rep["sections"][0]["same_harness_different_settings"]) == 1
+    # 5b, B4: an absent harness_settings is an empty one, so `reasoning` is a shared setting: the two pi
+    # configurations are compared in separate groups, each with one harness, and form nothing.
+    assert rep["sections"][0]["same_harness_different_settings"] == []
     assert "no qualifying set" in report.render(rep, False)
     rep = build(tmp_path / "all", scores, configs)
     effect = rep["sections"][0]["harness_effect"]

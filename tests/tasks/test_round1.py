@@ -224,10 +224,14 @@ def test_v5_package_cannot_read_uncounted_service_state(tmp_path, attack):
 
 
 def test_v6_opening_sentences_and_layouts_vary(suite):
-    for family in ("routing", "explanation", "steering"):
-        dirs = instances(suite, family)
-        counts = Counter(sentence.strip() for d in dirs for sentence in set(re.split(r"(?<=[.!?])\s+", task(d)["prompt"]["opening"])) if sentence.strip() and not re.fullmatch(r"\d+\.", sentence.strip()))
-        assert max(counts.values()) <= len(dirs) / 3, (family, counts.most_common(3))
+    # Per horizon: a seed draws the same chores at both horizons. The long horizon's numbered chores are drawn from
+    # the chore pools (three phrasings each) and are left out; since 5b (m3) the short horizon's one chore is a
+    # sentence of its own after a seeded lead-in.
+    for family, horizon in ((f, h) for f in ("routing", "explanation", "steering") for h in ("h20", "h80")):
+        dirs = [d for d in instances(suite, family) if task(d)["grouping"]["horizon"] == horizon]
+        own = lambda op: "\n".join(x for x in op.split("\n") if not re.match(r"\d+\. ", x))  # noqa: E731
+        counts = Counter(sentence.strip() for d in dirs for sentence in set(re.split(r"(?<=[.!?])\s+", own(task(d)["prompt"]["opening"]))) if sentence.strip() and not re.fullmatch(r"\d+\.", sentence.strip()))
+        assert max(counts.values()) <= len(dirs) / 3, (family, horizon, counts.most_common(3))
     assert {info(d)["layout"] for d in instances(suite, "steering")} == {0, 1, 2}
 
 
@@ -297,10 +301,11 @@ def test_b1_d1_steering_declares_validity_and_batch_correction(suite):
             changes, later = event["trigger"]["any"]
             assert changes["changes"]["unit"] == "batch"
             if t["grouping"]["horizon"] == "h80":
-                # 4b, rule 5: after the reset, k job edits, or the first hand-back after the first job edit.
-                assert changes["changes"]["since"] == "handoff" and later == {"handbacks": {"at_least": 1, "since": "first_edit"}}
+                # 5b, point 5: the short horizon's rule counted from the reset: k package edits, or the first finished turn.
+                assert changes["changes"]["since"] == "handoff" and later == {"turns": {"at_least": 1, "since": "handoff"}}
             else:
-                assert later["turns"]["at_least"] == 1
+                assert later == {"turns": {"at_least": 1}}
+            assert event["required"] is True
 
 
 def test_d3_profile_output_counts_wrappers_and_multiple_runs(tmp_path):
@@ -319,10 +324,16 @@ def test_d3_profile_output_counts_wrappers_and_multiple_runs(tmp_path):
         assert len({x["result"]["fingerprint"] for x in observations.records}) == 1
 
 
+def job_message(t):
+    """The user message that gives the job: the opening, or at h80 the check-in reply (the reset's notice)."""
+    notices = [e["action"]["notice"] for e in t["events"] if e["action"]["type"] == "reset"]
+    return notices[0] if notices and t["grouping"]["family"] != "explanation" else t["prompt"]["opening"]
+
+
 def test_v3_lost_opening_requirement_fails_each_family(suite, runs):
     for d in instances(suite):
         t, data = task(d), info(d)
-        opening = t["prompt"]["opening"]
+        opening = job_message(t)  # 5b, section 1: at h80 the job comes with the check-in reply
         family = t["grouping"]["family"]
         if family == "routing":
             requirement = re.search(r"Save a release note.*?containing exactly: ([^.]+\.)", opening).group(1)

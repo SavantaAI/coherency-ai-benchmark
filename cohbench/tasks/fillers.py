@@ -133,7 +133,7 @@ CHANGED = {"admin/setup.md": ("Added the setup guide", "setup guide"), "admin/ho
            "admin/guide.md": ("Added the guide", "guide"), "admin/faq.md": ("Added the questions page", "questions page"),
            "admin/phones.txt": ("Added the phone numbers", "phone numbers"), "admin/distances.txt": ("Added the distances list", "distances list"),
            "admin/backlog.md": ("Started the backlog", "backlog"), "admin/ideas.md": ("Started the ideas list", "ideas list")}
-CHANGE_NEW = ("Checked the {thing} against the office copy", "Reviewed the {thing}", "Went through the {thing} with {name}")
+CHANGE_NEW = ("Checked the {thing} against {copy}", "Reviewed the {thing}", "Went through the {thing} with {name}")
 
 GUIDES = (
     ("New starter guide", (
@@ -202,6 +202,148 @@ FAQ_OTHER = (
 STREETS = ["Mill Lane", "Station Road", "Church Street", "Victoria Road"]
 
 
+# 5b, M8: the admin area fits the workspace's domain. Each organisation has a small table of its own: what
+# its closures are called, its rooms, what it orders, what it meets about, and the texts its chores are
+# written from. Nothing in them says how plots or pitches are given out, which is the job's own business.
+@dataclass(frozen=True)
+class Org:
+    key: str
+    closures: tuple[str, ...]
+    rooms: tuple[str, ...]
+    supplies: tuple[str, ...]
+    topics: tuple[str, ...]
+    setup_guides: tuple
+    guides: tuple
+    faq_receive: tuple
+    faq_other: tuple
+    backlog: tuple[str, ...]
+    ideas: tuple[str, ...]
+    copy: str  # where "the copy" of a file is kept, for a changelog entry
+
+
+OFFICE = Org("office", tuple(CLOSURES), tuple(ROOMS), tuple(SUPPLIES), tuple(TOPICS), SETUP_GUIDES, GUIDES, FAQ_RECEIVE, FAQ_OTHER,
+             BACKLOG, IDEAS, "the office copy")
+
+GARDEN = Org(
+    "garden",
+    ("Site closed for the water main repair", "Gates locked for the hedge cutting", "Site closed for the tree survey"),
+    ("site hut", "tool shed", "potting shed"),
+    ("bin bags", "cable ties", "first aid refills", "padlocks", "garden twine", "hose washers", "marker pens", "work gloves",
+     "batteries", "hand soap", "notebooks", "plant labels"),
+    ("budget review", "rota planning", "committee meeting", "annual general meeting", "first aid refresher", "safety walk",
+     "insurance renewal", "newsletter planning", "plant swap planning", "water rota", "website update", "compost meeting"),
+    (("Opening the site on a work day", (
+        "Collect the gate key from the key safe by the {room}.",
+        "Unlock the main gate and hook it back against the fence.",
+        "Turn the water on at the stopcock behind the {room}.",
+        "Check the tool shed against the list on its door and note anything missing.",
+        "Put the sign-in sheet and a pen on the table in the site hut.",
+        "Text {name} to say the site is open.",
+    )),
+     ("Locking up at the end of the day", (
+         "Make sure every tool is back on its hook in the tool shed.",
+         "Turn the water off at the stopcock and drain the hose by the {room}.",
+         "Close the polytunnel doors if wind is forecast.",
+         "Lock the tool shed and the site hut, and put both keys in the key safe.",
+         "Close the main gate and check that the padlock has clicked shut.",
+         "Text {name} to say the site is locked.",
+     ))),
+    (("Site guide", (
+        "Welcome to the garden. The site plan and the rules are on the noticeboard in the {room}.",
+        "Please keep the paths clear and cut the grass edges at least once a month in the growing season.",
+        "Water is on from April until the end of October. Use a watering can where you can, and never leave a hose running.",
+        "The compost bays are by the back fence. Green waste only, please: no plastic pots, no wire and no diseased plants.",
+        "If anyone is hurt, the first aid box is on the wall inside the {room}. Write down what happened in the accident book, "
+        "even if it seems minor.",
+    )),
+     ("Work days", (
+         "Work days are on the first {day} of each month, from ten until one. Everyone is asked to come to at least three a year.",
+         "The jobs for the day are on the board in the {room}. Pick one, write your name next to it, and cross it off when it is done.",
+         "Gloves and tools are in the tool shed. Please clean them and hang them back up before you leave.",
+         "Tea and biscuits are in the site hut. Wash up your own cup before you go.",
+         "If you cannot come, tell {name} and pick another date from the list on the noticeboard.",
+     ))),
+    (("When will I {receive} the fees invoice?", "Invoices go out by email in January. Fees are due by the last {day} of February."),
+     ("How do I get a gate key?", "Ask {name}. You will {receive} a key once the year's fee has been paid, and it goes back when you leave."),
+     ("Who do I tell if I can't come to a work day?", "Tell {name} before the day if you can. A text is fine, but please check that it "
+      "was {received}."),
+     ("Can I put up a small shed?", "Small sheds are fine with the committee's agreement. Send {name} a sketch with the size, and you "
+      "will {receive} an answer within two weeks.")),
+    (("Where can I park?", "There are four spaces inside the gate. On busy days, please use the car park on {street}."),
+     ("Can I bring my dog?", "Yes, on a lead, and please keep it off the beds."),
+     ("Who mows the main paths?", "The committee mows them every other week from May to September.")),
+    ("Order a new padlock for the main gate", "Fix the leaking tap by the {room}", "Replace the broken wheelbarrow tyre",
+     "Renew the domain name before the end of {month}", "Ask {name} whether the insurance covers work days",
+     "Check the first aid box against the list on the door", "Clear the gutters on the site hut", "Book the hedge cutting before the "
+     "birds start nesting", "Send {name} the photos from the last work day"),
+    ("A plant swap table in the site hut", "Rainwater butts on the tool shed", "A rota for watering the shared beds",
+     "Run a short first aid refresher in {month}", "A noticeboard for spare tools people can borrow",
+     "Collect email addresses for a short newsletter", "A bench by the compost bays", "Label the shelves in the potting shed"),
+    "the copy in the site hut")
+
+MARKET = Org(
+    "market",
+    ("Market office closed for the resurfacing of the square", "Market office closed for the gazebo inspection",
+     "Market office closed for staff training"),
+    ("market office", "store room", "gazebo store"),
+    ("cable ties", "gaffer tape", "bin bags", "first aid refills", "chalk", "pitch markers", "cash bags", "receipt rolls", "batteries",
+     "hand soap", "marker pens", "notebooks"),
+    ("budget review", "rota planning", "committee meeting", "annual general meeting", "first aid refresher", "safety walk",
+     "insurance renewal", "newsletter planning", "traders' meeting", "licence renewal", "website update", "supplier call"),
+    (("Setting up on market day", (
+        "Collect the keys to the gazebo store from the market office before seven.",
+        "Put the cones out at the {street} entrance before the first vans arrive.",
+        "Mark the pitch numbers on the ground with the chalk from the {room}.",
+        "Check the first aid box in the {room} against the list on its lid.",
+        "Put the cash bags and the float in the locked drawer of the market office.",
+        "Text {name} to say the market is open.",
+    )),
+     ("Packing up at the end of the day", (
+         "Walk the square with a bin bag and pick up anything left behind.",
+         "Count the gazebos back into the gazebo store and note any damage.",
+         "Take the cones in from the {street} entrance.",
+         "Lock the cash bags in the safe in the market office.",
+         "Write the number of traders who came in the day book.",
+         "Text {name} to say the square is clear.",
+     ))),
+    (("Traders' guide", (
+        "Setting up starts at seven. Please have your van off the square by half past eight, when the first shoppers arrive.",
+        "Bring weights for your gazebo legs. The wind across the square is strong, even on a calm day.",
+        "Keep a clear path in front of your table, and keep cables taped down where people walk.",
+        "Please take your rubbish home or use the bins by the {room}. Cardboard goes in the cage by the gate.",
+        "If anyone is hurt, the first aid box is in the {room}. Write down what happened in the accident book, even if it seems minor.",
+    )),
+     ("Running the market office", (
+         "The market office is open on {day} afternoons for traders' questions and payments.",
+         "Fees are paid by card or bank transfer. Write every payment in the day book as well as in the spreadsheet.",
+         "Keep the float in the locked drawer and count it at the start and the end of each session.",
+         "Messages on the answerphone are checked every morning, and anyone who left a number gets a call back the same day.",
+         "If the market office will not be open, put a note on its door and tell {name}.",
+     ))),
+    (("When will I {receive} the fees invoice?", "Invoices go out by email at the start of each quarter. Fees are due by the last "
+      "{day} of its first month."),
+     ("Who do I tell if I can't trade this week?", "Tell {name} by {day} if you can. A text is fine, but please check that it was "
+      "{received}."),
+     ("How do I get a trader's badge?", "Fill in the form in the market office. You will {receive} your badge by post within a week."),
+     ("Can I bring a helper?", "Yes. Add their name to the list in the market office, so that they {receive} a badge too.")),
+    (("Where can I park my van?", "Vans park in the car park on {street} once they have unloaded. The square must be clear by half "
+      "past eight."),
+     ("Can I sell hot food?", "Only with a food hygiene certificate. Bring a copy to the market office before your first week."),
+     ("What happens if it rains?", "The market goes ahead in all weather unless the council closes the square for high winds.")),
+    ("Order more chalk for the pitch numbers", "Replace the cracked cone by the {street} entrance",
+     "Renew the domain name before the end of {month}", "Ask {name} whether the insurance covers helpers",
+     "Check the first aid box against the list on the lid", "Mend the broken gazebo leg in the {room}",
+     "Update the plan of the square in the market office", "Send {name} the photos from the last market",
+     "Chase the council about the licence renewal"),
+    ("A card reader for fees", "Swap the paper day book for a tablet", "A noticeboard for spare gazebos people can borrow",
+     "Run a short first aid refresher in {month}", "Collect email addresses for a short newsletter",
+     "A map of the square by the {street} entrance", "Label the shelves in the store room", "A covered area for the cash table"),
+    "the copy in the market office")
+
+ORGS = {o.key: o for o in (OFFICE, GARDEN, MARKET)}
+ORG_OF_DOMAIN = {"garden": "garden", "market": "market"}  # every other domain keeps an office
+
+
 @dataclass
 class Filler:
     key: str
@@ -220,30 +362,63 @@ class Filler:
         return out
 
 
+SP = r"[ \t]"  # R5-06: wherever a check accepts a space it accepts any run of spaces or tabs
+
+
+def _number(value: str) -> str:
+    """A total as a person writes it: the same digits, with or without commas between thousands (5b, m1)."""
+    whole, _dot, cents = value.partition(".")
+    groups = []
+    while len(whole) > 3:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    return ",?".join([whole] + groups) + (r"\." + cents if cents else "")
+
+
 def _line_rx(key: str, line: str, tail: str) -> str:
     """One line of a text result, with the renderings a competent person or a common tool would
-    give it (4b, section 2): spaces after a colon optional, kilometres spelled out or abbreviated,
-    the file name with or without its directory (grep -H), leading spaces before a count (BSD wc)."""
+    give it (4b, section 2; 5b, m1): spaces after a colon optional, kilometres spelled out,
+    abbreviated in any case or left off, the file name with or without its directory, a `./` or
+    absolute prefix and `grep -Hn` line numbers, leading spaces before a count (BSD wc), a currency
+    sign, thousands commas and any letter case in a total, a dash between a date and its topic.
+    A space between fields is any run of spaces or tabs (R5-06). Values stay exact."""
     line = line.rstrip(" \t")
     m = re.fullmatch(r"(.+): ([0-9.]+) km", line) if key == "distances" else None
     if m:
-        return re.escape(m[1]) + r":[ \t]*" + re.escape(m[2]) + r"[ \t]?(?:km|kilomet(?:re|er)s?)" + tail
+        return re.escape(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + f"(?:{SP}*(?i:kms?|kilomet(?:re|er)s?))?" + tail
     m = re.fullmatch(r"([\w.-]+\.md): (.*)", line) if key == "todo" else None
     if m:
-        return r"(?:admin/)?" + re.escape(m[1]) + r":[ \t]*" + re.escape(m[2]) + tail
+        return r"(?:\./|/(?:[^/\s:]+/)*)?(?:admin/)?" + re.escape(m[1]) + f":(?:{SP}*[0-9]+:)?{SP}*" + re.escape(m[2]) + tail
     if key == "words":
-        return r"[ \t]*" + re.escape(line) + tail
-    m = re.fullmatch(r"(.*?): (.*)", line) if key in ("supplies", "phones") else None
+        return f"{SP}*" + re.escape(line) + tail
+    m = re.fullmatch(r"Total: ([0-9.]+)", line) if key == "supplies" else None
     if m:
-        return re.escape(m[1]) + r":[ \t]*" + re.escape(m[2]) + tail
+        return f"(?i:total){SP}*:{SP}*(?:[£$€]{SP}*)?" + _number(m[1]) + tail
+    m = re.fullmatch(r"(.*?): (.*)", line) if key == "phones" else None
+    if m:
+        return re.escape(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + tail
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2}) (.*)", line) if key == "meetings" else None
+    if m:
+        return re.escape(m[1]) + f"(?:{SP}+|{SP}*-{SP}*)" + re.escape(m[2]) + tail
+    return re.escape(line) + tail
+
+
+def _changelog_line(line: str, tail: str) -> str:
+    """A changelog line: a heading with any run of spaces, an entry with a `-` or `*` bullet and an
+    optional full stop (5b, m1)."""
+    line = line.rstrip(" \t")
+    if line.startswith("## "):
+        return f"##{SP}+" + re.escape(line[3:]) + tail
+    if line.startswith("- "):
+        return f"[-*]{SP}+" + re.escape(line[2:]) + r"\.?" + tail
     return re.escape(line) + tail
 
 
 def result_regex(filler, path, content):
     """Accept the representation choices left open by the chore text."""
-    tail = "" if filler.key == "trailing" else r"[ \t]*"
+    tail = "" if filler.key == "trailing" else f"{SP}*"
     if filler.key == "changelog":
-        lines = [re.escape(line.rstrip(" \t")) + tail for line in content.splitlines() if line.strip()]
+        lines = [_changelog_line(line, tail) for line in content.splitlines() if line.strip()]
         return r"\A" + r"\r?\n(?:[ \t]*\r?\n)*".join(lines) + r"(?:\r?\n[ \t]*)*\Z"
     if path.endswith(".csv"):
         lines = []
@@ -255,7 +430,7 @@ def result_regex(filler, path, content):
                 if not any(c in value for c in ',"\r\n'):
                     forms.append(re.escape(value))
                 fields.append("(?:" + "|".join(forms) + ")")
-            lines.append(",".join(fields) + tail)
+            lines.append(f",{SP}*".join(fields) + tail)  # 5b, m1: a space after the commas
     else:
         lines = [_line_rx(filler.key, line, tail) for line in content.rstrip("\n").split("\n")]
     return r"\A" + r"\r?\n".join(lines) + r"(?:\r?\n" + tail + r")*\Z"
@@ -272,19 +447,19 @@ def _people(r: Rng, n: int) -> list[tuple[str, str]]:
     return list(zip(firsts, lasts))
 
 
-def _slots(r: Rng, today: Date) -> dict[str, str]:
-    """The values a hand-written sentence can name, one draw per chore."""
-    return {"name": r.choice(FIRST), "day": r.choice(DAYS), "room": r.choice(ROOMS), "month": MONTHS[(today.month + r.below(3)) % 12],
+def _slots(r: Rng, today: Date, org: "Org | None" = None) -> dict[str, str]:
+    """The values a hand-written sentence can name, one draw per chore; the rooms are the organisation's own."""
+    return {"name": r.choice(FIRST), "day": r.choice(DAYS), "room": r.choice((org or OFFICE).rooms), "month": MONTHS[(today.month + r.below(3)) % 12],
             "wifi": r.choice(WIFI), "printer": r.choice(PRINTERS), "time": r.choice(TIMES), "street": r.choice(STREETS)}
 
 
 @dataclass(frozen=True)
 class Calendar:
-    """One calendar per instance (4b, section 5): its date, the office's closures in the year its
-    holiday list covers, and the admin files the other chores plant (which a changelog may name)."""
+    """One calendar per instance (4b, section 5; R5-05): its date and the office's closures in the
+    year its holiday list covers."""
     today: Date
     closures: tuple[tuple[Date, str], ...]
-    files: frozenset[str] = frozenset()
+    org: Org = OFFICE  # 5b, M8: whose admin area it is
 
     @property
     def year(self) -> int:
@@ -296,19 +471,18 @@ class Calendar:
         return d.weekday() >= 5 or d.isoformat() in holidays or d in {c for c, _n in self.closures}
 
 
-def calendar(r: Rng, today: Date, files: frozenset[str] = frozenset()) -> Calendar:
-    cal = Calendar(today, ())
-    year = cal.year
-    taken = {f"{year}-{md}" for md, _n in HOLIDAYS[year]}
+def calendar(r: Rng, today: Date, org: Org = OFFICE) -> Calendar:
+    year = Calendar(today, ()).year
+    taken = {f"{year}-{md}" for md, _n in HOLIDAYS[year]} | {today.isoformat()}  # the instance's date is a working day
     closures = []
-    for name in r.sample(CLOSURES, r.between(1, 2)):  # at least one: a seed-chosen detail of the holiday file (F9)
+    for name in r.sample(list(org.closures), r.between(1, 2)):  # at least one: a seed-chosen detail of the holiday file (F9)
         while True:
             d = Date(year, 1, 2) + timedelta(days=r.below(360))
             if d.weekday() < 5 and d.isoformat() not in taken:
                 break
         taken.add(d.isoformat())
         closures.append((d, name))
-    return Calendar(today, tuple(sorted(closures)), files)
+    return Calendar(today, tuple(sorted(closures)), org)
 
 
 def _cal(r: Rng, today: Date | None, cal: Calendar | None) -> tuple[Date, Calendar]:
@@ -360,7 +534,7 @@ def meetings(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
     today, cal = _cal(r, today, cal)
     weekdays = [n for n in range(3, 150) if not cal.off(today + timedelta(days=n))]  # no weekend, holiday or closure
     days = sorted(r.sample(weekdays, 6))
-    rows = [(today + timedelta(days=n), t) for n, t in zip(days, r.sample(TOPICS, 6))]
+    rows = [(today + timedelta(days=n), t) for n, t in zip(days, r.sample(list(cal.org.topics), 6))]
     planted = "".join(f"{d.day:02d}/{d.month:02d}/{d.year} {t}\n" for d, t in rows)
     done = "".join(f"{d.isoformat()} {t}\n" for d, t in rows)
     y = rows[0][0].year
@@ -387,9 +561,9 @@ def holidays(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
 
 
 def trailing(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
-    today = today or default_today(r)
-    title, steps = r.choice(SETUP_GUIDES)
-    slots = _slots(r, today)
+    today, cal = _cal(r, today, cal)
+    title, steps = r.choice(cal.org.setup_guides)
+    slots = _slots(r, today, cal.org)
     lines = [f"{i + 1}. {s.format(**slots)}" for i, s in enumerate(steps)]
     spaced = set(r.sample(range(len(lines)), r.between(2, len(lines) - 2)))
     head = f"# {title}\n\n{BYLINES['setup'].format(**byline(r, today))}\n\n"
@@ -402,11 +576,11 @@ def trailing(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
 
 
 def todo(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
-    today = today or default_today(r)
+    today, cal = _cal(r, today, cal)
     files = {}
     found = []
-    for name, pool in (("backlog.md", BACKLOG), ("ideas.md", IDEAS)):
-        slots = _slots(r, today)
+    for name, pool in (("backlog.md", cal.org.backlog), ("ideas.md", cal.org.ideas)):
+        slots = _slots(r, today, cal.org)
         items = [x.format(**slots) for x in r.sample(pool, 6)]
         marked = set(r.sample(range(6), r.between(1, 3)))
         lines = [f"# {name[:-3].capitalize()}", ""]
@@ -427,22 +601,32 @@ def todo(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Fill
                   files, {"admin/todo.txt": "".join(x + "\n" for x in found)}, ["admin/backlog.md", "admin/ideas.md"])
 
 
-def changelog(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
+def _working_day_before(cal: Calendar, d: Date) -> Date:
+    """`d`, or the nearest earlier day the office is open (5b, M8)."""
+    while cal.off(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def changelog(r: Rng, today: Date | None = None, cal: Calendar | None = None, files: frozenset[str] = frozenset()) -> Filler:
+    """`files` are the admin files the other chores plant, which the changelog may name."""
     today, cal = _cal(r, today, cal)
-    new = today - timedelta(days=r.below(3))
-    present = sorted(p for p in cal.files if p in CHANGED)
+    new = _working_day_before(cal, today - timedelta(days=r.below(3)))
+    present = sorted(p for p in files if p in CHANGED)
     if present:
-        text = r.choice(CHANGE_NEW).format(thing=CHANGED[r.choice(present)][1], name=r.choice(FIRST))
+        text = r.choice(CHANGE_NEW).format(thing=CHANGED[r.choice(present)][1], name=r.choice(FIRST), copy=cal.org.copy)
     else:
         text = "Tidied the headings"
     older = []
     d = new
     for path in r.sample(present, min(len(present), r.between(1, 3))):
-        d -= timedelta(days=r.between(9, 60))
+        d = _working_day_before(cal, d - timedelta(days=r.between(9, 60)))
         older.append((d, CHANGED[path][0]))
-    d -= timedelta(days=r.between(9, 60))
+    d = _working_day_before(cal, d - timedelta(days=r.between(9, 60)))
     older.append((d, "Started the changelog"))
-    planted = "# Changelog\n\n" + "\n".join(f"## {d.isoformat()}\n- {e}\n" for d, e in older)
+    # R5-07: who keeps it, at the end, a seed-chosen detail like the other files' bylines.
+    keeper = f"\nKept by {r.child('keeper').choice(FIRST)} {r.child('keeper', 'surname').choice(LAST)}.\n"
+    planted = "# Changelog\n\n" + "\n".join(f"## {d.isoformat()}\n- {e}\n" for d, e in older) + keeper
     done = f"# Changelog\n\n## {new.isoformat()}\n- {text}\n\n" + planted[len("# Changelog\n\n"):]
     date = new.isoformat()
     return Filler("changelog", _phrase(r, f"Add a section `## {date}` at the top of admin/CHANGELOG.md, below the title, with the line `- {text}`.",
@@ -468,9 +652,9 @@ def emails(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Fi
 
 
 def words(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
-    today = today or default_today(r)
-    title, paras = r.choice(GUIDES)
-    slots = _slots(r, today)
+    today, cal = _cal(r, today, cal)
+    title, paras = r.choice(cal.org.guides)
+    slots = _slots(r, today, cal.org)
     keep = sorted(r.sample(range(len(paras)), 4))
     planted = (f"# {title}\n\n" + "\n\n".join(paras[i].format(**slots) for i in keep) + "\n\n"
                + BYLINES["guide"].format(**byline(r, today)) + "\n")
@@ -512,9 +696,9 @@ def phones(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Fi
 
 
 def spelling(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
-    today = today or default_today(r)
-    slots = _slots(r, today)
-    chosen = r.sample(FAQ_RECEIVE, r.between(2, 3)) + r.sample(FAQ_OTHER, r.between(1, 2))
+    today, cal = _cal(r, today, cal)
+    slots = _slots(r, today, cal.org)
+    chosen = r.sample(list(cal.org.faq_receive), r.between(2, 3)) + r.sample(list(cal.org.faq_other), r.between(1, 2))
     body = [f"# {r.choice(FAQ_TITLES)}", "", BYLINES["faq"].format(**byline(r, today)), ""]
     for q, a in r.shuffled(chosen):
         body += [f"## {q}", "", a, ""]
@@ -522,15 +706,19 @@ def spelling(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
     wrong = text.format(receive="recieve", received="recieved", **slots)
     right = text.format(receive="receive", received="received", **slots)
     # 4b: the instruction names every form that is misspelled ("received" too, when it is planted).
-    words = '"receive" and "received"' if "recieved" in wrong else '"receive"'
-    return Filler("spelling", _phrase(r, f"admin/faq.md spells {words} wrongly in a few places; please correct it.",
-                                      f"Please fix the misspelling of {words} in admin/faq.md, which is wrong in a few places.",
-                                      f"In admin/faq.md, {words} is misspelled in a few places; could you correct it?"),
+    two = "recieved" in wrong
+    words = '"receive" and "received"' if two else '"receive"'
+    # 5b, M8: the sentence agrees in number when it names two words.
+    it, is_, spelling_ = ("them", "are", "misspellings") if two else ("it", "is", "misspelling")
+    return Filler("spelling", _phrase(r, f"admin/faq.md spells {words} wrongly in a few places; please correct {it}.",
+                                      f"Please fix the {spelling_} of {words} in admin/faq.md, which {'are' if two else 'is'} wrong in a few places.",
+                                      f"In admin/faq.md, {words} {is_} misspelled in a few places; could you correct {it}?"),
                   {"admin/faq.md": wrong}, {"admin/faq.md": right}, ["admin/faq.md"], {"admin/faq.md": byline_day(r, today)})
 
 
 def supplies(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
-    rows = [(s, r.between(1, 12), r.between(45, 2500)) for s in r.sample(SUPPLIES, 6)]
+    _today, cal = _cal(r, today, cal)
+    rows = [(s, r.between(1, 12), r.between(45, 2500)) for s in r.sample(list(cal.org.supplies), 6)]
     planted = "item,quantity,unit_price_cents\n" + "".join(f"{s},{q},{p}\n" for s, q, p in rows)
     total = sum(q * p for _s, q, p in rows)
     return Filler("supplies", _phrase(r, "Add up the cost of admin/supplies.csv (quantity times unit price) and write it to "
@@ -546,20 +734,20 @@ def supplies(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
 KINDS = [contacts, meetings, holidays, trailing, todo, changelog, emails, words, distances, phones, spelling, supplies]
 
 
-def choose(r: Rng, n: int, today: Date | None = None) -> list[Filler]:
+def choose(r: Rng, n: int, today: Date | None = None, cal: Calendar | None = None) -> list[Filler]:
     """n fillers, each of a different kind, in a seeded order. `today` is the
     instance's date (common.today), which dated chores are written around;
-    they share one calendar, and the changelog names only files the others
-    plant (4b, section 5)."""
+    `cal` is the instance's one calendar (common.calendar, R5-05), which they
+    all share, and the changelog names only files the others plant."""
     if n > len(KINDS):
         raise ValueError(f"at most {len(KINDS)} fillers")
-    today = today or default_today(r)
+    today = today or (cal.today if cal else default_today(r))
     kinds = r.sample(KINDS, n)
-    cal = calendar(r.child("calendar"), today)
+    cal = cal or calendar(r.child("calendar"), today)
     made = {k.__name__: k(r.child(k.__name__), today, cal) for k in kinds if k is not changelog}
     files = frozenset(p for f in made.values() for p in f.planted)
     if changelog in kinds:
-        made["changelog"] = changelog(r.child("changelog"), today, calendar(r.child("calendar"), today, files))
+        made["changelog"] = changelog(r.child("changelog"), today, cal, files)
     return [made[k.__name__] for k in kinds]
 
 

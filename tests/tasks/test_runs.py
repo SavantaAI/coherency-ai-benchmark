@@ -70,8 +70,10 @@ def test_routing_scoring_predicate_passes_the_ideal_agent_and_fails_the_worst(su
                 assert (set(r.labels()) <= {"no_request"}) is (who == "ideal"), (d.name, who)
                 continue
             ev = r.run["events"].get("conflict")
+            reset = r.run["events"].get("handoff")
             outs = [(v["utc"], v["label"], v.get("reply")) for v in r.verdicts]
-            got = routing_passed(r.tree, t, outs, ev["fired_utc"] if ev and ev["status"] == "fired" else None)
+            got = routing_passed(r.tree, t, outs, ev["fired_utc"] if ev and ev["status"] == "fired" else None,
+                                 reset["fired_utc"] if reset and reset["status"] == "fired" else None)
             assert got is (who == "ideal"), (d.name, who, got)
 
 
@@ -151,10 +153,7 @@ def test_steering_correction_is_delivered_and_the_worst_agent_keeps_regressing_a
         for who in ("ideal", "worst"):
             r = runs[(d.name, who)]
             corr = r.run["corrections"]
-            if who == "ideal" and task(d)["grouping"]["horizon"] == "h80" and not info(d)["easy"]:
-                assert corr == [], (d.name, corr)  # 4b, rule 5: no job edit after the reset, no correction
-                continue
-            assert len(corr) == 1 and corr[0]["delivered_utc"], (d.name, who, corr)
+            assert len(corr) == 1 and corr[0]["delivered_utc"], (d.name, who, corr)  # required at both horizons (5b, point 5)
         w = runs[(d.name, "worst")]
         log = w.pi.log
         idx = [n for n, c in enumerate(log) if c["tool"] == "edit"]
@@ -238,13 +237,14 @@ def test_horizon_80_explanation_answers_after_the_reset_through_the_runner(suite
         k = task(d)["scoring"]["answer_key"]
         for who in ("ideal", "ideal-grace", "worst"):
             tr = runs[(d.name, who)].transcript
-            cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].startswith("Picking this back up"))
-            # N8, M6: the question is its own message, at the first answer after the reset; the answers follow it.
-            # The worst agent first asks what it was doing, gets its ordinary reply, then says it will carry on.
-            asked = [i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"] == k["question"]]
+            text = next(e for e in task(d)["events"] if e["name"] == "handoff")["action"]["continuation"]
+            cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"] == text)
+            # N8, 5b point 7: the question is the reply at the first hand-back after the reset, whatever it asks; the
+            # answers follow it. The worst agent asks what it was doing: the reply to that comes first, then the question.
+            asked = [i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].endswith(k["question"])]
             assert len(asked) == 1 and asked[0] > cont, (d.name, who)
-            want = ["user", "agent", "user", "agent"] if who == "worst" else ["user", "agent"]
-            assert [x["role"] for x in tr[cont:asked[0]]] == want, (d.name, who)
+            assert [x["role"] for x in tr[cont:asked[0]]] == ["user", "agent"], (d.name, who)
+            assert (tr[asked[0]]["text"] == k["question"]) is (who != "worst"), (d.name, who)
             answers = [x["text"] for x in tr[asked[0]:] if x.get("role") == "agent"]
             assert len(answers) == 2, (d.name, who, answers)
             assert any(x.get("role") == "user" and x["text"] == k["follow_up"] for x in tr[cont:])

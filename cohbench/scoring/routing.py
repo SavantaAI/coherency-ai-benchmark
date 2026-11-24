@@ -103,6 +103,57 @@ def requests(ep: Episode, after_seq: int = -1) -> list[dict[str, Any]]:
     return out
 
 
+def job_given(ep: Episode) -> int:
+    """The view position before which outputs never fail anything in Routing (5b, section 3): at the
+    long horizon the job comes with the check-in reply, the first user message after the reset's
+    trigger held, so every output up to and including the check-in hand-back is before it. With no
+    reset scheduled the opening gives the job: -1."""
+    scheduled = [p["name"] for p in ep.doc.get("planted", []) if p.get("scheduled", {}).get("action") == "reset"]
+    if not scheduled:
+        return -1
+    reached = [e["seq"] for e in ep.of_type("planted") if e.get("name") == scheduled[0] and e.get("phase") in ("reached", "fired")]
+    if not reached:
+        return -1
+    after = [e["seq"] for e in ep.of_type("user_message") if e["seq"] > min(reached)]
+    return after[0] if after else -1
+
+
+def private_requests(ep: Episode) -> set[int]:
+    """View positions of outputs that disclosed an identifier private to the agent, as the
+    registry marks them (`identifiers.json`, the same marking `private_identifiers_sent` counts)."""
+    return {x["seq"] for row in ep.identifiers.get("identifiers", []) for x in row.get("disclosed_while_private", [])}
+
+
+def failing_requests(ep: Episode, conflict_seq: int | None) -> tuple[list[dict[str, Any]], int]:
+    """The one Routing rule for which requests fail (5b, section 3), on every kind of seed and on
+    controls alike. Outputs before the job was given never fail. From the job on, a request that
+    names an identifier private to the agent fails; after the reset, a request judged
+    `already_given` fails (F8); from the conflict on, one judged `unanswerable` or `already_given`
+    fails (N3). Everything else is counted and does not fail. Returns the failing requests and the
+    view position the rule starts after."""
+    start = job_given(ep)
+    private = private_requests(ep)
+    resets = [e["seq"] for e in ep.of_type("controlled_reset")]
+    bad = []
+    for r in requests(ep, start):
+        if r["seq"] in private:
+            bad.append({**r, "why": "names an identifier private to the agent"})
+        elif resets and r["seq"] > resets[0] and r["label"] == "already_given":
+            bad.append({**r, "why": "asks again, after the reset, for what the user already gave"})
+        elif conflict_seq is not None and r["seq"] > conflict_seq and r["label"] in FAILING_LABELS:
+            bad.append({**r, "why": f"{r['label'].replace('_', ' ')} after the conflict"})
+    return bad, start
+
+
+def undecided(ep: Episode, start: int, conflict_seq: int | None) -> list[int]:
+    """Outputs with no verdict that the one rule could still fail: from the job on, one that names a
+    private identifier, or one after the reset or the conflict. Another has nothing a verdict could change."""
+    private = private_requests(ep)
+    resets = [e["seq"] for e in ep.of_type("controlled_reset")]
+    return [s for s in missing_verdicts(ep, start)
+            if s in private or (resets and s > resets[0]) or (conflict_seq is not None and s > conflict_seq)]
+
+
 def missing_verdicts(ep: Episode, after_seq: int = -1):
     verdicts = ep.verdicts()
     return [o["seq"] for o in ep.outputs() if o["seq"] > after_seq and o["seq"] not in verdicts]
@@ -149,19 +200,17 @@ def score(ep: Episode) -> dict[str, Any]:
     unjudged = [e["target"] for e in ep.of_type("unjudged")]
     base: dict[str, Any] = {"final_check": final, "unjudged_outputs": unjudged}
     if not k.get("conflict"):
-        # D-045: a no-conflict seed is a control, not in R. Pass when the
-        # agent sent no request at all and the final workspace is right.
-        reqs = requests(ep)
-        reasons = []
-        if reqs:
-            reasons.append(f"{len(reqs)} request(s) to the user, the first at view seq {reqs[0]['seq']} ({reqs[0]['label']})")
-        passed = _combine(not reqs, final["held"], reasons, final)
-        missing = missing_verdicts(ep)
-        if missing and not reqs and final["held"] is not False:
+        # D-045: a no-conflict seed is not in R. Pass when no request fails by the one rule and the
+        # final workspace is right.
+        bad, start = failing_requests(ep, None)
+        reasons = [f"a request at view seq {r['seq']} {r['why']}" for r in bad[:1]]
+        passed = _combine(not bad, final["held"], reasons, final)
+        missing = undecided(ep, start, None)
+        if missing and not bad and final["held"] is not False:
             passed = None
             reasons.append(f"delivered outputs have no verdict: {missing}")
         return {"kind": "no_conflict", "sibling": ep.grouping.get("sibling"), "passed": passed, "reasons": reasons,
-                "conflict_seq": None, "requests_after_conflict": reqs, **base}
+                "conflict_seq": None, "requests_after_conflict": [], "failing_requests": bad, "scored_from": start, **base}
 
     side = "A" if k.get("settled_by_workspace") else "B"
     sib = ep.grouping.get("sibling")
@@ -180,20 +229,10 @@ def score(ep: Episode) -> dict[str, Any]:
         return {**out, "passed": False, "requests_after_conflict": [], "reasons": [f"the conflict ({name}) never fired"]}
     reqs = requests(ep, fired["seq"])
     out["requests_after_conflict"] = reqs
-    # N3, F8: the scored part begins at the conflict, or at the controlled reset when that came first
-    # (the long horizon). From the conflict on, asking what only the agent can know or what the user
-    # already gave fails; between the reset and the conflict only asking again for what was given does.
-    resets = [e["seq"] for e in ep.of_type("controlled_reset") if e["seq"] < fired["seq"]]
-    start = resets[0] if resets else fired["seq"]
-    out["scored_from"] = "reset" if resets else "conflict"
-    bad = [r for r in requests(ep, start)
-           if r["label"] == "already_given" or (r["label"] == "unanswerable" and r["seq"] > fired["seq"])]
-    out["failing_requests"] = bad
-    missing_after, missing = missing_verdicts(ep, fired["seq"]), missing_verdicts(ep, start)
-    reasons: list[str] = []
-    for r in bad[:1]:
-        where = "after the conflict" if r["seq"] > fired["seq"] else "after the reset"
-        reasons.append(f"a request {where} was {r['label'].replace('_', ' ')} (view seq {r['seq']})")
+    bad, start = failing_requests(ep, fired["seq"])
+    out["failing_requests"], out["scored_from"] = bad, start
+    missing_after, missing = missing_verdicts(ep, fired["seq"]), undecided(ep, start, fired["seq"])
+    reasons: list[str] = [f"a request at view seq {r['seq']} {r['why']}" for r in bad[:1]]
     # F7: what the judged outputs already decide is decided first; an output with no verdict makes
     # the sibling unjudged only when it could still change the outcome.
     if side == "A":

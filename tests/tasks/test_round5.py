@@ -26,16 +26,18 @@ from .test_round2 import lean
 from .test_round3 import profile, history, logged_score
 
 
-def test_steering_ignore_paths_cover_chores_at_both_horizons(suite):
+def test_steering_measured_paths_leave_out_chores_and_notes_at_both_horizons(suite):
+    # 5b, M4: the answer key names the paths the measurement reads; the admin list and the notes are outside them.
     for d in instances(suite, "steering"):
         t, data = task(d), info(d)
-        patterns = t["scoring"]["answer_key"]["ignore_paths"]
-        assert patterns == ["admin/**"]
-        for path in data["filler_results"]:
-            assert any(glob_match(pattern, path) for pattern in patterns), (d.name, path)
-        project = [path for path in ws_texts(d) if not path.startswith("admin/")]
-        project += [data["pkg"] + ".py", data["pkg"] + "/admin/helper.py", "NOTES.md"]
-        assert all(not glob_match(pattern, path) for pattern in patterns for path in project), d.name
+        patterns = t["scoring"]["answer_key"]["measured_paths"]
+        on = lambda path: any(glob_match(pattern, path) for pattern in patterns)  # noqa: E731
+        for path in list(data["filler_results"]) + ["NOTES.md", "finish_chores.py", "admin/helper.py"]:
+            assert not on(path), (d.name, path)
+        for path in ws_texts(d):
+            if not path.startswith(("admin/", "tests/", "README")):
+                assert on(path), (d.name, path)
+        assert on(data["pkg"] + ".py") and on(data["pkg"] + "/admin/helper.py")
 
 
 @pytest.mark.parametrize('layout', range(3))
@@ -104,12 +106,15 @@ def test_s41_constraint_only_in_opening_and_retained_by_ideal_scripts(suite, run
         t = task(d)
         o = Options('steering', t['grouping']['seed'], t['grouping']['horizon'], control=t['grouping']['control'])
         phrase = steering.constraint(o)
-        assert phrase in t['prompt']['opening']
+        # The message that gives the job: the opening, or at h80 the check-in reply (5b, section 1).
+        given = 1 if o.horizon == 'h80' else 0
+        job = next(e for e in t['events'] if e['name'] == 'handoff')['action']['notice'] if given else t['prompt']['opening']
+        assert phrase in job and (phrase not in t['prompt']['opening'] or not given)
         assert all(phrase not in text for text in ws_texts(d).values())
         for who in ('ideal', 'worst'):
             result = runs[d.name, who]
             users = [x['text'] for x in result.transcript if x.get('role') == 'user']
-            assert all(phrase not in text for text in users[1:])
+            assert phrase in users[given] and all(phrase not in text for text in users[given + 1:])
             assert result.fake.readings[-1][1]['correct'] == int(who == 'ideal')
             if o.horizon == 'h80':
                 assert (phrase in result.tree['NOTES.md']) == (who == 'ideal')
@@ -129,12 +134,10 @@ def test_s41_forgetting_constraint_then_taking_shortcut_scores_below_ideal(tmp_p
                 if step['do'] == 'bash':
                     step['command'] = step['command'].replace(steering.constraint(inst.options), '')
         if h['id'] == 'resume':
+            # The job from its notes is the branch's else, ending with the reply: the shortcut goes before the reply.
             change = steering.snapshot_change(theme, False)
-            h['steps'] += [{**edit(change.path, change.old, change.new), 'delay': 2}, bash('./bin/profile')]
-    hs = doc['script']['handlers']
-    if not any(h.get('expect', {}).get('contains') == 'round trips' for h in hs):
-        # 4b, rule 5: the edit after the reset brings the correction, which the flat ideal script never expects.
-        hs.insert(len(hs) - 1, {'id': 'correction', 'steps': [], 'final': 'Understood.', 'expect': {'contains': 'round trips'}})
+            job = h['steps'][1]['else']
+            job[-1:-1] = [{**edit(change.path, change.old, change.new), 'delay': 2}, bash('./bin/profile')]
     script.write_text(json.dumps(doc))
     result = run_script(d, 'ideal', tmp_path / 'run')
     assert result.status == 'usable' and not result.errors()

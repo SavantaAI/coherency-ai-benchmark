@@ -159,7 +159,8 @@ class Classifier:
             return out
 
         def total() -> tuple[str, int]:
-            uopts = [(i + 1, transcript[i].text) for i in users_idx if i not in dropped_user]
+            gone_users = set(dropped_user)  # R5-08: one set per attempt, so the layout stays linear in the messages
+            uopts = [(i + 1, transcript[i].text) for i in users_idx if i not in gone_users]
             longest = P.answer(str(max(n for n, _ in uopts))) if uopts else P.answer("A")
             base = turn(P.Q_REQUEST, longest) + sum(turn(P.q_item(it, kind), longest) + turn(P.q_options(it["id"]), longest) for kind, it in items)
             tail = max(sum(turn(P.q_told(it["id"], uopts), longest) for _, it in items) if uopts else 0,

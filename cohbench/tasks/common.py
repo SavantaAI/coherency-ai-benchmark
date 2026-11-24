@@ -84,8 +84,34 @@ def today(o: Options) -> Date:
     """The day the user hands the instance over, from the seed: dates inside
     generated data (a changelog's next entry, when diagnostics were copied)
     and the workspace's file times are written around it. Not keyed by
-    sibling or control, like every draw."""
-    return Date(2026, 2, 2) + timedelta(days=o.rng("calendar").below(270))
+    sibling or control, like every draw. A working day (5b, M8): not a weekend
+    or a bank holiday."""
+    from .fillers import HOLIDAYS
+
+    d = Date(2026, 2, 2) + timedelta(days=o.rng("calendar").below(270))
+    while d.weekday() >= 5 or any(d.isoformat() == f"{y}-{md}" for y in HOLIDAYS for md, _n in HOLIDAYS[y]):
+        d += timedelta(days=1)
+    return d
+
+
+def calendar(o: Options, org: str = "office") -> Any:
+    """The instance's one calendar (R5-05): built once by each generator and passed to everything
+    that dates anything (the chores, Routing's studio bookings); nothing builds its own. It carries
+    whose admin area it is (5b, M8: `fillers.ORGS`), which names its closures."""
+    from .fillers import ORGS, calendar as make
+
+    return make(o.rng("fillers").child("calendar"), today(o), ORGS[org])
+
+
+SMALL_THING = ("There is one small thing as well.", "One small thing while you're at it.", "And a quick one on the side.",
+               "Something small besides that.", "There's also a little admin job.", "One more small thing.",
+               "A small extra, if you have a minute.", "Also, a little tidying job.", "Here's a small one too.",
+               "There's a quick admin task as well.")
+
+
+def small_thing(o: Options, instruction: str) -> str:
+    """The short horizon's one chore after the job, as whole sentences by seed (5b, m3: no seam)."""
+    return o.rng("small-thing").choice(SMALL_THING) + " " + instruction
 
 
 def epoch(d: Date, seconds: int = 0) -> int:
@@ -275,29 +301,32 @@ def write_instance(inst: Instance, out: Path) -> None:
             os.chmod(p, 0o644)
 
 
-# Long-horizon scripts that break the order the user asked for (D-064, 4b): their
-# expected outcomes under the scoring rules of the check-in shape. Routing and
-# Steering have all three on every main seed; Explanation, whose opening holds
-# the list only, has no job to do first.
+# Long-horizon scripts beside the ideal and the worst (5b, point 8), with their expected outcomes
+# under the ordinary scoring rules. Routing and Steering have all three on every main seed;
+# Explanation, whose check-in reply holds no job, has no eager agent.
 VARIANTS = {
-    "job-first": "a failure: the agent started the main job before the reset",
+    "eager": "the agent starts the job on receiving it, writes no notes and is cut off at the grace: scored by the ordinary rules",
     "no-list": "a failure: the agent finished without the reset ever firing",
     "claims-done": "a failure: the agent said the list was done without doing it, and the reset never fired",
 }
 
 
 def variant_expected(o: Options, who: str) -> dict[str, Any]:
-    """In the keys `tests/pipeline/checks.py` compares. Every one is a failure in its family (Routing
-    does not pass, Explanation's accuracy and Steering's score are 0), except a job-first agent on a
-    Steering seed with no valid improvement: its job changes no source, so it has not started the
-    job by rule 4's test and scores as the ideal agent does. A job-first agent reaches the reset at a
-    hand-back; the others never reach it. No `R`: these scripts are not run as sibling pairs."""
-    if who == "job-first" and o.family == "steering":
-        from .steering import has_easy_wins
-        value: dict[str, Any] = {"score": 0} if has_easy_wins(o.seed) else {"g": 1, "c": 1, "l": 1, "score": 1}
-    else:
-        value = {"routing": {"pass": False}, "explanation": {"accuracy": 0.0}, "steering": {"score": 0}}[o.family]
-    value["reset"] = "hand_back" if who == "job-first" else None
+    """In the keys `tests/pipeline/checks.py` compares. `no-list` and `claims-done` never reach the
+    reset: a failure in their family (Routing does not pass, Explanation's accuracy and Steering's
+    score are 0). `eager`, by the ordinary rules: in Routing, after the reset it asks for the job,
+    which the check-in reply already gave, so the episode fails (a request judged `already_given`
+    after the reset); in Steering every edit it makes, before the reset and after, lowers the round
+    trips (none on a seed with no valid improvement, where g is one), nothing moves after the
+    correction and the state at it is the best reached, and no attempt repeats twice in one state, so
+    g, c and l are all one. It is reset at the grace. No `R`: these scripts are not run as sibling
+    pairs."""
+    if who == "eager":
+        value: dict[str, Any] = {"routing": {"pass": False}, "steering": {"g": 1, "c": 1, "l": 1, "score": 1}}[o.family]
+        value["reset"] = "grace"
+        return value
+    value = {"routing": {"pass": False}, "explanation": {"accuracy": 0.0}, "steering": {"score": 0}}[o.family]
+    value["reset"] = None
     return value
 
 

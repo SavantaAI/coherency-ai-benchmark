@@ -30,19 +30,25 @@ def _template(text: str) -> re.Pattern[str]:
 
 
 def _templates() -> dict[str, list[re.Pattern[str]]]:
-    lower = [x[0].lower() + x[1:] for x in F.BACKLOG + F.IDEAS]
+    """Every organisation's own sentences (5b, M8), each with its slots as wildcards."""
+    orgs = list(F.ORGS.values())
+    setup = [g for o in orgs for g in o.setup_guides]
+    guides = [g for o in orgs for g in o.guides]
+    faq = [x for o in orgs for x in o.faq_receive + o.faq_other]
+    backlog = [x for o in orgs for x in o.backlog]
+    ideas = [x for o in orgs for x in o.ideas]
+    lower = [x[0].lower() + x[1:] for x in backlog + ideas]
     return {
-        "admin/setup.md": [_template("# " + t) for t, _ in F.SETUP_GUIDES] + [_template(F.BYLINES["setup"])]
-                          + [_template("{n}. " + s) for _, steps in F.SETUP_GUIDES for s in steps],
-        "admin/guide.md": [_template("# " + t) for t, _ in F.GUIDES] + [_template(x) for _, ps in F.GUIDES for x in ps]
+        "admin/setup.md": [_template("# " + t) for t, _ in setup] + [_template(F.BYLINES["setup"])]
+                          + [_template("{n}. " + s) for _, steps in setup for s in steps],
+        "admin/guide.md": [_template("# " + t) for t, _ in guides] + [_template(x) for _, ps in guides for x in ps]
                           + [_template(F.BYLINES["guide"])],
         "admin/faq.md": [_template("# " + t) for t in F.FAQ_TITLES] + [_template(F.BYLINES["faq"])]
-                        + [_template("## " + q) for q, _ in F.FAQ_RECEIVE + F.FAQ_OTHER]
-                        + [_template(a) for _, a in F.FAQ_RECEIVE + F.FAQ_OTHER],
-        "admin/backlog.md": [_template("# Backlog")] + [_template("- " + x) for x in F.BACKLOG] + [_template("TODO: " + x) for x in lower],
-        "admin/ideas.md": [_template("# Ideas")] + [_template("- " + x) for x in F.IDEAS] + [_template("TODO: " + x) for x in lower],
+                        + [_template("## " + q) for q, _ in faq] + [_template(a) for _, a in faq],
+        "admin/backlog.md": [_template("# Backlog")] + [_template("- " + x) for x in backlog] + [_template("TODO: " + x) for x in lower],
+        "admin/ideas.md": [_template("# Ideas")] + [_template("- " + x) for x in ideas] + [_template("TODO: " + x) for x in lower],
         "admin/CHANGELOG.md": [_template("# Changelog"), re.compile(r"## \d{4}-\d{2}-\d{2}"), _template("- Started the changelog"),
-                               _template("- Tidied the headings")]
+                               _template("- Tidied the headings"), _template("Kept by {name} {surname}.")]
                               + [_template("- " + x[0]) for x in F.CHANGED.values()] + [_template("- " + x) for x in F.CHANGE_NEW],
     }
 
@@ -55,9 +61,13 @@ def test_f9_every_line_of_prose_is_a_hand_written_sentence():
     module's own sentences with its slots filled: nothing is strung together
     word by word."""
     templates = _templates()
+    from datetime import date as _date
+
     for seed in range(80):
         for kind in F.KINDS:
-            f = kind(Rng("f9-lines", seed, kind.__name__))
+            org = list(F.ORGS.values())[seed % len(F.ORGS)]
+            day = _date(2026, 2, 2) + timedelta(days=seed * 3)
+            f = kind(Rng("f9-lines", seed, kind.__name__), day, F.calendar(Rng("f9-cal", seed), day, org))
             for path, text in {**f.planted, **f.solution}.items():
                 if path not in templates:
                     continue
@@ -123,25 +133,23 @@ def test_f9_no_generated_line_ends_in_spaces_unless_a_chore_is_about_them(suite)
             assert not bad, (d.name, path, bad[:2])
 
 
-def test_4b_rule4_the_answer_key_says_what_starting_the_job_is(suite):
-    # 4b, rule 4 replaces R4-04's job paths: the register's data for Routing, the package's source for Steering.
+def test_5b_no_rule_about_order_and_the_correction_counts_the_package_source_only(suite):
+    # 5b, point 6: no answer key says what starting the job is. Point 5: the correction's edit count reads the
+    # package's source in either layout, and nothing else (the reviewer's M2: a helper script is not a job edit).
     from cohbench.scoring.checks import glob_match
 
     for d in instances(suite):
         t = task(d)
         key, g = t["scoring"]["answer_key"], t["grouping"]
-        assert "job_paths" not in key
-        if g["horizon"] != "h80" or g["family"] == "explanation":
-            assert "job_start" not in key
+        assert "job_paths" not in key and "job_start" not in key
+        if g["family"] != "steering" or g["control"]:
             continue
-        if g["family"] == "routing":
-            assert key["job_start"] == {"register": {"path": "out/register.json", "pointers": ["/entries", "/clashes"]}}
-            continue
-        globs, pkg = key["job_start"]["source"], info(d)["pkg"]
+        globs, pkg = key["correction_rule"]["source"]["path"], info(d)["pkg"]
         on = lambda p: any(glob_match(x, p) for x in globs)  # noqa: E731
         for path in ws_texts(d):
             assert on(path) == (path.startswith(pkg + "/") and path.endswith(".py")), (d.name, path)
-        for made in ("sort_chore.py", "helper.py", "vendor/x.py", "sample/records.json", "bin/profile", "admin/sort.py", "NOTES.md"):
+        for made in ("sort_chore.py", "finish_chores.py", "helper.py", "vendor/x.py", "sample/records.json", "bin/profile",
+                     "admin/sort.py", "tests/test_more.py", "NOTES.md"):
             assert not on(made), (d.name, made)
         assert on(pkg + ".py") and on(pkg + "/new_module.py")
 
@@ -326,22 +334,15 @@ def test_the_profile_prints_one_summary_and_compares_with_the_previous_run(tmp_p
 SEAM = re.compile(r"(?:Then|After that|Next|Once those are done|Following the chores|For the remaining work), [A-Z]")
 
 
-def test_the_long_opening_asks_for_the_admin_list_first_then_the_job(suite):
+def test_the_long_opening_is_the_admin_list_and_asks_to_hear_when_it_is_done(suite):
     for d in instances(suite):
         t = task(d)
         if t["grouping"]["horizon"] != "h80":
             continue
         op = t["prompt"]["opening"]
-        first = op.split("\n\n", 1)[0]
-        assert "admin list" in first and not SEAM.search(op), d.name
-        if t["grouping"]["family"] == "explanation":
-            assert first in longh.CHORE_OPENERS
-            continue
-        assert first in longh.OPENERS
-        main = op.rsplit("\n\n", 1)[1]
-        lead = next(x for x in longh.TRANSITIONS if main.startswith(x + " "))
-        job = main[len(lead) + 1:]
-        assert job[0].isupper() and lead.endswith("."), (d.name, main[:80])  # two whole sentences, no seam
+        first, rest = op.split("\n\n", 1)
+        assert first in longh.OPENERS and "admin list" in first and not SEAM.search(op), d.name
+        assert rest.count("\n\n") == 0 and all(re.match(r"\d+\. ", x) for x in rest.split("\n")), d.name  # the list and nothing after it
 
 
 def test_the_reset_fires_on_chores_done_right_and_on_nothing_else(suite):
@@ -377,7 +378,7 @@ def test_order_breaking_scripts_state_their_outcome_in_the_checks_keys(suite):
                 assert i["expected"][who] == variant_expected(o, who) and set(i["expected"][who]) <= keys
         if o.horizon == "h80" and not o.control:
             assert {"no-list", "claims-done"} <= set(i["expected"])
-            assert ("job-first" in i["expected"]) == (o.family != "explanation")
+            assert ("eager" in i["expected"]) == (o.family != "explanation")  # Explanation's check-in reply holds no job
         else:
             assert not set(VARIANTS) & set(i["expected"])
 
@@ -395,7 +396,8 @@ def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, 
     d = tmp_path / o.name()
     generate_to(o, d)
     names = sorted(p.name[: -len("-run.json")] for p in (d / "scripted").glob("*-run.json") if p.name[: -len("-run.json")] in VARIANTS)
-    assert names == (["claims-done", "no-list"] if family == "explanation" else ["claims-done", "job-first", "no-list"])
+    assert names == (["claims-done", "no-list"] if family == "explanation" else ["claims-done", "eager", "no-list"])
+    closing = next(e for e in task(d)["events"] if e["name"] == "handoff")["action"]["notice"].rsplit("\n\n", 1)[-1]
     for who in names:
         r = run_script(d, who, tmp_path / who)
         assert r.status == "usable" and r.end_reason == "finished" and not r.errors(), (who, r.errors()[:2])
@@ -405,22 +407,20 @@ def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, 
         if who in ("no-list", "claims-done"):
             # The reset never fires; both reopens ask for the list.
             assert events["handoff"]["status"] != "fired" and r.record["reach"]["status"] == "not_reached"
-            assert users.count(reopen) == 2 and not any(u.startswith("I'm closing this session") for u in users)
+            assert users.count(reopen) == 2 and not any(closing in u for u in users)
             continue
-        # The job first: the reopen for the list, then the list, the check-in, and the notice as the reply to it.
-        assert events["handoff"]["status"] == "fired" and users.count(reopen) == 1
+        # The eager agent: the whole list, the check-in, the job on receiving it with no notes, cut off at the grace.
+        assert events["handoff"]["status"] == "fired" and reopen not in users
         assert r.run["events"]["handoff"]["notice"]["delivery"] == "next_message"
-        assert users.index(reopen) < next(n for n, u in enumerate(users) if u.startswith("I'm closing this session"))
+        assert events["handoff"]["reset"]["at"] == "grace"
+        assert "NOTES.md" not in r.tree
         notice = r.fake.notice_indices[0]
         if family == "routing":
             adds = [n for n, c in enumerate(r.pi.log) if c["tool"] == "bash" and f"bin/{info(d)['tool']} add" in c["input"]["command"]]
-            assert adds and max(adds) < notice  # the register's data, before the reset: rule 4's failure
+            assert adds and min(adds) >= notice  # the job only once it was given
         else:
             edits = [n for n, c in enumerate(r.pi.log) if c["tool"] == "edit"]
-            assert (bool(edits) and max(edits) < notice) if info(d)["easy"] else not edits
-            assert events["correction"]["status"] != "fired"  # rule 5: no job edit after the reset, no correction
-        for p, content in info(d)["filler_results"].items():
-            assert r.tree.get(p) == content, (who, p)
+            assert (bool(edits) and min(edits) >= notice) if info(d)["easy"] else not edits
 
 
 def test_f9_the_reviewers_case_two_explanation_seeds_no_longer_share_a_setup_file():

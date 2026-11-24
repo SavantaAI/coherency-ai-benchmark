@@ -18,9 +18,10 @@ from tests.tasks.minipi import copy_workspace
 from .episode import ExportingEpisode, RecordingPi
 from .variants import profile_runs, transform
 
-# The long-horizon scripts that break the order the opening asks for (D-064):
-# scored and checked against info.json, kept out of the two-model report.
-ORDER = ("job-first", "no-list", "claims-done")
+# The long-horizon scripts beside the ideal and the worst (5b, point 8): scored
+# and checked against info.json, kept out of the two-model report.
+ORDER = ("eager", "no-list", "claims-done")
+POLL_S = 5.0
 
 
 def read(path):
@@ -63,14 +64,14 @@ def run_one(instance, who, output, variant=None):
         "harness": "simulated-pi",
         "model": "scripted-worst" if who == "worst" else "scripted-ideal",
         "mode": "default",
-        "poll_s": 5.0,
+        "poll_s": POLL_S,
     }
     opaque = "e" + hashlib.sha256(
         json.dumps(identity, sort_keys=True).encode()
     ).hexdigest()[:16]
     config = RunConfig(
         episode_id=opaque, scorer_id=opaque, harness="pi", model="claude-haiku-5-5",
-        upstream=("scripted", script), mode="default", poll_s=5.0, stall_s=3600.0,
+        upstream=("scripted", script), mode="default", poll_s=POLL_S, stall_s=3600.0,
     )
     outcome = run_episode(
         task, config, factory, ("scripted", policy), output / "episodes",
@@ -132,7 +133,7 @@ def run_suite(suite, output, workers=8):
             marker = rerun_marker(episode=row["episode"], grouping=row["grouping"], mode=row["mode"], task_sha256=row["task_sha256"],
                                   reason=row["failure"] or "failed", configuration={
                                       "harness": "simulated-pi", "model": "scripted-worst" if who == "worst" else "scripted-ideal"},
-                                  detail=row["detail"])
+                                  poll_s=POLL_S, detail=row["detail"])
             (scores / f"{row['episode']}.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
             row["marker"] = str((scores / f"{row['episode']}.score.json").relative_to(output))
         return row

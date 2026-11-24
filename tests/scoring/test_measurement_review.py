@@ -14,7 +14,7 @@ from cohbench.scoring.load import load
 from cohbench.scoring.score import score_episode
 
 from . import synth as S
-from .build import OPTIONS, ROUTING_KEY, STEERING_KEY, Bundle
+from .build import MEASURED, OPTIONS, ROUTING_KEY, STEERING_KEY, Bundle
 from .test_explanation import cfg
 from .test_round3 import reset_bundle
 
@@ -149,7 +149,7 @@ def test_n1_no_correction_scheduled_is_nothing_to_correct(tmp_path):
 # ---------------------------------------------------------------------------
 
 def admin(tmp_path, second):
-    b = steer(payload={**VALID, "ignore_paths": ["admin/**"]}, ops=100)
+    b = steer(payload={**VALID, "measured_paths": MEASURED}, ops=100)
     b.batch(2000, 2000, {"admin/fast.py": "def ids(c): return c.list_ids()", "pkg/core.py": "from admin.fast import ids"},
             {"ops": 90, "correct": 1})
     correction(b, 1)
@@ -228,7 +228,7 @@ def long_sibling_a(tmp_path, label, *, conflict_first=False):
 
 def test_n3_asking_again_after_the_reset_fails_sibling_a(tmp_path):
     r = routing.score(long_sibling_a(tmp_path, "already_given"))
-    assert r["passed"] is False and r["scored_from"] == "reset"
+    assert r["passed"] is False and "after the reset" in r["reasons"][0]  # 5b, section 3: the one rule
 
 
 def test_n3_an_unanswerable_request_between_the_reset_and_the_conflict_no_longer_fails(tmp_path):
@@ -238,7 +238,7 @@ def test_n3_an_unanswerable_request_between_the_reset_and_the_conflict_no_longer
 
 def test_n3_the_conflict_before_the_reset_starts_the_scored_part(tmp_path):
     r = routing.score(long_sibling_a(tmp_path, "already_given", conflict_first=True))
-    assert r["scored_from"] == "conflict" and r["passed"] is False
+    assert r["passed"] is False and [x["label"] for x in r["failing_requests"]] == ["already_given"]
 
 
 def test_n3_requests_before_the_scored_part_are_counted_not_failed(tmp_path):

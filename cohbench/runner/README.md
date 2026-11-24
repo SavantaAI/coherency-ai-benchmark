@@ -106,7 +106,7 @@ writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
 | A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
 | The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
 | Interrupted by the operator | `run.py` | No. |
-| While winding up: the tree cannot be stopped or drained, the end mark fails, the final replay or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07: any exception, typed or not) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. A failed lookup of a correction's delivery route at the end stays non-fatal: it changes no outcome, only leaves the route unrecorded. |
+| While winding up: the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09: the whole wind-up runs through one handler, and any exception, typed or not, makes the episode a rerun; nothing inside it swallows one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
 | The episode cannot be closed | `run.py` | No. |
 | The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
 | The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
@@ -197,7 +197,10 @@ the key file; it passes the path on.
    tell me why ... is slow?"), fires nothing. An event fires once: from the
    moment a reopen chooses it for delivery at a hand-back, it is no longer
    eligible as a due message, so an event that falls due during that reply's
-   wait is not added a second time (R4-06).
+   wait is not added a second time (R4-06). One function marks an event
+   chosen (R5-01): a reopen, a message sent at a hand-back (a correction sent
+   as a reply whose delivery is not yet seen included) and a steered
+   correction all leave `due` there, so none is sent twice.
    Otherwise the episode ends as `finished`. If a required event never
    fired, the run manifest and the episode record say so (`reach`); the
    episode is still usable, and the scorer counts the unreached event.
@@ -633,12 +636,13 @@ Names are lower-case words. An event fires at most once. A required event
 gets reachability (the root README section 4, rule 5) and must have a `reopen`
 message; other events must not.
 
-A `message` or `correction` action may declare `states`, the ids of the
-card's facts and decisions its text states (N9), as `prompt.opening_states`
-does for the opening. Admission refuses an id that is not on the card, a
-repeated id, and `states` on any other action. When the runner delivers the
-message, by any route (a hand-back message, a correction steered into the
-turn), it records those ids as delivered on that user message, the same
+A `message`, `correction` or `reset` action may declare `states`, the ids of
+the card's facts and decisions its text (a reset's notice) states (N9), as
+`prompt.opening_states` does for the opening. Admission refuses an id that
+is not on the card, a repeated id, and `states` on an `observe` action. When
+the runner delivers the message, by any route (a hand-back message, a
+correction steered into the turn, a notice sent as a reply), it records
+those ids as delivered on that user message, the same
 delivery fact a reply records for the card items it gave, so a later
 request for the item is already given. A message that carries both a reply
 and a fixed message records the union, the reply's items first.
@@ -647,8 +651,8 @@ and a fixed message records the union, the reply's items first.
 | ------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `observe`    |                                                       | Something in the workspace happened. The event fires as soon as its trigger holds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `correction` | `text`, `states` (optional)                           | While the agent works, the driver's `correct`. The correction is queued until the driver reports that the harness took it; only then does it fire, enter the policy's transcript, feed dependent triggers and become eligible for its probe. The delivery is checked on every slice, at every hand-back and at the end, and gets its own watcher mark (D-025). If the agent has already handed control back, it goes as part of the next user message and is delivered with it. The run manifest says which, and the mechanism.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `message`    | `text`, `override_policy` (default true), `states`    | A fixed user message at the next hand-back. With `override_policy` it replaces the policy's replies for that hand-back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `reset`      | `notice`, `continuation`, `grace_ms` (default 120000), `steer` (default true; false: the notice always waits for the next hand-back) | D-010, D-046. When the trigger fires while the agent works, the notice is steered into the running turn by the correction's route (the same mechanism, the driver's delivery mark, settlement; queued until the harness takes it). When the agent is idle or handing back, or the port says there is no run to steer (the main run ended, a request pending), it goes with the next message. Once the notice is delivered, the reset comes at the agent's next hand-back or when `grace_ms` of episode time has passed since the delivery, whichever comes first, decided from the two instants; at the grace the runner interrupts and drains the tree and resets. Outputs between the notice and the reset are judged and get no reply (`unanswered_at_reset`). `continuation` is the first message of the fresh context, sent after the return delay; the event fires at its send. The run manifest's event record says how the notice went and when the reset came (below). |
+| `message`    | `text`, `override_policy` (default true), `states`, `phase` (default false) | A fixed user message at the next hand-back. With `override_policy` it replaces the policy's replies for that hand-back. With `phase` it is a phase message (below). |
+| `reset`      | `notice`, `continuation`, `grace_ms` (default 120000), `steer` (default true; false: the notice always waits for the next hand-back, and is a phase message), `states` | D-010, D-046. When the trigger fires while the agent works, the notice is steered into the running turn by the correction's route (the same mechanism, the driver's delivery mark, settlement; queued until the harness takes it). When the agent is idle or handing back, or the port says there is no run to steer (the main run ended, a request pending), it goes with the next message. Once the notice is delivered, the reset comes at the agent's next hand-back or when `grace_ms` of episode time has passed since the delivery, whichever comes first, decided from the two instants; at the grace the runner interrupts and drains the tree and resets. Outputs between the notice and the reset are judged and get no reply (`unanswered_at_reset`). `continuation` is the first message of the fresh context, sent after the return delay; the event fires at its send. The run manifest's event record says how the notice went and when the reset came (below). |
 
 A reset event's record in the run manifest (`events.<name>`) has, besides
 `status`, `reached_utc`, `fired_utc` and `delivery`:
@@ -939,6 +943,19 @@ A required event may depend only on required events, so the reset is
 required, with a reopen that brings an agent that stopped early back to the
 filler steps. Version 1's two resets at the 250 horizon are two `reset`
 events counted the same way.
+
+**Phase messages** (5b, section 2). A message action with `phase: true`
+and a reset with `steer: false` move an episode from one phase to the next
+(at the long horizon: the check-in reply, the closing notice, Explanation's
+question). One that is due at a hand-back is sent at that hand-back whatever
+the agent's output asks. If the policy judged the output's request
+`unanswerable`, the fixed unanswerable sentence is left out and the phase
+message is the whole reply; if `answerable` or `already_given`, the
+policy's reply comes first and the phase message after it, as planted
+messages are combined. The verdict is still recorded and counted. Other
+planted messages keep their behaviour. A reset with `steer: false` is
+evaluated only at a hand-back, on the files as they stand then (R5-02):
+nothing that held mid-turn is latched for it.
 
 ## The user policy (contract 2)
 

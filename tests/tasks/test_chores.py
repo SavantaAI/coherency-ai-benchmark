@@ -37,23 +37,46 @@ def _cases(f: F.Filler) -> tuple[list[str], list[str]]:
     good, bad = [done, done.rstrip("\n"), done.replace("\n", "\r\n")], ["", done + "extra line\n"]
     if f.key == "distances":
         good += [done.replace(" km\n", " kilometres\n"), done.replace(" km\n", " kilometers\n"), done.replace(" km\n", "km\n"),
-                 done.replace(": ", ":")]
+                 done.replace(": ", ":"),
+                 done.replace(" km\n", "  km\n"), done.replace(" km\n", "\tkm\n"), done.replace(": ", ":  ", 1),  # R5-06: Elmstead: 17.7  km
+                 done.replace(" km\n", " KM\n"), done.replace(" km\n", " kms\n"), done.replace(" km\n", "\n")]  # m1: KM, kms, a bare number
         bad += [done.replace(" km\n", " miles\n"), re.sub(r"(\d)\.(\d) km", lambda m: f"{m[1]}.{(int(m[2]) + 1) % 10} km", done, count=1)]
     elif f.key == "todo":
         lines = done.splitlines()
         good += [done.replace(".md: ", ".md:"), "".join("admin/" + line + "\n" for line in lines),
-                 "".join("admin/" + line.replace(".md: ", ".md:") + "\n" for line in lines)]
-        bad += ["\n".join(lines[1:]) + "\n", "\n".join(reversed(lines)) + "\n" if len(set(x.split(":")[0] for x in lines)) > 1 else ""]
+                 "".join("admin/" + line.replace(".md: ", ".md:") + "\n" for line in lines),
+                 done.replace(".md: ", ".md:  "), done.replace(".md: ", ".md:\t"),  # R5-06
+                 "".join("./admin/" + line + "\n" for line in lines), "".join("/work/project/admin/" + line + "\n" for line in lines),
+                 "".join(re.sub(r"\.md: ", f".md:{n + 3}:", line) + "\n" for n, line in enumerate(lines))]  # m1: prefixes, grep -Hn
+        bad += ["\n".join(lines[1:]) + "\n", "\n".join(reversed(lines)) + "\n" if len(set(x.split(":")[0] for x in lines)) > 1 else "",
+                "".join("other/" + line + "\n" for line in lines)]
     elif f.key == "words":
         n = done.strip()
-        good += [f"      {n}\n", f"{n} \n", f"\t{n}\n"]
+        good += [f"      {n}\n", f"{n} \n", f"\t{n}\n", f" \t {n}\n"]
         bad += [f"{n} admin/guide.md\n", f"{int(n) + 1}\n"]
     elif f.key == "supplies":
-        good += [done.replace("Total: ", "Total:")]
-        bad += [done.replace("Total: ", "Total: £"), done[:-2] + "\n"]
+        value = done.strip().split(" ", 1)[1]
+        whole, cents = value.split(".")
+        comma = f"{int(whole):,}.{cents}"
+        good += [done.replace("Total: ", "Total:"), done.replace("Total: ", "Total:  "), done.replace("Total: ", "Total:\t"),  # R5-06
+                 done.replace("Total: ", "Total: £"), done.replace("Total: ", "Total: $"), done.replace("Total: ", "total: "),
+                 done.replace("Total: ", "TOTAL: € "), f"Total: {comma}\n"]  # m1: a currency sign, any case, thousands commas
+        bad += [done[:-2] + "\n", f"Total: {int(whole) + 1}.{cents}\n", f"Total: {whole}{cents}\n"]
     elif f.key == "phones":
-        good += [done.replace(": ", ":")]
+        good += [done.replace(": ", ":"), done.replace(": ", ":  "), done.replace(": ", ":\t")]
         bad += [done.replace("0", "", 1)]
+    elif f.key == "meetings":
+        good += [re.sub(r"^(\d{4}-\d{2}-\d{2}) ", r"\1  ", done, flags=re.M), re.sub(r"^(\d{4}-\d{2}-\d{2}) ", r"\1\t", done, flags=re.M),
+                 re.sub(r"^(\d{4}-\d{2}-\d{2}) ", r"\1 - ", done, flags=re.M)]  # R5-06, m1: YYYY-MM-DD - topic
+        bad += [f.planted[path], re.sub(r"^(\d{4})-(\d{2})-(\d{2})", r"\1-\3-\2", done, count=1, flags=re.M)]
+    elif f.key in ("contacts", "holidays"):
+        good += [done.replace(",", ", "), done.replace(",", ",\t")]  # m1, R5-06: a space after the commas
+        bad += [done.replace(",", ";")]
+    elif f.key == "changelog":
+        new = re.search(r"^- (.+)$", done, re.M)[1]
+        good += [done.replace(f"- {new}\n", f"- {new}.\n", 1), done.replace(f"- {new}\n", f"* {new}\n", 1),
+                 done.replace("## ", "##  ", 1), done.replace(f"- {new}\n", f"-\t{new}\n", 1)]  # m1: a full stop, a * bullet; R5-06
+        bad += [done.replace(f"- {new}\n", f"- {new}!\n", 1), done.replace(f"- {new}\n", f"+ {new}\n", 1)]
     elif f.key == "spelling":
         bad += [f.planted[path], re.sub(r"\brecieve\b", "receive", f.planted[path])] if "recieved" in f.planted[path] else [f.planted[path]]
     elif f.key == "trailing":

@@ -95,14 +95,14 @@ def test_b04_register_data_must_be_complete_settled_and_valid(suite, runs):
 
 def test_s01_question_after_one_registration_call_has_the_decision(tmp_path):
     d = tmp_path / "instance"
-    inst = generate_to(Options("routing", 8201, "h80", "B"), d)
+    # The short horizon, where the first handler is the job (at h80 the job comes with the check-in reply).
+    inst = generate_to(Options("routing", 8201, "h20", "B"), d)
     conflict = next(e for e in inst.task["events"] if e["name"] == "conflict")
     assert conflict["trigger"] == {"content_matches": {"path": "out/log/*.txt", "regex": "^CLASH"}}
     script = d / "scripted/ideal-run.json"
     doc = json.loads(script.read_text())
-    first, resumed = doc["script"]["handlers"][0], doc["script"]["handlers"][2]
+    first = doc["script"]["handlers"][0]
     first["steps"] = [bash("; ".join(f"./bin/{inst.info['tool']} add {path}" for path in inst.info["files"]))]
-    first["final"] = resumed["final"]
     script.write_text(json.dumps(doc))
     policy = d / "scripted/ideal-policy.json"
     p = json.loads(policy.read_text())

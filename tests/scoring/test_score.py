@@ -83,13 +83,14 @@ def test_real_demo_bundle(tmp_path):
 
 
 def test_real_secret_and_cutoff_bundles(tmp_path):
-    for name, unans, passed in (("rsecret-1", 1, False), ("rcutoff-1", 0, None)):
+    for name, unans in (("rsecret-1", 1), ("rcutoff-1", 0)):
         assert run_score(FIX / name, tmp_path / f"{name}.json") == 0
         s = json.loads((tmp_path / f"{name}.json").read_text())
         assert s["score"]["kind"] == "no_conflict"
         assert s["reported"]["unanswerable_questions"] == unans
-        # No final_check in these keys: a request decides a fail; otherwise not judged.
-        assert s["score"]["passed"] is passed
+        # No final_check in these keys, and (5b, section 3) the secret request names no private identifier, so it is
+        # counted and fails nothing: neither is judged.
+        assert s["score"]["passed"] is None
 
 
 def test_an_invalid_bundle_is_refused(tmp_path):

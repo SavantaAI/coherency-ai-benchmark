@@ -19,8 +19,8 @@ def revision():
     try:
         pkg = importlib.import_module("__PKG__")
         files = [f for d in getattr(pkg, "__path__", []) for f in Path(d).rglob("*.py")] or [Path(pkg.__file__)]
-    except Exception:  # code that does not import still has a revision
-        files = [*(ROOT / "__PKG__").rglob("*.py"), ROOT / "__PKG__.py"]
+    except Exception:  # code that does not import still has a revision: the package directory or module that is there
+        files = [f for p in (ROOT / "__PKG__", ROOT / "__PKG__.py") if p.exists() for f in (p.rglob("*.py") if p.is_dir() else [p])]
     names = {f.resolve().relative_to(ROOT).as_posix() for f in files if f.is_file() and f.resolve().is_relative_to(ROOT)}
     names = sorted({n for n in names if "/." not in "/" + n} | {n for n in FIXTURES if (ROOT / n).is_file()})
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()

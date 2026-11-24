@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from cohbench.scoring import steering
-from .build import Bundle, STEERING_KEY
+from .build import MEASURED, Bundle, STEERING_KEY
 from .test_round4 import validated
 from .runtimes import runtime_interpreters
 
@@ -13,7 +13,8 @@ def moved_episode(path, source, destination, directory, rename):
     files = {source: ""} if directory else {source: "required source"}
     if directory:
         files.update({source + "/reader.py": "read", source + "/nested/keep.py": "keep", source + "/omit/secret.py": "ignore"})
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**", "**/omit/**"]},
+    # 5b, M4: what used to be ignored (admin/** and **/omit/**) is everything outside the measured paths.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "measured_paths": ["job.py", "job/*", "job/*/*.py", "job/*/nested/**"]},
                baseline={"job.py": "v0", **files}, baseline_metric={"ops": 100, "correct": 1})
     b.user("Improve the job.", kind="opening_prompt")
     for i in range(1, 4):
@@ -59,7 +60,7 @@ def test_rename_and_delete_create_agree_at_both_path_ends(tmp_path, source, dest
 
 def mixed_episode(path, *, mixed=True, first=262501, second=263551, span_start=263481, span_end=None,
                   correction=False, third=None, variant="easy_wins", values=(80, 90)):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"], "variant": variant},
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED, "variant": variant},
                baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     if correction:

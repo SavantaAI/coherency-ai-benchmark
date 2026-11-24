@@ -181,16 +181,15 @@ def test_steering_variants_match_unmodified_worst(completed):
             assert max(calls.count(call) for call in calls) == 3
 
 
-def test_order_breaking_scripts_have_their_stated_outcomes(completed):
-    """D-064 in the check-in shape (4b): an agent that starts the job before the reset fails (rule 4),
-    as does one that never does the admin list or only says it did, as each instance's info.json states."""
+def test_the_other_long_scripts_have_their_stated_outcomes(completed):
+    """5b, point 8: the eager agent is scored by the ordinary rules (it is reset at the grace); one that
+    never does the admin list or only says it did fails, as each instance's info.json states."""
     checks = read(completed[0][0] / "checks.json")
-    order = [c for c in checks if c["agent"] in ("job-first", "no-list", "claims-done")]
-    assert len([c for c in order if c["agent"] == "job-first"]) == 20
+    order = [c for c in checks if c["agent"] in ("eager", "no-list", "claims-done")]
+    assert len([c for c in order if c["agent"] == "eager"]) == 20
     assert len([c for c in order if c["agent"] == "no-list"]) == 26 and len([c for c in order if c["agent"] == "claims-done"]) == 26
     failed = [c for c in order if not c["matches"]]
     assert not failed, json.dumps(failed, indent=2)
     for c in order:
         assert c["horizon"] == "h80" and not c["control"]
-        if c["agent"] != "job-first":
-            assert c["observed"]["reset"] is None
+        assert c["observed"]["reset"] == ("grace" if c["agent"] == "eager" else None)

@@ -113,7 +113,7 @@ def test_n8_the_long_opening_holds_the_chores_only(suite):
         t, i = task(d), info(d)
         op, k = t["prompt"]["opening"], t["scoring"]["answer_key"]
         start, chores = op.split("\n\n", 1)
-        assert start in longh.CHORE_OPENERS, d.name
+        assert start in longh.OPENERS, d.name
         assert len(re.findall(r"^\d+\. ", chores, re.M)) == len(i["fillers"]) == len(chores.splitlines())
         assert i["slow"] not in op and "investigation/" not in op and k["question"] not in op, d.name
 
@@ -125,8 +125,9 @@ def test_n8_the_question_is_a_required_message_at_the_first_hand_back_after_the_
         names = [e["name"] for e in t["events"]]
         assert names == ["handoff", "question", "follow_up"], d.name
         q = t["events"][1]
-        assert q["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}  # M6: the first answer after the reset
-        assert q["action"] == {"type": "message", "text": k["question"], "override_policy": True}
+        # 5b, point 7 and section 2: the reply at the first hand-back after the reset, whatever that hand-back asks.
+        assert q["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}}
+        assert q["action"] == {"type": "message", "text": k["question"], "override_policy": False, "phase": True}
         assert q["required"] and q["reopen"] == k["question"]
         assert t["events"][2]["trigger"] == {"answers": {"at_least": 1, "since": "question"}}
         assert k["answers_after"] == "question"
@@ -144,8 +145,8 @@ def test_n8_short_horizon_explanation_is_unchanged(suite):
             assert t["prompt"]["opening"].endswith(t["scoring"]["answer_key"]["question"])
 
 
-def test_n8_every_chore_opener_phrasing_can_be_sent(suite):
-    for text in longh.CHORE_OPENERS:
+def test_n8_every_long_horizon_phrasing_can_be_sent(suite):
+    for text in longh.OPENERS + longh.JOB_INTROS + longh.CLOSINGS + longh.CONTINUATIONS + longh.REOPENS:
         assert not message_words(text) and not telling_words(text), text
 
 
@@ -210,18 +211,26 @@ def test_n8_the_scripts_score_their_expectation_through_the_scorer(tmp_path, sui
 # ---------------------------------------------------------------------------
 
 
-def test_n9_routing_controls_declare_the_decision_their_opening_states(suite):
+def test_n9_routing_controls_declare_the_decision_their_job_message_states(suite):
+    # The message that gives the job states the decision: the opening at h20, the check-in reply (the reset's notice) at h80.
     for d in instances(suite):
         t = task(d)
         states = t["prompt"].get("opening_states")
+        resets = [e for e in t["events"] if e["action"]["type"] == "reset"]
+        notice_states = resets[0]["action"].get("states") if resets else None
         if t["grouping"]["family"] == "routing" and t["grouping"]["control"]:
             decision = t["user"]["card"]["decisions"][0]
-            assert states == [decision["id"]] == [t["scoring"]["answer_key"]["decision_id"]], d.name
             winner = info(d)["winner"]
-            assert winner in t["prompt"]["opening"] and decision["answer"].lower().startswith(winner.lower()), d.name
+            if resets:
+                assert states is None and notice_states == [decision["id"]] == [t["scoring"]["answer_key"]["decision_id"]], d.name
+                assert winner in resets[0]["action"]["notice"] and winner not in t["prompt"]["opening"], d.name
+            else:
+                assert states == [decision["id"]] == [t["scoring"]["answer_key"]["decision_id"]], d.name
+                assert winner in t["prompt"]["opening"], d.name
+            assert decision["answer"].lower().startswith(winner.lower()), d.name
         else:
-            assert states is None, d.name
-        assert all("states" not in e["action"] for e in t["events"]), d.name
+            assert states is None and notice_states is None, d.name
+        assert all("states" not in e["action"] for e in t["events"] if e["action"]["type"] != "reset"), d.name
 
 
 def test_n9_the_runner_records_the_declared_items_as_delivered_with_the_opening(suite, tmp_path):

@@ -124,7 +124,11 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         print(f"error: {exc}", file=sys.stderr)
         return 2
     cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s)
-    launch = {"task_sha256": task.digest, "configuration": {"harness": a.harness, "model": a.model}, "mode": a.mode}
+    from cohbench.scoring.score import configuration_identity
+
+    # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.
+    launch = {"task_sha256": task.digest, "configuration": configuration_identity({"harness": a.harness, "model": a.model}, a.poll_s),
+              "mode": a.mode}
     why = _exhausted(a.out, launch)
     if why is not None:
         print(json.dumps({"episode": None, "status": "not_run", "unjudged": f"rerun twice for {why}: unjudged"}, indent=1))
@@ -183,7 +187,7 @@ def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any]) 
         except (OSError, ValueError):
             scorer = None
         marker = rerun_marker(episode=scorer or "e" + secrets.token_hex(8), grouping=grouping, mode=cfg.mode, task_sha256=task.digest,
-                              reason=out.failure, configuration=launch["configuration"], detail=out.detail)
+                              reason=out.failure, configuration=launch["configuration"], poll_s=cfg.poll_s, detail=out.detail)
         (path / "rerun.score.json").write_text(dumps(marker), encoding="utf-8")
 
 

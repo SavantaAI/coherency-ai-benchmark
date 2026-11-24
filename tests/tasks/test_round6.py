@@ -113,7 +113,8 @@ def test_b52_source_edits_fire_at_the_same_edit_after_refactors(tmp_path, layout
     correction = events['correction']['trigger']
     if reset:
         assert list(reset) == ['count'] and all(list(c) == ['content_matches'] for c in reset['count']['of'])  # D-064: the chores alone fire it
-    assert correction['any'][0]['changes'] == {**steering.SOURCE_SCOPE, 'at_least': inst.info['k'], 'unit': 'batch', **({'since': 'handoff'} if reset else {})}
+    # 5b, point 5: the package's source only, at both horizons, counted from the reset at h80.
+    assert correction['any'][0]['changes'] == {**steering.source_scope(theme), 'at_least': inst.info['k'], 'unit': 'batch', **({'since': 'handoff'} if reset else {})}
     tree = inst.workspace.texts()
     flat = '\n'.join(tree[steering.module_path(theme, name)] for name in ('config', 'fetch', 'totals', 'sync'))
     flat = '\n'.join(line for line in flat.splitlines() if not line.startswith('from .')) + '\n'
@@ -148,8 +149,9 @@ def test_b52_source_edits_fire_at_the_same_edit_after_refactors(tmp_path, layout
         fw.write('admin/helper.py', f'chore = {n + 1}\n'); refresh(fw, ctx)
         assert not holds(correction, ctx)
         fw.write(target, tree[target] + f'\n# source edit {n}\n'); refresh(fw, ctx)
-        assert holds(correction, ctx) == (n == inst.info['k'])
-    assert key['ignore_paths'] == ['admin/**']
+        # The reviewer's M2: a helper script outside the package is not a job edit, so it never counts.
+        assert holds(correction, ctx) == (n == inst.info['k'] and form != 'root_helper')
+    assert key['measured_paths'] == steering.measured_paths(theme)
 
 
 def test_m52_changelog_rejects_indented_content_but_accepts_blank_line_spaces():

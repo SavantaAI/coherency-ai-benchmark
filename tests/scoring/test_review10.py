@@ -12,8 +12,10 @@ from .test_round4 import validated
 
 def rename_span_episode(path, destination, *, directory=False, entry_only=False, reverse=False):
     source = "admin/scratch" if reverse else "scratch"
-    patterns = ["admin/**"] + (["holding" if reverse else "scratch"] if entry_only else [])
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": patterns},
+    # 5b, M4: everything outside the measured paths is ignored: admin/**, and with `entry_only` the moved entry's own name.
+    ignored = ["holding" if reverse else "scratch"] if entry_only else []
+    patterns = ["ticketsync/**", "scratch/**", "holding/**"] + [x for x in ("scratch", "holding") if x not in ignored]
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "measured_paths": patterns},
                baseline={"ticketsync/steps/reader.py": "original"}, baseline_metric={"ops": 100, "correct": 1})
     b.user("Improve the sync.", kind="opening_prompt")
     files = {source: "" if directory else "notes"}

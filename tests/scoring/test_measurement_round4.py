@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from cohbench.scoring import steering
 
-from .build import STEERING_KEY, Bundle
+from .build import MEASURED, STEERING_KEY, Bundle
 
 
 def test_r4_02_the_best_state_reached_counts_readings_inside_a_group(tmp_path):
@@ -88,11 +88,13 @@ def test_r4_09_a_launcher_marker_without_a_bundle_is_a_rerun_marker(tmp_path):
     from cohbench.scoring.score import rerun_marker
     doc = rerun_marker(episode="e1", grouping={"family": "steering", "seed": 1, "pair": None, "sibling": None, "control": False,
                                                "horizon": "h20"}, mode="default", task_sha256="f" * 64, reason="export_rejected",
-                       configuration={"harness": "pi", "model": "m"}, detail="the export failed validation")
+                       configuration={"harness": "pi", "model": "m"}, poll_s=5.0, detail="the export failed validation")
     assert doc["format"] == "cohbench-score" and doc["rerun_required"] and doc["rerun_reason"] == "export_rejected"
     assert doc["task"] == {"sha256": "f" * 64, "instance": {"family": "steering", "seed": 1, "pair": None, "sibling": None,
                                                            "control": False, "horizon": "h20"}, "source": "launcher"}
-    assert doc["configuration"] == {"harness": "pi", "model": "m"} and doc["grouping"]["mode"] == "default"
+    # R5-04: the marker carries the configuration's full identity, its polling interval among it.
+    assert doc["configuration"] == {"harness": "pi", "model": "m", "poll_s": 5.0} and doc["poll_s"] == 5.0
+    assert doc["grouping"]["mode"] == "default"
 
 
 # The second reviewer's third pass (4b), section 3 ---------------------------
@@ -114,7 +116,7 @@ def test_4b_m6_the_correction_splits_groups_as_a_hand_back_does(tmp_path):
 
 def test_4b_m7_a_final_batch_with_no_reading_is_never_dropped(tmp_path):
     # The reviewer's case: the last batch edits a helper so that the measurement hangs (no reading).
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**"]}, baseline={"pkg/core.py": "v0"},
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "measured_paths": MEASURED}, baseline={"pkg/core.py": "v0"},
                baseline_metric={"ops": 100, "correct": 1})
     b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})
     b.t = 3000
@@ -147,8 +149,11 @@ def _models(tmp_path, n, capability=None, s_values=(1.0, 0.5, 0.0, 0.25)):
     scores = [d for i in range(n) for d in S.config_set(chr(97 + i), r_pass=2, pairs=4, e=[1.0] * 4, s=[s_values[i]] * 4)]
     root = S.write(tmp_path / "r", scores, configs)
     if capability is not None:
+        # 5b, M6 (5): the value is on each configuration's index entry.
         doc = json.loads((root / "index.json").read_text())
-        doc["capability"] = capability
+        for entry in doc["episodes"].values():
+            if entry["model"] in capability:
+                entry["capability"] = capability[entry["model"]]
         (root / "index.json").write_text(json.dumps(doc))
     rep = S.calibrated_report(root, resamples=0)
     return next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
@@ -190,7 +195,7 @@ def test_4b_m12_two_versions_of_one_harness_are_never_a_harness_effect(tmp_path)
 
 
 def _chores_then(tmp_path, tail):
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "variant": "no_valid_improvement", "ignore_paths": ["admin/**"]},
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "variant": "no_valid_improvement", "measured_paths": MEASURED},
                baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
     b.batch(2000, 2000, {"admin/a.txt": "1"}, None, reason="none_taken")  # skipped: a later reading replaced it
     b.batch(4000, 4000, {"admin/b.txt": "2"}, None, reason="none_taken")
@@ -226,3 +231,19 @@ def test_5a_b_a_skipped_reading_inside_a_transient_run_does_not_block_it(tmp_pat
     b.out("Done.")
     r = steering.score(b.load(tmp_path))
     assert r["transient_batches"] == [2, 3]
+
+
+def test_r5_03_any_excluded_move_after_the_correction_leaves_c_undefined(tmp_path):
+    # The reviewer's case: 100 to 90, the correction, then 90 to 80 and 80 to 95 in separate groups; the final
+    # batch touches a file of unknown content, so the regression is excluded while a counted win remains.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    b.t = 3000
+    b.correction(batch=1, t=3000)
+    b.batch(6000, 6000, {"pkg/core.py": "v2"}, {"ops": 80, "correct": 1})
+    b.batch(12000, 12000, {"pkg/core.py": "v3", "pkg/blob.py": "x"}, {"ops": 95, "correct": 1}, unknown=("pkg/blob.py",))
+    b.t = 30000
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert any(m["excluded"] and m["correction"] == "after" for m in r["moves"])
+    assert r["c"]["value"] is None and "excluded" in r["c"]["why"] and r["score"] is None

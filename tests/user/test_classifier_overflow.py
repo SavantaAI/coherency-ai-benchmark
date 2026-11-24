@@ -82,3 +82,24 @@ def test_4b_m8_the_layout_grows_about_linearly_with_the_conversation(fake):
     small, large = timed(1500), timed(3000)
     assert small < 5.0, small
     assert large < 4 * small + 0.5, (small, large)  # doubling the messages does not multiply the cost by eight
+
+
+def test_r5_08_the_layout_stays_about_linear_in_a_conversation_of_user_messages(fake):
+    # The reviewer's case: total() checked every user index against the dropped_user list on each fit
+    # attempt: 0.07, 0.23, 0.93 and 4.02 seconds for 1,500, 3,000, 6,000 and 12,000 messages.
+    import time
+
+    def conversation(n):
+        return (OPEN,) + tuple(Entry("user", f"Note {k}: " + "please " * (k % 5 + 1)) for k in range(n)) + (Entry("agent", "Working."),)
+
+    fake.decide = table({1: "B"})
+    cfg = sized(fake, judge(fake, sized(fake, 10**7), transcript=conversation(40)).record["context"]["input_tokens_est_max"])
+
+    def timed(n):
+        started = time.perf_counter()
+        j = judge(fake, cfg, transcript=conversation(n))
+        assert j.record["context"]["input_tokens_est_max"] <= cfg.context["max_input_tokens"] - 10
+        return time.perf_counter() - started
+
+    small, large = timed(3000), timed(12000)
+    assert large < 8 * small + 0.5, (small, large)  # four times the messages: about four times the cost, not sixteen

@@ -2,8 +2,8 @@
 
 `run.py` takes a freshly generated suite and a new output directory. It runs
 all 88 instances with the ideal and worst scripts, plus the 44 long horizon
-grace scripts, 48 Steering variants, and the 72 long-horizon scripts that break
-the order the opening asks for (20 `job-first`, 26 `no-list`, 26 `claims-done`; D-064). Their
+grace scripts, 48 Steering variants, and 72 more long-horizon scripts (20
+`eager`, 26 `no-list`, 26 `claims-done`; 5b, point 8). Their
 scores go to `order/`, are checked against `info.json` like the rest, and stay
 out of the two-model report. A row that ends as a rerun leaves a rerun
 marker beside the score files (R4-09); the self check never reruns, and such a

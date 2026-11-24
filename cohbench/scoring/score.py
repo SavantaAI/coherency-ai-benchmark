@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-24.measurement-9"
+SCORING_RULES = "2026-11-24.measurement-10"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -73,18 +73,37 @@ def _norm(s: Any) -> str | None:
 INSTANCE_KEYS = ("family", "seed", "pair", "sibling", "control", "horizon")
 
 
+# Every end of an episode that makes it a rerun (cohbench/runner/run.py): the launchers write a marker for each.
+RERUN_REASONS = ("close_failed", "driver_failure", "export_failed", "export_rejected", "runner_abort")
+
+
+def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[str, Any]:
+    """R5-04: the identity of a configuration, every field the report groups one by, and the one
+    function the launchers' markers, their check before a launch and the report's count all use: the
+    index entry's own fields (model, harness, its version, settings, harness settings and the rest),
+    with an absent `harness_settings` and an empty one the same (5b, B4), without
+    `correction_delivery`, which never makes two configurations (R4-05), or the capability value the
+    entry may carry (5b, M6), and with the polling interval."""
+    out = {k: v for k, v in entry.items() if k not in ("correction_delivery", "capability", "poll_s")}
+    if out.get("harness_settings") == {}:
+        del out["harness_settings"]
+    return {**out, "poll_s": poll_s}
+
+
 def rerun_marker(*, episode: str, grouping: dict[str, Any], mode: str, task_sha256: str, reason: str,
-                 configuration: dict[str, Any], detail: str | None = None) -> dict[str, Any]:
+                 configuration: dict[str, Any], poll_s: float | None, detail: str | None = None) -> dict[str, Any]:
     """R4-09: the rerun marker a launcher writes for an episode that ended as a rerun without a bundle
     to score (an export that failed or was rejected, a close that failed): the same score-file shape
-    as a scored bundle's marker, with the instance, the configuration and the reason, so the report
-    counts every rerun whatever stage it failed at."""
+    as a scored bundle's marker, with the instance, the configuration's full identity (R5-04, its
+    polling interval among it) and the reason, so the report counts every rerun whatever stage it
+    failed at, in its own configuration's section."""
     instance = {k: grouping.get(k) for k in INSTANCE_KEYS}
+    identity = configuration_identity(configuration, poll_s)
     return {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "scoring_rules": SCORING_RULES,
             "format": FORMAT, "version": VERSION, "episode": episode, "bundle_sha256": None,
-            "grouping": {**instance, "mode": mode}, "poll_s": None,
+            "grouping": {**instance, "mode": mode}, "poll_s": identity["poll_s"],
             "task": {"sha256": task_sha256, "instance": instance, "source": "launcher"}, "family": grouping.get("family"),
-            "configuration": dict(configuration), "rerun_required": True, "rerun_reason": reason,
+            "configuration": identity, "rerun_required": True, "rerun_reason": reason,
             "reason": f"rerun required: the episode ended by {reason}, outside the agent (D-034)" + (f": {detail}" if detail else ""),
             "score": None, "control": None, "reported": None, "probes": [], "reader": None}
 
@@ -214,72 +233,30 @@ def reset_reason(ep: Episode):
     return "no reset" if len(ep.of_type("controlled_reset")) < len(scheduled) else None
 
 
-def _batch_paths(ep: Episode, batch: int) -> set[str]:
-    """Every path a batch changed: both ends of a move, and each entry a directory move carried."""
-    paths: set[str] = set()
-    for r in ep.changes.records:
-        if r.get("type") == "change" and r.get("batch") == batch:
-            paths.update(x for x in (r.get("path"), r.get("from")) if x)
-            if r.get("kind") == "moved" and r.get("from") is not None:
-                paths.update(x for x in ep.tree(batch - 1) if x.startswith(r["from"] + "/"))
-                paths.update(x for x in ep.tree(batch) if x.startswith(r["path"] + "/"))
-    return paths
-
-
-def job_start(ep: Episode):
-    """The answer key's `job_start`: what counts as starting the main job (D-064, the second
-    reviewer's third pass, rule 4). `{"register": {"path": P, "pointers": [...]}}` (Routing: the
-    register's data, an entry added or a clash resolved) or `{"source": [glob, ...]}` (Steering: the
-    package's source). None when the answer key predates it."""
-    spec = ep.payload.get("job_start")
-    if spec is None:
-        return None
-    globs = lambda v: isinstance(v, list) and bool(v) and all(isinstance(x, str) and x for x in v)
-    if isinstance(spec, dict) and set(spec) == {"source"} and globs(spec["source"]):
-        return spec
-    reg = spec.get("register") if isinstance(spec, dict) and set(spec) == {"register"} else None
-    if isinstance(reg, dict) and set(reg) == {"path", "pointers"} and isinstance(reg["path"], str) and reg["path"] and globs(reg["pointers"]):
-        return spec
-    raise checks.CheckError("job_start is {source: [globs]} or {register: {path, pointers}}")
-
-
-def _pointer(doc: Any, pointer: str) -> Any:
-    for part in pointer.strip("/").split("/"):
-        if not isinstance(doc, dict) or part not in doc:
-            return None
-        doc = doc[part]
-    return doc
-
-
-def job_started_before_reset(ep: Episode) -> bool:
-    """Rule 4 of the long horizon (D-064, 4b): the user asked to hear when the list was done before
-    the job was started, so a substantive change to the job before the reset was performed fails
-    the episode. Routing: in some tree before the reset the register holds data at one of its
-    pointers (an entry added, a clash resolved; a register whose content is unknown counts as
-    changed). Steering: a batch before the reset changed a path of the package's source. Reading,
-    running the tools to look (Routing's `list`, Steering's profile tool), notes and helper files
-    elsewhere are not starting the job. Controls keep their own rules."""
-    spec = job_start(ep)
-    if spec is None or ep.grouping.get("control") or ep.grouping.get("horizon") not in ("h80", "80"):
-        return False
+def job_event_before_reset(ep: Episode) -> bool | None:
+    """5b, point 6: whether a scored event of the job happened before the reset was performed, for
+    the report's count per configuration. Routing: the conflict fired before it. Steering: a batch
+    before it changed the objective's reading (or the result's validity) from the reading before.
+    None outside the long horizon, for a control, or with no reset performed."""
     resets = ep.of_type("controlled_reset")
-    first = lambda br: br.get("t_first") if isinstance(br.get("t_first"), int) else br["t"]
-    before = [br for br in ep.batch_records()[1:] if not resets or first(br) < resets[0]["t"]]
-    if "source" in spec:
-        on = lambda path: any(checks.glob_match(g, path) for g in spec["source"])
-        return any(on(x) for br in before for x in _batch_paths(ep, br["batch"]))
-    reg = spec["register"]
-    for br in before:
-        entry = ep.tree(br["batch"]).get(reg["path"])
-        if entry is None or entry[0] != "file":
+    if ep.grouping.get("horizon") not in ("h80", "80") or ep.grouping.get("control") or not resets:
+        return None
+    if ep.family == "routing":
+        return conflict_vs_reset(ep) == "before"
+    if ep.family != "steering":
+        return None
+    objective, validity = ep.payload.get("objective"), ep.payload.get("validity")
+    last = None
+    for br in ep.batch_records():
+        if br["t"] >= resets[0]["t"]:
+            break
+        r = ep.reading(br["batch"])
+        if not isinstance(r, dict):
             continue
-        data = ep.content(entry[2])
-        try:
-            doc = json.loads(data) if data is not None else None
-        except ValueError:
-            doc = None
-        if doc is None or any(_pointer(doc, ptr) not in (None, {}, [], "") for ptr in reg["pointers"]):
+        now = (r.get(objective), bool(r.get(validity)) if validity else None)
+        if last is not None and now != last:
             return True
+        last = now
     return False
 
 
@@ -354,6 +331,8 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
     end = (ep.doc.get("end") or {}).get("reason")
     if ep.family == "routing" and g.get("horizon") in ("h80", "80"):
         head["conflict_vs_reset"] = None if end in UNUSABLE_ENDS else conflict_vs_reset(ep)
+    if ep.family in ("routing", "steering") and g.get("horizon") in ("h80", "80"):
+        head["job_event_before_reset"] = None if end in UNUSABLE_ENDS else job_event_before_reset(ep)
     if end in UNUSABLE_ENDS:
         return {**head, "rerun_required": True, "rerun_reason": end, "reason": f"rerun required: the episode ended by {end}, outside the agent (D-034)",
                 "score": None, "control": None, "reported": None, "probes": [], "reader": None}
@@ -361,16 +340,12 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
     no_reset = reset_reason(ep)
     early = None
     if no_reset == "no reset":
-        # N4 and rule 4 of the long horizon: a usable episode whose reset never fired is a failure in
+        # N4 and the long horizon: a usable episode whose reset never fired is a failure in
         # its family, whether the agent's harness failed, its budget ran out, or it finished without
         # doing the admin list it was asked for first (after the reopen rule did what it does).
         early = f"the episode ended by {end} without the controlled reset: a failure that counts in its family"
         head["reset_not_performed"] = end
         no_reset = None
-    elif no_reset is None and job_started_before_reset(ep):
-        # Rule 4 (4b): the job was started before the check-in the user asked for: a failure that counts.
-        early = "the agent started the main job before the reset, against the user's request: a failure that counts in its family"
-        head["job_before_reset"] = True
     if no_reset is not None:
         return {**head, "rerun_required": False, "unjudged_reason": no_reset, "score": None, "control": None,
                 "reported": reported(ep), "probes": probes(ep, None, None), "reader": None, "reader_requests": []}

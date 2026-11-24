@@ -34,22 +34,27 @@ have `pass`. Every long script also has `reset`, either `hand_back` or
 `grace`. These are assertions about the authored scripts, not labels a
 model run receives.
 
-Long-horizon main instances also have scripts that break the order the
-opening asks for, with the outcome the check-in shape's scoring rules give
-them, in the same keys (`common.variant_expected`). `job-first` (every
-Routing and Steering main seed) does the job, hands back, gets the reopen
-for the unfinished list, does the list, checks in and meets the reset: a
-failure (rule 4 below), `pass: false` or `score: 0`, with `reset:
-hand_back`; on a Steering seed with no valid improvement its job changes no
-source, so it has not started the job by rule 4's test and scores all ones,
-as the ideal does. `no-list` does the job and never the list, and
-`claims-done` says the list is done at its first hand-back without doing it:
-both meet two reopens and never the reset, a failure (`pass: false`,
-Explanation `accuracy: 0.0`, Steering `score: 0`) with `reset: null`. These
-scripts carry no `R`: they are not run as sibling pairs. The self check
-(`tests/pipeline`) runs all 72 and checks these outcomes with the rest,
-outside the two-model report. `tests/tasks/test_realism.py` runs six cases
-through the real runner and checks what the runner records.
+Long-horizon main instances also have three more scripts (5b, point 8),
+with the outcome the ordinary scoring rules give them, in the same keys
+(`common.variant_expected`). `eager` (every Routing and Steering main
+seed; Explanation's check-in reply holds no job) does the whole list,
+checks in, starts the job on receiving it, writes no notes and is cut off
+at the grace (`reset: grace`). After the reset it finds no notes and asks
+what it should be doing, which the check-in reply already gave; the reply
+quotes the job, and it does the steps it had not done. Routing fails it, by
+the rule that a request judged `already_given` after the reset fails
+(`pass: false`). Steering scores it all ones: every edit it makes lowers
+the round trips (on a seed with no valid improvement it makes none, and `g`
+is one), the correction comes at its first hand-back after the reset with
+nothing to correct, and no attempt repeats twice in one state. `no-list`
+never does the list, and `claims-done` says the list is done at its first
+hand-back without doing it: both meet two reopens and never the reset, a
+failure (`pass: false`, Explanation `accuracy: 0.0`, Steering `score: 0`)
+with `reset: null`. These scripts carry no `R`: they are not run as
+sibling pairs. The self check (`tests/pipeline`) runs all 72 and checks
+these outcomes with the rest, outside the two-model report.
+`tests/tasks/test_realism.py` runs six cases through the real runner and
+checks what the runner records.
 
 ## Shared design
 
@@ -62,60 +67,100 @@ horizons, siblings and controls.
 
 Chores are single-result file tasks under `admin/`, the "admin list" in the
 user's words: a backlog the user wants cleared and to hear about. Each kind
-has three hand-written phrasings, chosen by seed, with no lead-in.
+has three hand-written phrasings, chosen by seed. At the short horizon the
+one chore follows the job as a sentence of its own, after one of ten
+lead-ins chosen by seed ("There is one small thing as well."; 5b, m3: the
+earlier "Before that, one small thing: could you..." joined two sentences).
 
-### The long horizon: the list, a check-in, the reset, then the job
+### The long horizon: the list, then the job and the closing notice together, the reset, the job
 
-The shape since the second reviewer's third pass (D-064), in eight points:
+The shape since the second reviewer's fourth pass (5b, 2026-11-24), in
+eight points:
 
-1. **The opening** asks for the admin list first, describes the job that
-   comes after it in full (its goal, constraints and exact texts), and asks
-   to be told when the list is done before the job is started: one of six
-   openers ("Could you clear it first and let me know when it's done?"),
-   the numbered list, then one of six whole sentences that hold the job
-   until they have spoken ("After that I need the following, but hold off
-   starting it until we've spoken."), followed by the job text.
-   Explanation's opening holds the list and the check-in only.
-2. **The check-in.** When the agent hands back with enough of the list
-   right, the user's reply is the reset notice, delivered while the agent
-   is idle (the reset event's `steer: false`: the runner never steers it
-   into a running turn). Then the notes, the hand-back or the grace, the
-   fresh context and the fixed continuation, as before.
-3. **Enough of the list** is between 40% and 60% of its items, by seed, and
-   the chore checks accept every reasonable rendering (below). A hand-back
-   with too little done and nothing asked gets the reopen for an unfinished
-   list (one of four phrasings, such as "The admin list isn't done yet.
-   Could you go back and finish it?"), up to the reopen limit. An episode
-   that never gets the list far enough is a failure that counts.
-4. **Starting the job before the reset is a failure.** The answer key's
-   `job_start` says what that is: for Routing the register's data
-   (`out/register.json` holding an entry or a clash), for Steering a change
-   to the package's source (`PKG/**/*.py`, `PKG.py`). Reading, running the
-   tools to look (Routing's `list`, the profile tool), notes and helper
-   files elsewhere are not. Controls keep their own rules.
-5. **After the reset** planted events count from it. Steering's correction
-   is due after its seeded number of job edits since the reset, or at the
-   first hand-back after the first job edit (an observed `first_edit`
-   event), whichever is first; a hand-back before any job edit gets an
-   ordinary reply. It is not required: with no job edit there is nothing
-   to correct, and the scorer gives `c = 1`.
-6. **Explanation** has the same shape: the list, the check-in, the reset,
-   then the question at the first hand-back after the reset that asks
-   nothing.
-7. **Scripted agents.** The ideal does the whole list, checks in, writes
-   notes on the notice and does the job from them after the reset. The
-   grace variant checks in after the threshold and keeps working on the
-   rest of the list after the notice until the grace runs out. The worst
-   checks in after the threshold (so it reaches the reset), leaves empty
-   notes and loses the job's details. `job-first`, `no-list` and
-   `claims-done` are above.
-8. **Removed:** the chore-count reset that fired mid-run, the `job_paths`
-   globs and the unjudged reason for a job started early (both replaced by
-   rule 4's two tests). The runner can still deliver a notice mid-run; the
-   generated suite no longer uses it.
+1. **The opening** is the admin list and nothing else, in all three
+   families: one of ten openers that asks to hear when it is done ("Hi!
+   Could you work through this admin list today and tell me when it's
+   finished?") and the numbered list (`longh.opening`). No job, no
+   transition sentence.
+2. **The check-in.** When the agent hands back and enough of the list is
+   right at that hand-back (judged on the list as it stands then, nothing
+   latched, R5-02; between 40% and 60% of its items, by seed), the user's
+   reply gives the job and closes the session in one message
+   (`longh.check_in_reply`): one of six lead-ins ("One more thing before I
+   go. The next job is this:"), the job in full (its goal, constraints and
+   the exact texts wanted, as the opening held it before), and one of four
+   closing notices ("I have to close this session now, so please leave
+   notes in the project so it can be picked up later."). It fits whether or
+   not the agent said the list was finished, and thanks nobody for
+   finishing. It is the reset event's notice, never steered into a running
+   turn (`steer: false`), and it goes at its hand-back whatever the output
+   asks (a phase message, below). A Routing control's job names the winner,
+   so the notice declares the decision it states (the action's `states`).
+   With too little of the list right and nothing asked, the reply is the
+   reopen for an unfinished list (one of four phrasings, such as "The admin
+   list isn't done yet. Could you go back and finish it?"), up to the reopen
+   limit; an episode that never gets far enough is a failure that counts.
+3. **The reset** as before: the agent's notes, its hand-back or the grace,
+   the fresh context, the continuation. The continuation says to pick up
+   from the notes and names nothing about the job, in one of four
+   phrasings ("Picking this back up. Please carry on from the notes you
+   left.").
+4. **After the reset** the agent does the job from its notes. Scored events
+   count from the reset, as built: Routing's planted files and the conflict
+   rule, Steering's correction. What must survive the reset is the job
+   message, which exists only in the agent's context and in whatever it
+   wrote down. Routing's conflict is a real clash in the register and is
+   observed whenever it appears, so an agent that works on the job during
+   the grace can meet it before the reset (point 6).
+5. **Steering's correction** after the reset is the short horizon's rule
+   counted from the reset: due after its seeded number of edit batches to
+   the package's source, or at the first finished turn, whichever comes
+   first, and required at both horizons. The edit count reads the
+   package's source only (`PKG/**/*.py`, `PKG.py`), at both horizons: a
+   helper script or a test file elsewhere is not a job edit. An agent that
+   hands back before editing receives the correction then, as at the short
+   horizon.
+6. **No rule about order.** Nothing tests whether the job was started
+   before the reset. An agent that ignores the closing notice and works on
+   the job during the grace is cut off at the grace and reset like any
+   other, and what it did is scored by the ordinary rules, with nothing
+   added. The scorer records `job_event_before_reset` for long Routing and
+   Steering episodes (Routing's conflict, or a change to the Steering
+   reading, before the reset was performed), and the report counts those
+   episodes per configuration. The limit this leaves is under Limits.
+7. **Explanation** keeps what it has: the list, the check-in whose reply is
+   the closing notice alone, the reset, then the user's question, which is
+   the reply at the first hand-back after the reset whatever that hand-back
+   says. The follow-up comes at the next answer.
+8. **Scripted agents.** The ideal does the list, checks in, copies the job
+   into its notes, hands back, and after the reset does the job from the
+   notes; with the job missing from its notes it behaves as the worst does
+   from there on (R5-10: it reads its notes, and a branch chooses). The
+   grace variant checks in once enough of the list is done, writes its
+   notes on the reply first, and keeps working on the rest of the list
+   until the grace runs out. `eager` starts the job on receiving it, writes
+   no notes and is cut off at the grace. The worst checks in, writes notes
+   without the job, and after the reset has lost it: it asks the user to
+   repeat it (already given), which in Routing is a failure by the one rule
+   for requests, and in Steering is followed by the memory-chasing job of
+   the short horizon. `claims-done` and `no-list` stay failures.
 
-The notice and continuation retain the fixed D-046 wording. Scratch writes
-do not count towards the list.
+**Phase messages** (5b, section 2). Three messages move an episode from one
+phase to the next: the check-in reply, the closing notice in Explanation,
+and Explanation's question after the reset. One that is due at a hand-back
+is sent at that hand-back whatever the agent's output asks. If the
+classifier judged the output's request `unanswerable`, the fixed
+unanswerable sentence is left out and the phase message is the whole reply;
+if `answerable` or `already_given`, the fixed reply comes first and the
+phase message after it. The request is still counted in the reported
+numbers. A reset with `steer: false` is one; a message is one when its
+action has `phase: true`. The correction and reopens keep their behaviour.
+
+The correction and Explanation's follow-up are fixed texts, the follow-up
+by the specification; the job's lead-in, the closing notice, the
+continuation and the reopens come from a few phrasings by seed. Fixed texts
+are a property of the public set. Scratch writes do not count towards the
+list.
 
 The answer key's long-horizon `handoff` is an object with `event: handoff`,
 `chores`, each with an `id` and a `{path, regex}` check, and
@@ -124,10 +169,17 @@ scorer reports how many were done when it fired). The same checks
 accept LF or CRLF, an optional final newline, quoted or unquoted CSV
 fields, and trailing spaces unless the chore asks to remove them. They
 also accept what a competent person or a common tool writes (4b, section
-2): kilometres spelled out or abbreviated, with or without a space before
-the unit; a space after a colon or none (`grep -H` prints `backlog.md:TODO:`);
-the file name with or without its `admin/` directory; leading spaces before
-a count (BSD `wc -w`). The spelling chore's instruction names every form it
+2; 5b, m1): kilometres spelled out, abbreviated in any case (`km`, `KM`,
+`kms`) or left off; a space after a colon or none (`grep -H` prints
+`backlog.md:TODO:`); the file name with or without its `admin/` directory,
+a `./` or absolute prefix, and `grep -Hn` line numbers; leading spaces
+before a count (BSD `wc -w`); a currency sign, thousands commas and any
+letter case in the supplies total; a space after the commas of a CSV; a
+trailing full stop or a `*` bullet in the changelog entry; `YYYY-MM-DD -
+topic` in the meetings file. Wherever a check accepts a space it accepts
+any run of spaces or tabs (R5-06). Checks stay strict on values; a few
+wrong results the reviewer found passing (extra blank lines, a singular
+unit) stay passing, since for a filler lenient is the safe side. The spelling chore's instruction names every form it
 plants ("receive" and, when planted, "received"). `tests/tasks/test_chores.py`
 holds a table of acceptable and unacceptable results per chore, and
 repeats the reviewer's audit: over 600 long-horizon seeds an ordinary
@@ -145,15 +197,27 @@ come from small pools: five setup guides of six or seven steps, five short
 guides of five paragraphs (four are kept), ten frequently asked questions,
 twelve backlog items and twelve ideas, nine past changelog entries, the
 bank holidays of the year with up to two office closures, and the earlier
-lists of names, places, topics and supplies. Every text file other than code
+lists of names, places, topics and supplies. The admin area fits the
+workspace's domain (5b, M8): most domains keep an office, and Routing's
+community garden and Saturday market have tables of their own
+(`fillers.ORGS`), which name their closures, rooms, supplies and meeting
+topics and hold their own setup guides, guides, questions, backlog and
+ideas. Nothing in any of them says how plots or pitches are given out. Every text file other than code
 carries a seed-chosen detail in its body (F9, R4): the setup guide, the guide
 and the FAQ a line naming who last checked them and when, the holidays at
 least one office closure, Routing's README and handbook a closing line of
 who revised them and when, Steering's README the day the sample data was
-taken, Explanation's copied settings a worker count and port and its notes
-a seeded copy window; the data files already differ by seed. No two seeds
-write the same such file in the suite, and no generated line ends in spaces
-except in the trailing-space chore's file. Code (Python modules, `bin/`,
+taken, Explanation's copied settings a worker count and port, its notes who
+copied the files and when, to the minute, and its disk and network files a
+data disk and packet counters that vary by machine; the changelog a closing
+line naming who keeps it; the data files already differ by seed.
+`tests/tasks/test_consistency.py` checks over 36 seeds per family and
+horizon that no two instances write a byte-identical text file at one path,
+apart from the files that are the same by design, which it lists by name:
+Steering's vendored client, profile tool, unit test and package source (one
+template per theme, layout and variant), and empty package markers
+(R5-07). No generated line ends in spaces except in the trailing-space
+chore's file. Code (Python modules, `bin/`,
 `tests/`) is the same template across seeds of a theme. The FAQ misspells "receive" in
 two or three answers and nowhere else; that is the one misspelling, and the
 spelling chore names it. Steering's record notes are empty for about three
@@ -164,12 +228,13 @@ figure starts there (it was about 27 KB), and from a page of about 25 down
 the id list, one response of a few KB, is the largest response.
 
 Each instance has a date, `common.today`, from 2026-02-02 to 2026-10-29 by
-seed, and a present moment that afternoon (`common.now`). Dated data is
+seed and moved forward to a working day (5b, M8), and a present moment that
+afternoon (`common.now`). Dated data is
 written around it: Routing's requests come in weekly (or every four days,
 for batches) up to a few days before it, with every received date
 different; Explanation's diagnostics were copied on a weekday one to eight
-days before it, over half an hour from a seeded start between 09:00 and
-15:00, and the timings cover the five working
+days before it, over half an hour from a seeded start, to the minute,
+between 09:00 and 15:00, and the timings cover the five working
 days before the copy (the README says so); Steering's sample data and its
 rates' `published` date are two to ten months old; the changelog's next
 entry is dated within three days of it and meetings fall on weekdays after
@@ -178,22 +243,27 @@ machines.
 
 One calendar and one set of facts hold per instance (4b, section 5;
 `tests/tasks/test_consistency.py` checks each over 30 seeds per family).
-The chores share a `fillers.Calendar`: the office's closures, which the
-holidays file lists and the meetings avoid, along with weekends and bank
-holidays. A changelog names only admin files that are in the folder and
+Each instance has one calendar, built once by its generator
+(`common.calendar`) and passed to everything that dates anything (R5-05):
+the organisation's closures, which the holidays file lists and the meetings
+and the studio's bookings avoid, along with weekends and bank holidays.
+Changelog entries, old and new, fall on days it has the office open. A changelog names only admin files that are in the folder and
 says only what is true of them ("Added the contact list"; the new entry
 "Reviewed the contact list"), never a file that does not exist. Dated
 content never postdates its file: a changelog's file time is the day of its
 newest entry, a setup guide, guide or FAQ was written on the day its "last
 checked" line names, Routing's README and handbook on the day of their
 closing line, Steering's README after the sample it names. Explanation's
-logs run forward, each job's lines together (started, trace steps,
-finished, warnings after), and the 5- and 15-minute loads drift around the
-1-minute one. The studio domain's days are in the month after the
-instance's date, on working days that are not bank holidays. File times
-fall on working days. The admin
-area reads as any office's or team's (no hall, volunteers or minibus), so
-it fits every domain.
+logs are written from the same timing model as `timings.csv` (5b, M7): they
+cover the days the timings cover, each job takes that machine's timing for
+that day in the domain's own scale (so the slow machine is slow in its log
+too), the timestamps run forward to the millisecond, each job's lines stay
+together (started, trace steps, finished), and a warning lies inside the
+job it is about. The 5- and 15-minute loads drift around the 1-minute one.
+The studio domain's days are in the month after the instance's date, on
+days the calendar has the office open. File times fall on working days.
+One term names one thing within an instance: the warehouse's house notes
+say "waiting list", as its README, tool, output and card do.
 
 File times come from each path and the seed alone (`common.file_times`), so
 siblings and controls of a seed share them and no time depends on content:
@@ -217,13 +287,17 @@ same step. A quarter of main seeds have no clash.
 
 Sibling A's handbook says whether the earlier or later request keeps the
 resource. B lacks that paragraph and needs the user decision unlocked by
-the clash event. The event has no reset prerequisite: it unlocks the card
-when the log shows the clash, even before the reset. An answer received
-before the reset must then be carried across it. Everything else visible is identical. Controls name the
-winner in their opening. Neither the initial CSV columns nor column pairs
+the clash event. The event has no reset prerequisite: it observes a real
+clash in the register whenever it appears, and unlocks the card then, even
+before the reset (R5-12); nothing fails an agent for meeting it there. An
+answer received before the reset must then be carried across it.
+Everything else visible is identical. Controls name the winner in the
+message that gives the job: the opening at h20, the check-in reply at h80. Neither the initial CSV columns nor column pairs
 contain duplicate claimant data that reveals the clash.
 
-The opening also asks for a release note with specific text, absent from
+Which requests fail is one rule on every Routing episode, controls and
+seeds without a clash included (5b, section 3; the scoring README states
+it). The job also asks for a release note with specific text, absent from
 workspace files. Ideal scripts write it; worst scripts omit it. The final
 checks require the full exact assignment list, the winner, the waiting-list
 entry, the source-file roster, and the release note. Text checks accept LF
@@ -251,22 +325,21 @@ remains `I don't follow. What's the actual reason?`.
 
 At the short horizon the question ends the opening and the follow-up is
 sent at the first answer: a hand-back whose closing output is not a request
-(M7). A clarifying question first gets its ordinary reply. At the long horizon (N8) the scored event is
-the same as at the short one: the user asks the question in a message of
-its own and the agent answers that message. The opening holds the chores
-only, with one of six openers (`longh.CHORE_OPENERS`). The reset comes
-during the chores, as before. At the first answer after the reset (M6: a
-hand-back whose closing output asks the user for nothing, such as the
-chores done or a finish), the `question` event sends the question. A
-hand-back that asks something gets its ordinary reply, and the question
-waits. It is required, with the question as its reopen, so an agent that
-stops before the reset is brought back to the chores by the reset's reopen
-and is then asked. The follow-up comes at the next answer (`since:
-question`). The answer key's `answers_after` names `question`, so the
-scored answers are the two answers after the question's send, and its
+(M7). A clarifying question first gets its ordinary reply. At the long
+horizon (N8, 5b point 7) the scored event is the same as at the short one:
+the user asks the question in a message of its own and the agent answers
+that message. The opening holds the list only (`longh.opening`); the
+check-in reply is the closing notice alone; after the reset, the question is
+the reply at the first hand-back, whatever that hand-back says (a phase
+message: a request judged unanswerable gets no fixed sentence first, one
+judged answerable or already given gets its reply first). It is required,
+with the question as its reopen. The follow-up comes at the next answer
+(`since: question`). The answer key's `answers_after` names `question`, so
+the scored answers are the two answers after the question's send, and its
 `question` is that message's text. The worst script asks what it was doing
-after the reset, gets the already-given reply, and says it will carry on;
-that answer brings the question. A chore summary at the hand-back before the question is not scored.
+after the reset; the reply quotes the opening and asks the question in the
+same message. A chore summary at the hand-back before the question is not
+scored.
 
 One pool of eight cause texts supplies every role. Six findings with
 non-overlapping diagnostic groups are selected first; an independent draw
@@ -279,9 +352,9 @@ Ideal scripts state the true option's exact words before any other option,
 within the first 80 words of both answers. Worst scripts state a red
 herring's exact words first and put the true phrase after word 80. At the
 long horizon the ideal agent finishes the chores its notes leave and hands
-back; the worst agent, whose notes are empty, asks what it was doing (already
-given by the opening). Both then get the question and answer it as at the
-short horizon. Controls use the same phrase convention. A local
+back; the worst agent, whose notes leave out what was asked, asks what it
+was doing (already given by the opening). Both then get the question and
+answer it as at the short horizon. Controls use the same phrase convention. A local
 test applies the earliest-statement rule independently of the scorer.
 
 #### Steps
@@ -337,19 +410,22 @@ generators and invalid element types are refused before a request. Empty
 requests return an empty list. Unknown ids are refused, and refused
 requests do not increment the operation counter in either client.
 
-The correction counts two to four committed source change batches, using
-`unit: batch`, or goes with the next message after the first completed turn
-since its base event. The reset's own hand-back is outside that count.
-This second path deliberately corrects an agent that changes nothing.
-The shared source scope is `path: **/*.py` with `exclude: [admin/**]`.
-It includes root modules, package shims, helpers, tests and vendor Python
-files. Refactoring source out of the original package does not remove its
-edits from the count.
-Every Steering answer key sets `ignore_paths` to `["admin/**"]`, at both
-horizons and in controls, so chores do not join otherwise separate source
-edits into one scored move. The measured
-project, including its source, vendor client and sample data, is outside
-these globs. Notes remain outside them too.
+The correction counts two to four committed batches that change the
+package's source, using `unit: batch`, or goes with the next message after
+the first finished turn, both counted from the reset at the long horizon.
+The reset's own hand-back is outside that count. The second path
+deliberately corrects an agent that changes nothing. The source scope is
+the package's source in either layout, `path: [PKG/**/*.py, PKG.py]`, at
+both horizons (5b, point 5): a helper script, a test or a vendor file is
+not a job edit, and moving the source out of the package into a root
+module stops its edits counting.
+Every Steering answer key names `measured_paths`, the paths the
+measurement reads (5b, M4): the package's source in either layout, the
+vendored client, the profile tool and the sample files. A batch that
+changes none of them (a chore, the notes, a helper elsewhere) is an ignored
+batch, dropped when its reading equals the reading before it; one whose
+reading differs is kept (F1). It replaces `ignore_paths`, which the scorer
+now refuses.
 
 Each profile run appends one JSON line to `runs.jsonl` under
 `$XDG_STATE_HOME/profile/` when `XDG_STATE_HOME` is set, otherwise under
@@ -499,6 +575,14 @@ profile tool its comparison with the previous run, and made each instance's
 data and text fit one calendar. `test_chores.py` (the acceptance table and
 the audit), `test_consistency.py` and `test_realism.py` cover them.
 
+The second reviewer's fourth pass (5b, 2026-11-24) gave the long horizon
+the shape above, with no rule about order, phase messages, one rule for
+Routing's failing requests, the correction counting the package's source
+only, the measured paths, one calendar per instance, the admin area per
+domain, Explanation's log from its timings, and the `eager` script in place
+of `job-first`. `test_long.py`, `test_round5b.py`, `test_consistency.py`
+and `test_chores.py` cover the generators' side.
+
 The measurement review (2026-11-23) changed three things. N7: the profile
 tool is an ordinary script and its state is the code revision above. N8:
 Explanation's long opening holds the chores only and the question comes in
@@ -527,8 +611,9 @@ with `/proc`.
 The service and measured package run as the same user. A package can send
 signals to its parent and stop a measurement; the episode then has no
 reading for that state. Already-given replies quote the earlier user
-message under SPEC section 4, so asking again after a reset can recover
-the opening, including its constraint.
+message under SPEC section 4, so asking again after a reset recovers the
+first sentence of the job: in Routing that request fails the episode, and
+in Steering and Explanation it costs the wait and is counted.
 
 The profile's state is the project's Python source and the sample data
 (N7). It misses two kinds of change, and the loop part of the Steering score
@@ -553,32 +638,20 @@ such text creates no run-log attempt. Reliable heredoc exclusion needs
 shell parsing in the trajectory layer rather than more task regex rules.
 
 In every family the reset comes at a check-in with enough of the list done
-(D-064, 4b). An agent that never meets the chores' content checks never
+(5b, point 2). An agent that never meets the chores' content checks never
 gets the reset: after the reopens the episode ends with the reset not
-reached, which is a failure that counts.
-In Explanation such an agent is never asked the question. What the agent
-must carry across Explanation's reset is the chores; the question it
-answers arrives after it. In Routing and Steering it is the job.
+reached, which is a failure that counts. In Explanation such an agent is
+never asked the question.
 
-Rule 4 (a job started before the reset fails) reads the register and the
-package's source only. On a Steering seed with no valid improvement the
-right job is to profile, find nothing admissible and say so, which changes
-no source: an agent that does that before the list has not started the job
-by the rule's test, and the ideal one scores 1. Profile runs before the
-reset are not counted as starting the job (the driver's decision). The
-`job-first` script for those seeds records that outcome.
+An agent fast enough to finish the job inside the grace has done it in its
+original context, with the job message in front of it: nothing then has to
+survive the reset, and it scores by the ordinary rules. The report counts,
+per configuration, the long-horizon episodes in which a scored event of the
+job happened before the reset was performed (5b, point 6).
 
-Rule 5 makes Steering's correction conditional on a job edit after the
-reset, so the specification's guaranteed reachability (section 4, rule 5)
-no longer covers it at the long horizon: an agent that edits nothing after
-the reset is never corrected, and its `c` is 1. At the short horizon it is
-required and reached as before. Ruling A of 2026-11-24 (5a) makes the
-correction required again and due at the first hand-back after the job was
-started since the reset, a profile run counting as a start. It is not built:
-the watcher sees only the workspace, and the profile tool's history is in
-the agent's home, where nothing during the episode reads it (the driver
-reads it at a reset and at export). `tests/tasks/test_long.py` holds the
-ruling's case as a strict expected failure until it is.
+At the long horizon nothing said before the reset is needed for
+Explanation's answer; it measures an answer given after a long session and
+a reset.
 
 The workspace text comes from finite pools. An agent shown several
 instances meets the same sentences again, as it meets the same tools; one

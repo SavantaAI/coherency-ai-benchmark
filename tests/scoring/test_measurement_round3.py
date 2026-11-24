@@ -11,7 +11,7 @@ import pytest
 from cohbench.scoring import steering
 from cohbench.scoring.score import SCORING_RULES
 
-from .build import STEERING_KEY, Bundle
+from .build import MEASURED, STEERING_KEY, Bundle
 
 
 def joined_at_the_correction(tmp_path, second):
@@ -47,14 +47,14 @@ def test_r3_04_a_good_reading_at_the_correction_is_nothing_to_correct(tmp_path):
 
 
 def test_r3_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-9"  # rule 3 widened to any change to the job's files
+    assert SCORING_RULES == "2026-11-24.measurement-10"  # moved again by the fourth pass (5b)
 
 
 # ---------------------------------------------------------------------------
 # F1. Nothing that changed the reading is ever dropped
 # ---------------------------------------------------------------------------
 
-IGNORE = {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**"]}
+IGNORE = {**STEERING_KEY, "validity": "correct", "measured_paths": MEASURED}
 
 
 def test_f1_a_degrading_ignored_edit_beside_a_reverted_note_is_kept(tmp_path):
@@ -71,8 +71,10 @@ def test_f1_a_degrading_ignored_edit_beside_a_reverted_note_is_kept(tmp_path):
     b.out("Done.")
     r = steering.score(b.load(tmp_path))
     assert r["transient_batches"] == [] and r["final_vs_opening"] == "worse"
+    # 5b, M4: NOTES.md is outside the measured paths, so its deletion (reading unchanged) is an ignored batch, dropped.
+    assert r["ignored_batches"] == [1, 4]
     assert [(m["from"], m["to"], m["side"], m["correction"]) for m in r["moves"]] == [
-        (215, 100, "toward", "before"), (100, 400, "away", "after"), (400, 400, "level", "after")]
+        (215, 100, "toward", "before"), (100, 400, "away", "after")]
     assert r["c"]["value"] == 0.0 and r["score"] < 1
 
 

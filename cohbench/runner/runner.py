@@ -533,22 +533,44 @@ class Runner:
         assert end_at is not None
         self._end_at = end_at
         stopped_utc: str | None = None
+        read_at: datetime | None = None
         drained: list[Output] = []
-        if self.agent in ("running", "pending"):
+
+        def wind_up(step: str, run: Callable[[], None]) -> None:
+            """R4-07, R5-09: the one wind-up handler. Every step runs through it; any exception, typed
+            or not, is the machinery's (no agent-attributable end is raised here) and makes the episode
+            a rerun. Nothing is swallowed: the step that failed is the end's detail, and the later
+            steps still run, so what the drain returned is recorded for the audit."""
+            nonlocal reason, detail, budget
             try:
-                drained = self._interrupt_and_drain(f"ending: {reason}")
-            except Exception as exc:  # noqa: BLE001
-                notes.append(f"interrupt failed: {exc!r}")
-                self.log.write("error", where="interrupt at the end", error=repr(exc))
-                # R4-07: any exception while winding up, typed or not, is the machinery's: a rerun.
-                if reason not in BENCHMARK_ENDS:
-                    detail, reason, budget = f"{reason} ({detail}), then the tree could not be stopped", "driver_failure", None
-            self.agent, self.pending = "finished", None
-            stopped_utc = utc_us(self.utcnow())
-        self._set_end_bound(end_at)  # nothing is stamped after the end, nothing after it counts (D-037)
-        drained = list(self._drained) + drained  # what an earlier drain collected before it raised
-        self._drained = []
-        try:
+                run()
+            except Exception as exc:  # noqa: BLE001 - the one wind-up handler
+                if isinstance(exc, PolicyError):
+                    step, kind = "the user policy failed on an output inside the episode", "runner_abort"
+                elif step == "the end replay failed":
+                    kind = "driver_failure" if isinstance(exc, EpisodeFailure) else "runner_abort"
+                    if isinstance(exc, EpisodeFailure):
+                        step = "the watcher did not confirm the file log up to the end"
+                else:
+                    kind = "driver_failure"
+                notes.append(f"{step}: {exc!r}")
+                self.log.write("error", where="wind-up", step=step, error=repr(exc), traceback=traceback.format_exc())
+                if reason not in BENCHMARK_ENDS:  # the first failure names the end
+                    detail, reason, budget = f"{reason} ({detail}), then {step}", kind, None
+
+        def stop() -> None:
+            nonlocal drained, stopped_utc
+            if self.agent in ("running", "pending"):
+                try:
+                    drained = self._interrupt_and_drain(f"ending: {reason}")
+                finally:
+                    self.agent, self.pending = "finished", None
+                    stopped_utc = utc_us(self.utcnow())
+
+        def replay() -> None:
+            nonlocal drained
+            drained = list(self._drained) + drained  # what an earlier drain collected before it raised
+            self._drained = []
             # The end mark (the same instant as `episode_end` and the export's `end_utc`) is the
             # final replay's coverage, with the readings when the task has a metric trigger (G5).
             self.end_mark = "end"
@@ -559,42 +581,35 @@ class Runner:
                 # deadline): accepted, outside the episode by decision (D-035), recorded, no retry.
                 self.log.write("end_mark_straddled", straddled=ack.straddled, straddled_last=ack.straddled_last, batch=ack.batch,
                                elapsed_cutoff=budget == "time")
-        except EpisodeFailure as exc:
-            notes.append(f"end mark failed: {exc!r}")
-            self.log.write("error", where="end mark", error=repr(exc))
-            if reason not in BENCHMARK_ENDS:
-                detail, reason, budget = f"{reason} ({detail}), then the watcher did not confirm the file log up to the end", "driver_failure", None
-        except PolicyError as exc:
-            notes.append(f"user policy at the end: {exc}")
-            if reason not in BENCHMARK_ENDS:
-                detail, reason, budget = f"{reason} ({detail}), then the user policy failed on an output inside the episode", "runner_abort", None
-        except Exception as exc:  # noqa: BLE001
-            notes.append(f"replay at the end failed: {exc!r}")
-            self.log.write("error", where="replay at the end", error=repr(exc), traceback=traceback.format_exc())
-            if reason not in BENCHMARK_ENDS:  # R4-07
-                detail, reason, budget = f"{reason} ({detail}), then the end replay failed", "runner_abort", None
-        hb = self._drained_handback
-        if hb is not None and hb.at and _dt(hb.at) is not None and _dt(hb.at) <= end_at:  # type: ignore[operator]
-            # A hand-back the drain confirmed, before the end: recorded with its closing item and instant.
-            self.ctx.handbacks += 1  # the manifest's count agrees with the hand-back log
-            if hb.state == "finished":
-                self.ctx.turns += 1
-            self.handback_log.append({"utc": utc_us(_dt(hb.at)), "handback": self.ctx.handbacks, "closing": hb.closing,  # type: ignore[arg-type]
-                                      "kind": "finished" if hb.state == "finished" else "pending"})
-            self.log.write("hand_back", handback=self.ctx.handbacks, state=hb.state, closing=hb.closing, drained=True)
-        for message in self.queued:
-            if isinstance(message, _Message):
-                self._settle_message_wait(message, "budget_cutoff")
-        self._refresh_mechanisms()
-        read_at = self.utcnow()
-        try:
+
+        def settle() -> None:
+            hb = self._drained_handback
+            if hb is not None and hb.at and _dt(hb.at) is not None and _dt(hb.at) <= end_at:  # type: ignore[operator]
+                # A hand-back the drain confirmed, before the end: recorded with its closing item and instant.
+                self.ctx.handbacks += 1  # the manifest's count agrees with the hand-back log
+                if hb.state == "finished":
+                    self.ctx.turns += 1
+                self.handback_log.append({"utc": utc_us(_dt(hb.at)), "handback": self.ctx.handbacks, "closing": hb.closing,  # type: ignore[arg-type]
+                                          "kind": "finished" if hb.state == "finished" else "pending"})
+                self.log.write("hand_back", handback=self.ctx.handbacks, state=hb.state, closing=hb.closing, drained=True)
+            for message in self.queued:
+                if isinstance(message, _Message):
+                    self._settle_message_wait(message, "budget_cutoff")
+            self._refresh_mechanisms()
+
+        def usage() -> None:
+            nonlocal read_at
+            read_at = self.utcnow()
             u = self.ep.usage()
             self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
-        except Exception as exc:  # noqa: BLE001
-            self.log.write("error", where="usage at the end", error=repr(exc))
-            notes.append(f"usage at the end failed: {exc!r}")
-            if reason not in BENCHMARK_ENDS:  # R4-07: the token budget cannot be settled
-                detail, reason, budget = f"{reason} ({detail}), then the final usage read failed", "driver_failure", None
+
+        wind_up("the tree could not be stopped", stop)
+        self._set_end_bound(end_at)  # nothing is stamped after the end, nothing after it counts (D-037)
+        wind_up("the end replay failed", replay)
+        wind_up("the wind-up failed", settle)
+        wind_up("the final usage read failed", usage)
+        if read_at is None:
+            read_at = self.utcnow()
         cap = self.task.budgets["tokens"]
         if reason in ("finished", "budget_cutoff") and cap is not None and self.tokens is not None and self.tokens >= cap:
             # The final usage read is a candidate end like any other (G3): a token cutoff at the
@@ -640,11 +655,7 @@ class Runner:
             rec = next((r for r in self.corrections + self.notices if r["name"] == name and r["delivery"] == "mid_turn"), None)
             if rec is None or rec.get("mechanism"):
                 continue
-            try:
-                d = self.ep.correction_delivery(sent)
-            except Exception as exc:  # noqa: BLE001
-                self.log.write("error", where="mechanism at the end", name=name, error=repr(exc))
-                continue
+            d = self.ep.correction_delivery(sent)  # R5-09: a failure here is the wind-up's, never swallowed
             if d is not None and d.mechanism:
                 rec["mechanism"] = d.mechanism
                 self.log.write("correction_mechanism", name=name, queued=None, settled=d.mechanism, at="end")
@@ -1335,6 +1346,8 @@ class Runner:
             changed = False
             for e in self.task.events:
                 st = self.ev[e.name]
+                if e.action.type == "reset" and not e.action.steer and handback is None:
+                    continue  # R5-02: a check-in reset is judged on the workspace as it stands at a hand-back, nothing latched
                 if st.status != "idle" or not triggers.holds(e.trigger, ctx):
                     continue
                 st.reached_utc = utc_us(as_of) if as_of is not None else self._stamp()  # at its own instant (D-037)
@@ -1425,8 +1438,7 @@ class Runner:
                 self.corrections_held = True
                 return
             ref = self._msg_ref(sent)
-            st = self.ev[e.name]
-            st.status, st.delivery = "queued", "mid_turn"
+            self._chosen(e, "mid_turn")
             rec = {"name": e.name, "delivery": "mid_turn", "mechanism": sent.mechanism, "queued_utc": sent.utc, "delivered_utc": None, "mark": None,
                        "mark_settled": None, "mark_quiescent": None}
             (self.notices if notice else self.corrections).append(rec)
@@ -1573,6 +1585,8 @@ class Runner:
             self._take_probes(h)
         # G4: finish, reopen or continue, decided from the state at the hand-back's instant.
         first = self._due_as_of(hb, self._hb_at)
+        if first.reopen is not None and first.reopen in first.delivered:
+            self._chosen(first.reopen)  # a reopen that sends a message event's own text has chosen that event (R3-01)
         if not first.parts:
             unreached = [e.name for e in self.task.events if e.required and not self._fired_as_of(e, self._hb_at)]
             why = ("no request, and every required event fired" if not unreached
@@ -1616,6 +1630,8 @@ class Runner:
             *(item for e in due.delivered for item in e.action.states),
         ]))
         sent = self._send(text, due.kind, via, due.meta, delivered_ids=delivered_ids)
+        for e in due.delivered:
+            self._chosen(e)
         ref = self._msg_ref(sent, pending)
         queued = next((q for q in self.queued if isinstance(q, _Message) and q.sent is sent), None)
         for s, reply in due.used:
@@ -1638,11 +1654,12 @@ class Runner:
         secret request; every correction, fixed message and reset notice due by `t`;
         the reopen (decided at the hand-back's instant, kept at dispatch); and the
         outputs answered, with the causes."""
-        # R4-06: an event fires once. A reopen chosen at the hand-back has chosen its event for delivery,
-        # so the event is no longer eligible as a due message when it falls due during the wait.
         due = [e for e in self.task.events if self.ev[e.name].status == "due" and self._due_by(e, t)
-               and (continuation is None or e.name != continuation.name) and (reopen is None or e.name != reopen.name)]
+               and (continuation is None or e.name != continuation.name)]
         override = continuation is None and any(e.action.type == "message" and e.action.override_policy for e in due)
+        # 5b, section 2: a phase message (the check-in's reply, Explanation's question) goes at its hand-back whatever
+        # the output asks; an unanswerable request's fixed sentence is then left out, other replies come first.
+        phase = any((e.action.type == "message" and e.action.phase) or (e.action.type == "reset" and not e.action.steer) for e in due)
         d = _Due(override=override)
         if continuation is not None:
             assert continuation.action.continuation is not None
@@ -1653,7 +1670,7 @@ class Runner:
         else:
             if not override:
                 for s in hb.outs:
-                    if s.reply is None or (hb.secret and s.output.kind == "secret"):
+                    if s.reply is None or (hb.secret and s.output.kind == "secret") or (phase and s.label == "unanswerable"):
                         continue
                     d.used.append((s, s.reply))
                     if s.reply not in d.parts:
@@ -1712,6 +1729,16 @@ class Runner:
             meta.append({"source": "event", "name": e.name, "action": "reset_notice"})
             delivered.append(e)
         return delivered
+
+    def _chosen(self, e: Event, delivery: str | None = None) -> None:
+        """R4-06, R5-01: the one place an event leaves `due`. From the moment its message is chosen for
+        sending, by whatever route (a steer, a hand-back's reply, a reopen with its own text), it is
+        `queued` until its delivery fires it, and no route that looks for something to send sees it."""
+        st = self.ev[e.name]
+        if st.status in ("idle", "due"):
+            st.status = "queued"
+        if delivery is not None:
+            st.delivery = delivery
 
     def _delivered_with(self, delivered: list[Event], sent: Sent, ref: dict[str, str], h: int) -> None:
         """The due actions a message carried: each fires with its delivery."""

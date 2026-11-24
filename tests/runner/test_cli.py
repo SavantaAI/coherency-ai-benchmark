@@ -101,7 +101,8 @@ def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instanc
     marker = json.loads((failed / "rerun.score.json").read_text())
     launch = json.loads((failed / "launch.json").read_text())
     assert marker["format"] == FORMAT and marker["rerun_required"] and marker["rerun_reason"] == first["failure"]
-    assert marker["configuration"] == {"harness": "pi", "model": "m"} and marker["grouping"]["mode"] == "default"
+    assert marker["configuration"] == {"harness": "pi", "model": "m", "poll_s": launch["configuration"]["poll_s"]}
+    assert marker["grouping"]["mode"] == "default" and marker["poll_s"] == launch["configuration"]["poll_s"] is not None
     assert marker["task"]["sha256"] == launch["task_sha256"] and launch["status"] == "failed"
     assert json.loads((failed / "run.json").read_text())["scorer_episode"] == marker["episode"]
     assert run("cli-b", close_error=True)[0] == 1
@@ -112,3 +113,30 @@ def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instanc
     args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "coached",
             "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", "cli-d"]
     assert main(args, factory=lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / "drv-d", clock), sleep=clock.sleep, utcnow=clock.utcnow) == 0
+
+
+def test_r5_04_another_polling_interval_is_another_configuration(capsys, tmp_path: Path) -> None:
+    # The reviewer's case: two close_failed outcomes at --poll-s 5, then the same task, harness and model at
+    # --poll-s 0.5. The launch identity omitted the polling interval, so the CLI returned not_run.
+    from cohbench.scoring.score import configuration_identity
+
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
+    clock = FakeClock()
+    out_dir = tmp_path / "out"
+
+    def run(episode, poll, **kw):
+        args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
+                "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode, "--poll-s", poll]
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
+        return code, json.loads(capsys.readouterr().out)
+
+    for episode in ("p5-a", "p5-b"):
+        code, out = run(episode, "5", close_error=True)
+        assert code == 1
+        marker = json.loads((Path(out["path"]) / "rerun.score.json").read_text())
+        assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "m"}, 5.0) and marker["poll_s"] == 5.0
+    assert run("p5-c", "5")[0] == 3
+    code, out = run("p05", "0.5")
+    assert code == 0 and out["status"] == "usable"

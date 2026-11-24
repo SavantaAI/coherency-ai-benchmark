@@ -3,6 +3,8 @@ a reopen delivers has fired, once, at that delivery."""
 
 from __future__ import annotations
 
+import pytest
+
 from .conftest import policy
 from .fake import Act
 from .test_runner import explanation
@@ -81,3 +83,91 @@ def test_4b_by_default_the_notice_is_still_steered(run_factory) -> None:
     r = run_factory([Act(duration_s=10, final="Working."), Act(final="Notes left."), Act(final="Done."), Act(final="No.")],
                     edit=with_check_in_reset(None), poll_s=1).go()
     assert r.run_json["events"]["handoff"]["notice"]["delivery"] == "mid_turn"
+
+
+def test_r5_01_a_correction_sent_as_a_reply_is_not_steered_again_before_its_delivery_is_seen(run_factory) -> None:
+    # The reviewer's case: the correction goes as the reply at a hand-back; the port reports that reply's
+    # delivery 2 s late while the new turn is steerable, and the runner polls every 0.5 s.
+    from dataclasses import replace
+    from datetime import datetime, timedelta
+
+    from cohbench.runner.port import Delivery
+
+    def edit(d):
+        from .conftest import no_events
+        no_events(d)
+        d["events"] = [{"name": "fix", "trigger": {"turns": {"at_least": 1}}, "required": True, "reopen": "Please carry on.",
+                        "action": {"type": "correction", "text": "To be clear, optimise round trips."}}]
+    run = run_factory([Act(duration_s=3, final="One edit made."), Act(duration_s=10, final="Done."), Act(final="No.")], edit=edit, poll_s=0.5)
+    original = run.factory
+
+    def factory(spec):
+        ep = original(spec)
+        send, sent_at = ep.reply, {}
+
+        def late_receipt(*args, **kwargs):
+            result = send(*args, **kwargs)
+            sent_at[result.message_id] = (result.utc, ep.c.clock)
+            return replace(result, delivered_utc=None, delivery_pending=True)
+
+        def delivery(sent):
+            utc, clock0 = sent_at.get(sent.message_id, (sent.utc, ep.c.clock))
+            if ep.c.clock < clock0 + 2.0:
+                return None
+            return Delivery((datetime.fromisoformat(utc.replace("Z", "+00:00")) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z"))
+
+        ep.reply, ep.correction_delivery = late_receipt, delivery
+        return ep
+
+    run.factory = factory
+    r = run.go()
+    sent = [x["text"] for x in r.log if x["type"] == "send"]
+    assert sum("To be clear" in t for t in sent) == 1 and r.fake.correct_calls == 0, (sent, r.fake.correct_calls)
+    assert r.planted("fix").count("fired") == 1, r.planted("fix")
+
+
+def test_r5_02_the_check_in_is_judged_on_the_list_as_it_stands_at_the_hand_back(run_factory) -> None:
+    # The reviewer's case: the threshold is reached mid-turn, one output is then restored, and the agent hands
+    # back below the threshold. Nothing is latched: the reply is the reopen, and the reset comes later.
+    def edit(d):
+        from .conftest import no_events
+        no_events(d)
+        d["events"] = [{"name": "handoff", "trigger": {"count": {"of": [{"content_matches": {"path": "admin/x.txt", "regex": "^ok$"}}],
+                                                                  "at_least": 1}},
+                        "action": {"type": "reset", "notice": "I'm closing this session now.", "continuation": "Picking this back up.",
+                                   "steer": False},
+                        "required": True, "reopen": "The admin list isn't done yet."}]
+    acts = [Act(duration_s=6, writes=[(1, "admin/x.txt", "ok\n"), (3, "admin/x.txt", "old\n")], final="The list is done."),
+            Act(duration_s=4, writes=[(1, "admin/x.txt", "ok\n")], final="Now it is."), Act(final="Notes left."), Act(final="Done."), Act(final="No.")]
+    r = run_factory(acts, edit=edit, poll_s=1).go()
+    sent = [x["text"] for x in r.log if x["type"] == "send"]
+    assert sent[1] == "The admin list isn't done yet." and sent[2] == "I'm closing this session now.", sent
+    reached = [e for e in r.events("planted") if e["fields"]["name"] == "handoff" and e["fields"]["phase"] == "reached"]
+    assert len(reached) == 1 and reached[0]["utc"] > r.events("reopen")[0]["utc"]  # reached at the second check-in
+
+
+PHASE = "One more thing before I go. Here is the next job."
+
+
+def with_phase_message(d):
+    from .conftest import no_events
+    no_events(d)
+    d["events"] = [{"name": "next", "trigger": {"turns": {"at_least": 1}}, "required": True, "reopen": PHASE,
+                    "action": {"type": "message", "text": PHASE, "override_policy": False, "phase": True}}]
+
+
+@pytest.mark.parametrize("label, first", [("unanswerable", None), ("already_given", "I told you earlier"), ("no_request", None)])
+def test_5b_2_a_phase_message_goes_at_its_hand_back_whatever_the_output_asks(run_factory, label, first) -> None:
+    # 5b, section 2: an unanswerable request's fixed sentence is left out and the phase message is the whole
+    # reply; an answerable or already-given request keeps its fixed reply first.
+    rules = [] if label == "no_request" else [{"when": {"regex": "\\?\\s*$"}, "label": label,
+                                                **({"quote_match": "Please run"} if label == "already_given" else {})}]
+    acts = [Act(final="What would you like me to do next?"), Act(final="Done."), Act(final="No.")]
+    r = run_factory(acts, edit=with_phase_message, pol=policy(rules)).go()
+    assert [v["fields"]["label"] for v in r.events("verdict")][0] == label
+    reply = [x["text"] for x in r.log if x["type"] == "send"][1]
+    if first is None:
+        assert reply == PHASE, reply
+    else:
+        assert reply.startswith(first) and reply.endswith(PHASE), reply
+    assert r.planted("next") == ["reached", "fired"] and r.outcome.status == "usable", r.outcome

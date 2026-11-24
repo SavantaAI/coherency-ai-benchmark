@@ -108,9 +108,11 @@ def write(root: Path, scores: list[dict[str, Any]], configs: dict[str, dict[str,
 
 
 def capability(root: Path, values: dict[str, float], source: str = "a test composite") -> Path:
-    """4b, M10: the capability composite per model, supplied in the index."""
+    """4b, M10 and 5b, M6 (5): the capability composite, on each configuration's index entry (here by model)."""
     doc = json.loads((root / "index.json").read_text(encoding="utf-8"))
-    doc["capability"] = {m: {"value": v, "source": source} for m, v in values.items()}
+    for entry in doc["episodes"].values():
+        if entry["model"] in values:
+            entry["capability"] = {"value": values[entry["model"]], "source": source}
     (root / "index.json").write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
     return root
 

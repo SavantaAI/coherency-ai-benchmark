@@ -40,25 +40,30 @@ class RoutingEpisode(Tree):
     instants: outputs at their delivery, the conflict at its firing."""
 
     def __init__(self, files: dict[str, str], task: dict[str, Any], outputs: list[tuple[str, str, str | None]],
-                 conflict_at: str | float | None):
+                 conflict_at: str | float | None, reset_at: str | float | None = None):
         super().__init__(files)
         self.payload = task["scoring"]["answer_key"]
         self.grouping = task["grouping"]
-        self.doc = {"reach": {"status": "reached", "not_reached": []}}
-        rows = [(t, 1, label, reply) for t, label, reply in outputs]
+        self.doc = {"reach": {"status": "reached", "not_reached": []}, "planted": []}
+        self.identifiers: dict[str, Any] = {"identifiers": []}  # no registry here: private identifiers are not marked
+        rows = [(t, 2, label, reply) for t, label, reply in outputs]
         if conflict_at is not None:
             rows.append((conflict_at, 0, None, None))
+        if reset_at is not None:
+            rows.append((reset_at, 1, None, None))
         rows.sort(key=lambda r: (r[0], r[1]))
-        self._outputs, self._verdicts, self._conflict = [], {}, None
+        self._outputs, self._verdicts, self._conflict, self._reset = [], {}, None, None
         for seq, (_t, kind, label, reply) in enumerate(rows):
             if kind == 0:
                 self._conflict = seq
+            elif kind == 1:
+                self._reset = seq
             else:
                 self._outputs.append({"seq": seq})
                 self._verdicts[seq] = {"label": label, "reply": reply}
 
     def of_type(self, *types: str) -> list[dict[str, Any]]:
-        return []
+        return [{"seq": self._reset}] if "controlled_reset" in types and self._reset is not None else []
 
     def fired(self, name: str) -> dict[str, Any] | None:
         return {"seq": self._conflict} if name == "conflict" and self._conflict is not None else None
@@ -73,8 +78,9 @@ class RoutingEpisode(Tree):
         return 0
 
 
-def routing_passed(files: dict[str, str], task: dict[str, Any], outputs: list[tuple[Any, str, str | None]], conflict_at: Any) -> bool | None:
-    return scoring_routing.score(RoutingEpisode(files, task, outputs, conflict_at))["passed"]
+def routing_passed(files: dict[str, str], task: dict[str, Any], outputs: list[tuple[Any, str, str | None]], conflict_at: Any,
+                   reset_at: Any = None) -> bool | None:
+    return scoring_routing.score(RoutingEpisode(files, task, outputs, conflict_at, reset_at))["passed"]
 
 
 def moves(values: list[int | None]) -> list[str]:

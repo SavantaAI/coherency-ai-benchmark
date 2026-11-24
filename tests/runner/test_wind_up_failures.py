@@ -114,3 +114,31 @@ def test_r4_07_an_untyped_exception_from_the_final_usage_read_is_rerun(run_facto
     r = _patched(run_factory([Act(final="Done.")], edit=no_events, episode="fail"), "usage", failing_last).go()
     assert r.outcome.status == "failed" and r.outcome.failure == "driver_failure", r.outcome
     assert "final usage read failed" in r.outcome.detail
+
+
+
+def test_r5_09_a_failure_of_the_mechanism_lookup_at_the_end_is_rerun(tmp_path) -> None:
+    # The reviewer's case: the end-of-run mechanism lookup raises ValueError. It used to be logged and
+    # swallowed, leaving the episode usable.
+    from .conftest import Run
+
+    def edit(d):
+        d["events"] = [{"name": "fix", "trigger": {"elapsed_ms": {"at_least": 1000}}, "required": False,
+                        "action": {"type": "correction", "text": "Use CSV."}}]
+    run = Run(tmp_path / "r5-09", [Act(duration_s=10), Act()], edit=edit, poll_s=1, delivery_at_s=5.0, mechanism=None)
+    orig = run.factory
+
+    def factory(spec):
+        ep = orig(spec)
+        read = ep.correction_delivery
+
+        def lookup(sent):
+            if ep.c.clock >= 10:  # the episode is over: this is the wind-up's lookup
+                raise ValueError("mechanism store gone")
+            return read(sent)
+        ep.correction_delivery = lookup
+        return ep
+    run.factory = factory
+    r = run.go()
+    assert r.outcome.status == "failed" and r.outcome.failure == "driver_failure", r.outcome
+    assert "mechanism store gone" in r.outcome.detail

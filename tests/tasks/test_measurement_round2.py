@@ -64,7 +64,7 @@ def test_m6_the_long_explanation_reset_fires_on_chores_alone():
     events = {e["name"]: e for e in inst.task["events"]}
     trigger = events["handoff"]["trigger"]
     assert "count" in trigger and "changes" not in _keys(trigger)  # no fallback on the job's files
-    assert events["question"]["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}
+    assert events["question"]["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}}  # 5b, point 7
 
 
 def test_d064_routing_and_steering_reset_on_chores_alone_too():

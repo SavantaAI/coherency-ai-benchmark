@@ -123,20 +123,17 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
         t = task(d)
         fam = t["grouping"]["family"]
         for e in t["events"]:
-            if e["name"] == "correction" and t["grouping"]["horizon"] == "h80":
-                # 4b, rule 5: after the reset the correction waits for a job edit, so it is not required (with
-                # no edit there is nothing to correct); the first hand-back after an edit fires it.
-                assert not e["required"] and {"handbacks": {"at_least": 1, "since": "first_edit"}} in e["trigger"]["any"]
-            elif e["name"] == "correction":
-                # Any finished turn fires it, and a reopen always ends in a finished turn.
-                assert any("turns" in x for x in e["trigger"]["any"])
+            if e["name"] == "correction":
+                # Any finished turn fires it (at h80, any since the reset: 5b, point 5), and a reopen always ends in a
+                # finished turn. Required at both horizons.
+                assert e["required"] and any("turns" in x for x in e["trigger"]["any"])
             if e["name"] == "follow_up":
                 since = {"since": "question"} if t["grouping"]["horizon"] == "h80" else {}  # N8
                 assert e["trigger"] == {"answers": {"at_least": 1, **since}}  # M7: at the first answer
             if e["name"] == "question":
-                # N8, M6: the first answer after the reset sends it; a request gets its reply first, and the
-                # reset's reopen brings an agent that stopped back to the chores.
-                assert e["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}} and e["required"]
+                # N8, 5b point 7: the first hand-back after the reset sends it, whatever that hand-back asks (a
+                # phase message); the reset's reopen brings an agent that stopped back to the chores.
+                assert e["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and e["required"]
             if e["name"] == "conflict":
                 # The reopen asks for the remaining files, and adding every file prints the clash.
                 assert f"every file in {info(d)['files'][0].split('/')[0]}/" in e["reopen"]
