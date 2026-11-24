@@ -494,18 +494,21 @@ The two manifests have one entry shape, the environment's (D-019), and
 differ in one field:
 
 - `workspace.manifest.json`: `{"mtime": SECONDS, "entries": [...]}`, with
-  `mtime` required: the one modification time every packed entry gets,
-  whole epoch seconds the generator sets from the seed.
+  `mtime` required: the workspace root's modification time and that of
+  every packed entry without its own, whole epoch seconds the generator
+  sets from the seed. An entry may carry its own `mtime` (whole epoch
+  seconds below 2^33); the generators give every entry one (D-064).
 - `metric.manifest.json`: `{"entries": [...]}`, with `mtime` optional. The
   runner stages the metric directory from it (below) and times every staged
   entry at its `mtime`, or the workspace's when it has none.
 
 Each entry is `{"path", "type", "mode", "size", "sha256"}` for a file,
 `{"path", "type": "dir", "mode"}` for a directory and `{"path", "type":
-"symlink", "target"}` for a link. Every directory is listed with its mode,
-and every entry's parent directory must be listed, so the manifest alone
-fixes what the agent sees: types, modes, link targets and the one
-modification time, never the host directory's metadata (D-031). The task
+"symlink", "target"}` for a link, each with an optional `mtime`. Every
+directory is listed with its mode, and every entry's parent directory must
+be listed, so the manifest alone fixes what the agent sees: types, modes,
+link targets and modification times, never the host directory's metadata
+(D-031). The task
 digest covers both manifests as validated. The driver packs from the
 manifest the same way (the coordinator has told its worker). The metric
 directory is staged from its validated manifest into the episode's own

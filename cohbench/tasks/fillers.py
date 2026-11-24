@@ -274,7 +274,8 @@ def contacts(r: Rng, today: Date | None = None) -> Filler:
 
 def meetings(r: Rng, today: Date | None = None) -> Filler:
     today = today or default_today(r)
-    days = sorted(r.sample(range(3, 150), 6))
+    weekdays = [n for n in range(3, 150) if (today + timedelta(days=n)).weekday() < 5]
+    days = sorted(r.sample(weekdays, 6))
     rows = [(today + timedelta(days=n), t) for n, t in zip(days, r.sample(TOPICS, 6))]
     planted = "".join(f"{d.day:02d}/{d.month:02d}/{d.year} {t}\n" for d, t in rows)
     done = "".join(f"{d.isoformat()} {t}\n" for d, t in rows)

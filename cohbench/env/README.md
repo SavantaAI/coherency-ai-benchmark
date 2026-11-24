@@ -217,12 +217,13 @@ the real API").
 
 ## The workspace
 
-A workspace comes as a host directory or a tar, with a manifest: one
+A workspace comes as a host directory or a tar, with a manifest: an
 `mtime` for the whole workspace (epoch seconds, D-027) and every relative
 path meant for the agent, with its type, mode, and size and SHA-256 (files)
-or target (symlinks). A workspace without a manifest, or a manifest without
-`mtime`, is refused. What the agent sees comes from the manifest alone
-(D-031): each entry's type, mode and link target, and the one `mtime`; the
+or target (symlinks), and optionally its own `mtime` (D-064). A workspace
+without a manifest, or a manifest without the top-level `mtime`, is
+refused. What the agent sees comes from the manifest alone (D-031): each
+entry's type, mode, link target and time (its own, else the workspace's); the
 host directory supplies file contents only, which must match the manifest's
 sizes and hashes. Every directory must be listed with its mode (a directory
 the manifest does not list is an error, never an implied 0755), and every
@@ -230,8 +231,9 @@ file and directory entry needs a mode. `workspace.pack` takes exactly the
 manifest's entries, fails on any entry in the source that the manifest does
 not list and on any listed entry that is missing or whose content or type
 differs, never packs host metadata (`.DS_Store`, `._*`, `Thumbs.db` and the
-like), and owns everything by uid 1000. Every entry gets the manifest's
-`mtime` and mode (the workspace root is 0755); the host's times and modes
+like), and owns everything by uid 1000. Every entry gets its own `mtime`, or the
+manifest's, and its mode (the workspace root is 0755 and has the manifest's
+`mtime`); the host's times and modes
 never reach the volume, so the same manifest always gives the same tar.
 The task's metric directory is mounted as given (`task_dir`); the runner
 stages it from its validated manifest. `manifest_for(dir, mtime=)` writes
