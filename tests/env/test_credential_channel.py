@@ -141,7 +141,8 @@ def test_no_core_dump_and_a_writable_proof_log(monkeypatch, tmp_path, recorded):
     dk.start_topology("codex", "gw", key, log, [], provider="chatgpt")
     (create,) = [a for a in calls if a[0] == "create"]
     assert "--ulimit" in create and create[create.index("--ulimit") + 1] == "core=0"
-    assert stat.S_IMODE(os.stat(log).st_mode) == 0o777
+    # Writable by the gateway's user with the narrowest mode (round neon, m4).
+    assert stat.S_IMODE(os.stat(log).st_mode) == site_mod.HOST_DIR_MODE == 0o1733
     assert '"--ulimit", "core=0"' in inspect.getsource(site_mod.start_site)
     assert "no_core_dumps()" in inspect.getsource(gm.serve)
 
