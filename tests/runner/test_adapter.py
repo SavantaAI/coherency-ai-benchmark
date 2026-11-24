@@ -540,3 +540,21 @@ def test_an_unsent_continuation_then_a_cutoff_exports(ad, tmp_path: Path) -> Non
     ep.runner_events[0]["continuation"] = "launched"
     with pytest.raises(ExportRejected, match="continuation is unsent, the driver's launched"):
         a.export(tmp_path / "y", h)
+
+
+def test_a_question_that_does_not_block_is_a_message_beside_a_blocking_request(ad) -> None:
+    """Round 4, R4-04: the driver gives it the message kind, so the runner
+    never holds it among the requests waiting for a reply when a real
+    blocking request shares the hand-back; its text is rendered as the view
+    renders the question."""
+    a, ep = ad
+    a.start("Hello.")
+    q = Question("Fast or slow?", ["fast", "slow"], "t1", "item-q", "req-q", ["q1"],
+                 raw={"questions": [{"id": "q1", "question": "Fast or slow?", "options": [{"label": "Fast", "value": "fast"}, {"label": "Slow", "value": "slow"}]}]})
+    async_raw = {"type": "user_input_request", "requestId": "req-a", "questions": [{"id": "a1", "question": "Which job should I keep?", "options": []}]}
+    ep.turn = DTurn("question", question=q, outputs=[
+        {"kind": "message", "text": "Which job should I keep?", "item_id": "item-a", "run_id": "r1", "delivered_utc": "x", "raw": async_raw},
+        {"kind": "question", "text": "Fast or slow?", "item_id": "item-q", "run_id": "r1", "delivered_utc": "y"}])
+    t = a.wait(2.0)
+    assert [(o.kind, o.item_id) for o in t.outputs] == [("message", "item-a"), ("question", "item-q")] and t.pending.item_id == "item-q"
+    assert t.outputs[0].text.startswith("Which job should I keep?")

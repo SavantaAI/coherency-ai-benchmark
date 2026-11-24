@@ -34,6 +34,7 @@ from typing import Any
 from . import format as F
 from .adapters.base import NativeSession, Profile, ToolArgs
 from .closing import closing_item
+from .launch import started_on_its_own
 from .io import Trajectory
 from .t3 import Thread, tool_text
 
@@ -499,11 +500,11 @@ class _Builder:
             um = user_items.get(run.get("userMessageId")) or next((i for i in items if i["type"] == "user_message"), None)
             fresh = bool(run.get("freshContext") or (um or {}).get("freshContext"))
             boundary = agent == 0 and (n == 0 and (first_source or new_source) or (n > 0 and fresh))
-            if agent == 0 and n > 0 and not boundary and um is None and (messages.get(run.get("userMessageId")) or {}).get("createdBy") not in (None, "user"):
-                # A run the harness or the driver started with no user message
-                # (T3's wake on a background command's end): the benchmark does
-                # not model it, and the runner makes such an episode unusable
-                # (round 3, B-4). Recorded here for audit only.
+            if agent == 0 and n > 0 and started_on_its_own(run, messages):
+                # A run T3 started on its own (its wake on a background
+                # command's end), by the driver's launch test (round 4): the
+                # benchmark does not model it, and the runner makes such an
+                # episode unusable (round 3, B-4). Recorded here for audit only.
                 msg = messages.get(run.get("userMessageId")) or {}
                 self.m.setdefault("wakes", []).append({"agent": agent, "run": run["id"], "message": run.get("userMessageId"), "created_by": msg.get("createdBy"),
                                                        "source": msg.get("creationSource"), "text": msg.get("text")})

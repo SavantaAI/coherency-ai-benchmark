@@ -1603,7 +1603,20 @@ def test_a_question_that_does_not_block_never_makes_a_question_hand_back():
     ep = _episode({"t": proj("completed", [q, final], async_req)})
     res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
     assert res.state == "finished" and res.question is None and res.final_item_id == "a-final" and res.requests == []
-    assert [(o["kind"], o["item_id"], o["actionable"]) for o in res.outputs if o["kind"] == "question"] == [("question", "item-q", False)]
+    # Round 4: the same kind as a message-tool output.
+    assert [(o["kind"], o["item_id"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "item-q")]
+
+
+@pytest.mark.parametrize("request_status, item_status", [("cancelled", "cancelled"), ("pending", "waiting"), ("resolved", "completed")])
+def test_a_question_that_does_not_block_is_reported_whatever_became_of_its_request(request_status, item_status):
+    """Round 4, R4-03: shown when it was asked, so reported as a message
+    even when an interrupt cancelled its request before the runner polled."""
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2, "status": item_status}
+    req = [{"id": "req-1", "kind": "user_input", "status": request_status, "responseCapability": {"type": "message"}}]
+    ep = _episode({"t": proj("completed", [q, final], req)})
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert [(o["kind"], o["text"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "Which color?")] and res.requests == []
 
 def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
     """A2-B5: the flag is read from the record before any body; a stored body

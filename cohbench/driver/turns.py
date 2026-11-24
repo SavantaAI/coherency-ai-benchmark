@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from cohbench.trajectory.closing import TOOL_TYPES, closing_item
+from cohbench.trajectory.launch import started_on_its_own
 
 # The gateway's credential records: one definition (round 4, A-6).
 from .gateway_log import refused as credential_refused
@@ -101,17 +102,16 @@ def _answered_by_message(req: dict[str, Any] | None) -> bool:
 
 
 def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Pending questions that do not block the agent: T3 answers them with a
-    message (the request's `responseCapability` is `message`; Codex's
-    `request_user_input_async`, which returns at once). The agent works on,
-    so such a question is a mid-run output, never a hand-back by itself. T3
-    keeps the request pending after the run ended (observed on 2026-11-23);
-    the runner answers it at the next hand-back, and T3's answer message
-    starts the next run."""
+    """Questions that do not block the agent: T3 answers them with a message
+    (the request's `responseCapability` is `message`; Codex's
+    `request_user_input_async`, which returns at once). Such a question is a
+    message the agent sent the user (round 3, B-3): it was shown when it was
+    asked, so it is one whatever became of its request since (pending,
+    cancelled by an interrupt or a reset, anything; round 4)."""
     items = proj.get("turnItems", []) if items is None else items
-    pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
-    return [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting"
-            and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and _answered_by_message(pending.get(i.get("requestId")))]
+    reqs = {r["id"]: r for r in proj.get("runtimeRequests", [])}
+    return [i for i in items if i["type"] == "user_input_request"
+            and (reqs.get(i.get("requestId")) or {}).get("kind") == "user_input" and _answered_by_message(reqs.get(i.get("requestId")))]
 
 
 def question_of(item: dict[str, Any], thread_id: str) -> Question:
@@ -192,15 +192,10 @@ def final_item(proj: dict[str, Any], run_id: str) -> dict[str, Any] | None:
 
 
 def unmodelled_launch(proj: dict[str, Any], run: dict[str, Any], sent_message_ids: set[str]) -> bool:
-    """A run launched by neither one of `sent_message_ids` (the messages the
-    driver sent) nor a delegated child's completion: T3 started it on its own
-    (its wake when a background command ends). Decided by what launched the
-    run, whatever items the run holds since (round 3, B-4)."""
-    mid = run.get("userMessageId")
-    if mid in sent_message_ids:
-        return False
-    msg = next((m for m in proj.get("messages", []) if m["id"] == mid), None) if mid else None
-    return not (msg is not None and msg.get("delegatedCompletion"))
+    """A run T3 started on its own (its wake when a background command
+    ends), by the one launch test the normaliser also uses
+    (`cohbench.trajectory.launch`; round 3, B-4, and round 4)."""
+    return started_on_its_own(run, {m["id"]: m for m in proj.get("messages", []) if m.get("id")}, sent_message_ids)
 
 
 def final_message(proj: dict[str, Any], run_id: str) -> str | None:
@@ -297,9 +292,9 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     * `requests`: every pending question or secret request that blocks the
       agent and whose own run has not ended, in delivery order (start time,
       then ordinal), each as (kind, thread, Question or SecretRequest);
-    * `non_blocking`: every pending question T3 answers with a message
-      (`non_blocking_questions`), whatever its run's status, as (thread,
-      Question): neither busy nor a hand-back;
+    * `non_blocking`: every question T3 answers with a message
+      (`non_blocking_questions`), whatever its run's or its request's
+      status, as (thread, Question): neither busy nor a hand-back;
     * `live`: runs not terminal and not queued, as (thread, run, status);
     * `queued`: runs T3 queued and has not started, as (thread, run);
     * `continuations`: delegated completions T3 reserved and has not

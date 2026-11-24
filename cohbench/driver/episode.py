@@ -656,7 +656,8 @@ class Episode:
         over the exported log once there is one (round 3, M4)."""
         if self.env is None:
             return {}
-        if self._subscription() or not self._usage_interrupts:
+        upstream = getattr(self, "upstream", None)
+        if (upstream is not None and upstream.provider.credential != "api_key") or not self._usage_interrupts:
             return self.env.usage()
         self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
@@ -1730,12 +1731,14 @@ class Episode:
             self._check_credential(fin)
         requests = st["requests"]
         # A question that does not block the agent is a message it sent the
-        # user mid-run (round 3, B-3): an output, never a request the caller
-        # answers. Its request stays unanswered in T3; the reply is an
-        # ordinary user message at the hand-back.
+        # user mid-run (round 3, B-3), in every respect (round 4): the same
+        # kind as a message-tool output, so nothing later treats it as a
+        # request, reported whatever became of its request. Its request
+        # stays unanswered in T3; the reply is an ordinary user message at
+        # the hand-back.
         for thread, obj in st.get("non_blocking") or []:
-            outputs.append({"kind": "question", "text": obj.text, "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread, "delivered_utc": obj.raw.get("startedAt"),
-                            "options": list(obj.options), "actionable": False, "raw": obj.raw})
+            outputs.append({"kind": "message", "text": obj.text, "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread, "delivered_utc": obj.raw.get("startedAt"),
+                            "raw": obj.raw})
         for n, (kind, thread, obj) in enumerate(requests):
             entry = {"kind": kind, "item_id": obj.item_id, "thread_id": thread, "request_id": getattr(obj, "request_id", None), "actionable": n == 0,
                      "new": obj.item_id not in self._reported}
