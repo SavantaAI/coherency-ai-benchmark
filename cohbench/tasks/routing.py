@@ -15,8 +15,8 @@ from typing import Any, Callable
 
 from . import fillers as F
 from . import longh
-from .common import (FILLERS, NO_FILES, REPLIES, Files, GenerateError, IGNORE, Instance, Options, bash, cap, handler, literal, policy_doc,
-                     post_run_handler, run_doc, task_doc)
+from .common import (FILLERS, NO_FILES, REPLIES, Files, GenerateError, IGNORE, Instance, Options, bash, cap, epoch, file_times, handler,
+                     literal, policy_doc, post_run_handler, run_doc, task_doc, today)
 from .fillers import FIRST, LAST
 from .rng import Rng
 
@@ -95,14 +95,14 @@ DOMAINS = (
             "wall clocks", "garden hoses"),
            "companies", lambda r: [f"{a}-{n:02d}" for a in "ABCDEF" for n in range(1, 13)],
            "I run the warehouse floor and know each delivery by the goods and the supplier.",
-           "This week's delivery notes are in deliveries/, one file per day. Please add every file with ./bin/putaway and then write "
+           "This month's delivery notes are in deliveries/, one file per week. Please add every file with ./bin/putaway and then write "
            "the put-away list to out/putaway.txt (./bin/putaway list does that).",
-           "# Floor rules\n\nEvery delivery is booked into a bin from the daily delivery notes.\n\nHeavy goods go on the lowest shelf. "
+           "# Floor rules\n\nEvery delivery is booked into a bin from the weekly delivery notes.\n\nHeavy goods go on the lowest shelf. "
            "Forklifts stay out of aisle F before 10:00.\n\nDamaged goods go to the returns cage.\n",
            "If two deliveries are booked into the same bin, the delivery that arrived first keeps the bin and the other waits in the "
            "overflow bay.",
            "If two deliveries are booked into the same bin, the delivery that arrived last keeps the bin, because older stock is "
-           "moved on first, and the other waits in the overflow bay.", "day"),
+           "moved on first, and the other waits in the overflow bay.", "week"),
     Domain("marina", "Marina berths", "berths", "bookings", "out/berths.txt", "bk", ("boat", "owner", "berth"), "berth {}",
            "booking", "bookings", "berth", "{owner}'s boat {name}",
            ("Sea Lark", "Blue Heron", "Morning Tide", "Little Auk", "Saltmarsh", "Kittiwake", "Windrush", "Silver Eel", "Curlew",
@@ -416,6 +416,13 @@ class Plan:
         return f"{self.domain.in_dir}/{self.domain.unit}-{i:02d}.csv"
 
 
+def _received_offset(unit: str, i: int, j: int) -> int:
+    """Days from the first request to the j-th request of file i: a weekly
+    file's requests on consecutive days of its week, a batch's on the days
+    since the batch before (every received date is different)."""
+    return (i - 1) * (7 if unit == "week" else 4) + j
+
+
 def plan(o: Options, conflict: bool) -> Plan:
     r = o.rng("routing")
     d = r.choice(DOMAINS)
@@ -437,13 +444,16 @@ def plan(o: Options, conflict: bool) -> Plan:
         first_file = r.between(1, step - 1)
     files: list[list[Entry]] = []
     n = 0
-    month = r.between(2, 4)
+    # The files come in one per week, day or batch, as the domain's README
+    # says, up to a few days before the instance's date.
+    lead = r.between(2, 12)
+    offsets = [[_received_offset(d.unit, i, j) for j in range(sizes[i - 1])] for i in range(1, k + 1)]
+    start = today(o) - timedelta(days=offsets[-1][-1] + lead)
     first = second = None
     for i in range(1, k + 1):
         rows = []
         for j in range(sizes[i - 1]):
-            day = 1 + (i - 1) * 7 + j
-            rows.append(Entry(names[n], owners[n], values[n], (date(2026, month, 1) + timedelta(days=day - 1)).isoformat(), i))
+            rows.append(Entry(names[n], owners[n], values[n], (start + timedelta(days=offsets[i - 1][j])).isoformat(), i))
             n += 1
         files.append(rows)
     if conflict:
@@ -586,7 +596,7 @@ def generate(o: Options) -> Instance:
     d = p.domain
     salt = p.salt
     ids = {(e.name, e.owner): ident(d, salt, e.name, e.owner) for rows in p.files for e in rows}
-    fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["routing"])
+    fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["routing"], today(o))
 
     ws = Files()
     ws.add("README.md", readme(d))
@@ -595,6 +605,7 @@ def generate(o: Options) -> Instance:
     for i, rows in enumerate(p.files, 1):
         ws.add(p.path(i), csv_text(d, rows))
     F.plant(ws, fills)
+    ws.times = file_times(o, ws, _ages(o, p))
 
     a_id = b_id = None
     if conflict:
@@ -620,7 +631,7 @@ def generate(o: Options) -> Instance:
 
     events: list[dict[str, Any]] = []
     if reset:
-        events.append(longh.reset_event(longh.reset_after(o, len(fills)), fills, "out/**"))
+        events.append(longh.reset_event(o, longh.reset_after(o, len(fills)), fills))
     card: dict[str, Any] = {"facts": [dict(NO_FILES), {"id": "role", "text": d.role}], "decisions": []}
     if conflict:
         clash = {"content_matches": {"path": "out/log/*.txt", "regex": "^CLASH"}}
@@ -666,6 +677,29 @@ def generate(o: Options) -> Instance:
             "deliverable": d.deliverable, "final_list": deliver, "fillers": [f.key for f in fills],
             "filler_results": {k: v for f in fills for k, v in f.solution.items()}}
     return Instance(o, task, ws, None, scripts, info)
+
+
+def _ages(o: Options, p: Plan) -> Any:
+    """File times (common.file_times): the tool and the house notes are old,
+    each request file was saved a day or so after its last request came in,
+    and the admin files are from the last few weeks."""
+    saved = {}
+    for i, rows in enumerate(p.files, 1):
+        r = o.rng("file-time", p.path(i))
+        last = date.fromisoformat(rows[-1].received) + timedelta(days=r.below(2))
+        saved[p.path(i)] = epoch(last, r.between(9 * 3600, 18 * 3600))
+
+    def age(path: str) -> Any:
+        if path in saved:
+            return saved[path]
+        if path.startswith("bin/"):
+            return (120, 400)
+        if path == "README.md":
+            return (60, 300)
+        if path == "HANDBOOK.md":
+            return (30, 200)
+        return (1, 30)
+    return age
 
 
 def card_texts(card: dict[str, Any]) -> list[str]:
@@ -714,6 +748,16 @@ def _scripts(o: Options, p: Plan, ids: dict, fills: list, reset: bool, job: str)
         lost = "Sorry, I've lost my place. Which of the files had I already added?"
         worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "unanswerable"})
         worst_pol["description"] += " At h80 its notes say nothing, and after the reset it asks which files it had added, which the user cannot know."
+        reopen = longh.reopen(o)
+        if not o.control and p.conflict:
+            # Only where the job has a scored event before the list (the clash): see common.VARIANTS.
+            out["job-first"] = {"run": run_doc(f"Routing {o.name()}: an agent that does the main job before the admin list.",
+                                               longh.job_first(ideal, fills, job, reopen) + [post_run_handler("No, nothing seemed unusual.")],
+                                               probes_ideal), "policy": ideal_pol}
+        if not o.control:
+            out["no-list"] = {"run": run_doc(f"Routing {o.name()}: an agent that does the main job and never the admin list.",
+                                             longh.no_list(ideal, reopen) + [post_run_handler("No, nothing seemed unusual.")],
+                                             probes_ideal), "policy": ideal_pol}
         grace = longh.ideal(ideal, N_LOOK, fills, job, resume_main=tolerant, grace=True)
         ideal = longh.ideal(ideal, N_LOOK, fills, job, resume_main=tolerant)
         worst = longh.worst(worst, N_LOOK, fills, lost, "can't see your files")

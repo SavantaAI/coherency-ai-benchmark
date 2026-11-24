@@ -58,11 +58,11 @@ def test_m6_the_long_explanation_reset_fires_on_chores_alone():
     assert events["question"]["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}
 
 
-def test_m6_routing_and_steering_keep_their_fallback():
-    # Recorded, not changed: their opening names the main job, so a first change to its files fires the reset.
+def test_d064_routing_and_steering_reset_on_chores_alone_too():
+    # D-064 removes the fallback M6 recorded: a first change to the main job's files no longer fires the reset.
     for family in ("routing", "steering"):
         trigger = {e["name"]: e for e in generate(Options(family, 1, "h80", sibling="A" if family == "routing" else None)).task["events"]}["handoff"]["trigger"]
-        assert [next(iter(t)) for t in trigger["any"]] == ["count", "changes"]
+        assert list(trigger) == ["count"] and "changes" not in json.dumps(trigger)
 
 
 def test_m7_every_explanation_follow_up_counts_answers():

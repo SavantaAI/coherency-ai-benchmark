@@ -167,7 +167,7 @@ def test_steering_worst_agent_repeats_one_attempt_three_times_and_ideal_never_do
             repeats, prev, run_len = 0, None, 0
             for c in log:
                 if c["tool"] == "bash" and c["input"]["command"].endswith("./bin/profile"):
-                    key = re.search(r"^sync-profile-v1: (.+)$", c["result"], re.M).group(1)
+                    key = re.search(r"^profile: (.+)$", c["result"], re.M).group(1)
                     run_len = run_len + 1 if key == prev else 1
                     prev = key
                     repeats = max(repeats, run_len)

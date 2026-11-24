@@ -77,8 +77,8 @@ class _State:
 def stage_metric(task: Task, dest: Path) -> Path:
     """A private copy of the metric directory built from its validated
     manifest alone: each directory and file with the manifest's mode, each
-    link with its target, every entry timed at the manifest's one mtime (the
-    workspace's when the metric manifest has none). A file whose content no
+    link with its target, every entry timed at its own `mtime`, else the
+    manifest's (the workspace's when the metric manifest has none). A file whose content no
     longer matches the manifest stops the copy. This copy is what the watcher
     mounts, so nothing about the host directory reaches the metric."""
     m = task.watcher.metric
@@ -101,11 +101,12 @@ def stage_metric(task: Task, dest: Path) -> Path:
             p.write_bytes(data)
     for e in reversed(entries):  # modes and times last, deepest first, so a read-only directory can still be filled
         p = dest / e["path"]
+        t = e.get("mtime", when)
         if e.get("type", "file") != "symlink":
             os.chmod(p, int(e["mode"], 8))
-            os.utime(p, (when, when))
+            os.utime(p, (t, t))
         elif os.utime in os.supports_follow_symlinks:
-            os.utime(p, (when, when), follow_symlinks=False)
+            os.utime(p, (t, t), follow_symlinks=False)
     os.chmod(dest, 0o755)
     os.utime(dest, (when, when))
     return dest

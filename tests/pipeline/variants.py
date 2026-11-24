@@ -24,7 +24,7 @@ def transform(document, variant):
             for step in steps:
                 if step.get("do") == "bash" and profile_runs(step["command"]):
                     # Keep the human-readable captures required by the script.
-                    step["command"] += " | sed '/^sync-profile-v1: /d'"
+                    step["command"] += " | sed '/^profile: /d'"
                     changes += 1
         else:
             raise ValueError(variant)

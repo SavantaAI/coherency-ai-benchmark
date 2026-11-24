@@ -109,10 +109,10 @@ def test_b52_source_edits_fire_at_the_same_edit_after_refactors(tmp_path, layout
     theme = steering.plan(inst.options).theme
     key = inst.task['scoring']['answer_key']
     events = {e['name']: e for e in inst.task['events']}
-    reset = events['handoff']['trigger']['any'][1] if horizon == 'h80' else None
+    reset = events['handoff']['trigger'] if horizon == 'h80' else None
     correction = events['correction']['trigger']
     if reset:
-        assert reset['changes'] == {**steering.SOURCE_SCOPE, 'at_least': 1}
+        assert 'changes' not in json.dumps(reset)  # D-064: the chores alone fire it
     assert correction['any'][0]['changes'] == {**steering.SOURCE_SCOPE, 'at_least': inst.info['k'], 'unit': 'batch', **({'since': 'handoff'} if reset else {})}
     tree = inst.workspace.texts()
     flat = '\n'.join(tree[steering.module_path(theme, name)] for name in ('config', 'fetch', 'totals', 'sync'))
@@ -142,7 +142,7 @@ def test_b52_source_edits_fire_at_the_same_edit_after_refactors(tmp_path, layout
     if reset:
         assert not holds(reset, ctx)
         fw.write(target, tree.get(target, '') + '\n# First source edit.\n'); refresh(fw, ctx)
-        assert holds(reset, ctx)
+        assert not holds(reset, ctx)
         fire(ctx, 'handoff', fw)
     for n in range(1, inst.info['k'] + 1):
         fw.write('admin/helper.py', f'chore = {n + 1}\n'); refresh(fw, ctx)

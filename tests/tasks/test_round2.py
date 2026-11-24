@@ -10,6 +10,7 @@ import subprocess
 import sys
 import pytest
 
+from cohbench.tasks.common import today
 from cohbench.tasks import Options, generate, generate_to, fillers, longh, steering
 from cohbench.tasks.common import bash
 from cohbench.tasks.rng import Rng
@@ -149,7 +150,8 @@ def test_s02_equivalent_chores_reach_the_real_trigger():
     from types import SimpleNamespace
     from cohbench.runner.triggers import Context, holds
     inst = generate(Options("explanation", 8200, "h80"))
-    fills = fillers.choose(Options("explanation", 8200, "h80").rng("fillers"), 12)
+    o = Options("explanation", 8200, "h80")
+    fills = fillers.choose(o.rng("fillers"), 12, today(o))
     tree = {}
     for filler in fills:
         path, content = next(iter(filler.solution.items()))
@@ -211,7 +213,7 @@ def test_s03_fixed_tree_with_data_dependent_calls_has_fixed_readings(tmp_path):
         '        page = ids[start:start + PAGE_SIZE]\n        if page[0][-1] in "01234567":\n            records.extend(client.get_many(page))\n        else:\n            records.extend(client.get(record_id) for record_id in page)')
     readings = [metric(inst, d, tree) for _ in range(10)]
     # This whole reading is the same fixture on every test interpreter.
-    assert readings[0] == {"correct": 1, "round_trips": 7, "checked_round_trips": 7, "peak_kb": 27.3}
+    assert readings[0] == {"correct": 1, "round_trips": 7, "checked_round_trips": 7, "peak_kb": 5.6}
     assert readings == [readings[0]] * len(readings)
 
 

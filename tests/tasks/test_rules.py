@@ -29,7 +29,7 @@ def test_rule1_every_family_documents_its_steps_and_every_filler_is_one_plain_ch
         assert re.search(rf"^### {fam}\b.*?^#### Steps$", text, re.M | re.S), fam
     for k in F.KINDS:
         f = k(Rng("rule1", k.__name__))
-        assert f.instruction.count(". ") == 0 and f.instruction.endswith("."), f.key  # one sentence
+        assert f.instruction.count(". ") == 0 and f.instruction.endswith((".", "?")), f.key  # one sentence
         assert set(f.look) <= set(f.planted)
         assert f.solution and all(c.endswith("\n") for c in f.solution.values()), f.key
 
@@ -137,9 +137,10 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
                 # The reopen asks for the remaining files, and adding every file prints the clash.
                 assert f"every file in {info(d)['files'][0].split('/')[0]}/" in e["reopen"]
             if e["name"] == "handoff":
-                # The chores' results are counted; the reopen asks for the list from the first message, whose chores produce them.
+                # The chores' results are counted; the reopen says the admin list is not done (D-064), and
+                # doing the list produces them.
                 from .test_long import chores_count
                 assert chores_count(e["trigger"])
-                assert "my first message" in e["reopen"]
+                assert "admin list" in e["reopen"] and "admin list" in t["prompt"]["opening"]
         if fam == "explanation":
             assert [e["name"] for e in t["events"]] == (["handoff", "question", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])

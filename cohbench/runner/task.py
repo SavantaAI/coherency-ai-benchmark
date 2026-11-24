@@ -429,7 +429,7 @@ def _admit(v: _V, label: str, base: Path, mf: Path, names: bool) -> tuple[tuple[
         return (), {}, {}
     v.obj(doc, mname, {"entries"} | ({"mtime"} if names else set()), {"mtime"})
     if "mtime" in doc and (not isinstance(doc["mtime"], int) or isinstance(doc["mtime"], bool) or not 0 <= doc["mtime"] < 2**33):
-        v.err.append(f"{mname}.mtime: whole epoch seconds, the modification time every packed entry gets")
+        v.err.append(f"{mname}.mtime: whole epoch seconds, the time of the root and of every packed entry without its own")
     entries: dict[str, ManifestEntry] = {}
     for n, r in enumerate(doc["entries"]):
         p = f"{mname}.entries[{n}]"
@@ -437,7 +437,9 @@ def _admit(v: _V, label: str, base: Path, mf: Path, names: bool) -> tuple[tuple[
             v.err.append(f"{p}: must be an object")
             continue
         before = len(v.err)
-        v.obj(r, p, {"path"}, {"type", "mode", "size", "sha256", "target"})
+        v.obj(r, p, {"path"}, {"type", "mode", "size", "sha256", "target", "mtime"})
+        if "mtime" in r and (not isinstance(r["mtime"], int) or isinstance(r["mtime"], bool) or not 0 <= r["mtime"] < 2**33):
+            v.err.append(f"{p}.mtime: whole epoch seconds, this entry's own modification time")
         rel = r.get("path")
         if not _clean_rel(rel):
             v.err.append(f"{p}.path: a clean relative path")

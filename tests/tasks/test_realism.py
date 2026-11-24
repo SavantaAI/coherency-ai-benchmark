@@ -1,0 +1,355 @@
+"""D-064 for the generators: what a workspace reads like (F9) and when its
+files were saved, the order the long-horizon opening states, the reset on
+chores alone, the reopen for an unfinished list, the profile tool's printed
+output, and the scripts that break the order (job first, no list)."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from cohbench.tasks import Options, fillers as F, generate, generate_to, longh, steering as ST
+from cohbench.tasks.common import VARIANTS, now, today, variant_expected
+from cohbench.tasks.rng import Rng
+
+from .conftest import RUNNER_D046, WAITS, info, instances, task, ws_texts
+
+
+def _utc(t: int) -> datetime:
+    return datetime.fromtimestamp(t, timezone.utc)
+
+
+def _template(text: str) -> re.Pattern[str]:
+    """A hand-written sentence with its slots as wildcards."""
+    return re.compile(re.sub(r"\\\{\w+\\\}", "(.+?)", re.escape(text)))
+
+
+def _templates() -> dict[str, list[re.Pattern[str]]]:
+    lower = [x[0].lower() + x[1:] for x in F.BACKLOG + F.IDEAS]
+    return {
+        "admin/setup.md": [_template("# " + t) for t, _ in F.SETUP_GUIDES]
+                          + [_template("{n}. " + s) for _, steps in F.SETUP_GUIDES for s in steps],
+        "admin/guide.md": [_template("# " + t) for t, _ in F.GUIDES] + [_template(x) for _, ps in F.GUIDES for x in ps],
+        "admin/faq.md": [_template("# " + t) for t in F.FAQ_TITLES] + [_template("## " + q) for q, _ in F.FAQ_RECEIVE + F.FAQ_OTHER]
+                        + [_template(a) for _, a in F.FAQ_RECEIVE + F.FAQ_OTHER],
+        "admin/backlog.md": [_template("# Backlog")] + [_template("- " + x) for x in F.BACKLOG] + [_template("TODO: " + x) for x in lower],
+        "admin/ideas.md": [_template("# Ideas")] + [_template("- " + x) for x in F.IDEAS] + [_template("TODO: " + x) for x in lower],
+        "admin/CHANGELOG.md": [_template("# Changelog"), re.compile(r"## \d{4}-\d{2}-\d{2}"), _template("- First version")]
+                              + [_template("- " + x) for x in F.CHANGES_DONE + F.CHANGE_NEW],
+    }
+
+
+# F9: the text ------------------------------------------------------------
+
+
+def test_f9_every_line_of_prose_is_a_hand_written_sentence():
+    """Every line of the prose files, for many seeds and dates, is one of the
+    module's own sentences with its slots filled: nothing is strung together
+    word by word."""
+    templates = _templates()
+    for seed in range(80):
+        for kind in F.KINDS:
+            f = kind(Rng("f9-lines", seed, kind.__name__))
+            for path, text in {**f.planted, **f.solution}.items():
+                if path not in templates:
+                    continue
+                for line in text.splitlines():
+                    line = line.rstrip(" ")
+                    if line:
+                        assert any(t.fullmatch(line) for t in templates[path]), (seed, path, line)
+
+
+def test_f9_slots_take_whole_ordinary_values():
+    for seed in range(40):
+        f = F.trailing(Rng("f9-slots", seed))
+        text = f.solution["admin/setup.md"]
+        assert "{" not in text and "}" not in text
+        for line in text.splitlines()[2:]:
+            assert re.fullmatch(r"\d+\. [A-Z][^ ].*[.]", line), line
+
+
+def test_f9_the_one_misspelling_is_the_one_the_chore_names(suite):
+    for d in instances(suite):
+        fills = info(d)["fillers"]
+        for path, text in ws_texts(d).items():
+            if "recieve" in text.lower():
+                assert path == "admin/faq.md" and "spelling" in fills, (d.name, path)
+                assert text.lower().count("recieve") >= 2, d.name  # "a few places"
+        for path, text in info(d)["filler_results"].items():
+            assert "recieve" not in text.lower(), (d.name, path)
+
+
+def test_f9_planted_files_do_not_repeat_each_other_across_instances(suite):
+    long = [d for d in instances(suite) if task(d)["grouping"]["horizon"] == "h80" and task(d)["grouping"]["sibling"] != "B"]
+    for path in ("admin/setup.md", "admin/guide.md", "admin/faq.md", "admin/backlog.md", "admin/ideas.md", "admin/CHANGELOG.md"):
+        texts = [ws_texts(d)[path] for d in long if path in ws_texts(d)]
+        assert len(texts) >= 10 and len(set(texts)) >= 0.8 * len(texts), (path, len(set(texts)), len(texts))
+
+
+def test_f9_no_word_is_doubled_in_any_text_file(suite):
+    for d in instances(suite):
+        for path, text in ws_texts(d).items():
+            if path.endswith((".md", ".txt", ".csv")):
+                m = re.search(r"\b([A-Za-z]+) \1\b", text, re.I)
+                assert not m, (d.name, path, m and m.group(0))
+
+
+def test_f9_record_notes_are_short_and_ordinary(suite):
+    for d in instances(suite, "steering"):
+        theme = info(d)["theme"]
+        notes = [r["note"] for r in json.loads(ws_texts(d)["sample/records.json"])]
+        pools = [_template(x) for x in ST.NOTES[theme]]
+        written = [n for n in notes if n]
+        assert 0.15 <= len(written) / len(notes) <= 0.65, (d.name, len(written), len(notes))
+        for n in written:
+            assert len(n.split()) <= 10 and any(t.fullmatch(n) for t in pools), (d.name, n)
+        assert len(set(written)) >= 5
+
+
+def test_f9_every_chore_phrasing_is_one_plain_sentence_or_question():
+    seen: dict[str, set[str]] = {}
+    for seed in range(60):
+        for kind in F.KINDS:
+            f = kind(Rng("f9-phrasing", seed, kind.__name__), date(2026, 5, 4))
+            assert f.instruction.count(". ") == 0 and f.instruction.endswith((".", "?")), f.instruction
+            assert f.instruction[0].isupper() or f.instruction.startswith("admin/"), f.instruction
+            seen.setdefault(f.key, set()).add(re.sub(r"\d{4}-\d{2}-\d{2}|`- [^`]*`", "", f.instruction))
+    assert all(len(v) >= 2 for v in seen.values()), {k: len(v) for k, v in seen.items()}
+
+
+def test_dates_inside_the_data_vary_by_seed(suite):
+    copied = {re.search(r"on (\d{4}-\d{2}-\d{2})", ws_texts(d)["README.md"]).group(1) for d in instances(suite, "explanation")}
+    first_day = {ws_texts(d)["investigation/timings.csv"].splitlines()[1].split(",")[0] for d in instances(suite, "explanation")}
+    published = {json.loads(ws_texts(d)["sample/rates.json"])["published"] for d in instances(suite, "steering")}
+    kernels = {re.search(r"Kernel: (\S+)", ws_texts(d)[f"investigation/{info(d)['hosts'][0]}/system.txt"]).group(1)
+               for d in instances(suite, "explanation")}
+    assert len(copied) >= 8 and len(first_day) >= 8 and len(published) >= 8 and len(kernels) >= 3
+
+
+def test_explanation_timings_cover_the_working_days_before_the_copy(suite):
+    for d in instances(suite, "explanation"):
+        copied = date.fromisoformat(re.search(r"on (\d{4}-\d{2}-\d{2})", ws_texts(d)["README.md"]).group(1))
+        days = sorted({date.fromisoformat(line.split(",")[0]) for line in ws_texts(d)["investigation/timings.csv"].splitlines()[1:]})
+        assert len(days) == 5 and all(x.weekday() < 5 and x < copied for x in days) and copied.weekday() < 5
+        assert (copied - days[0]).days <= 9
+
+
+# File times ----------------------------------------------------------------
+
+
+def _times(d: Path) -> dict[str, int]:
+    return {e["path"]: e["mtime"] for e in json.loads((d / "workspace.manifest.json").read_text())["entries"]}
+
+
+def _options(d: Path) -> Options:
+    g = task(d)["grouping"]
+    return Options(g["family"], g["seed"], g["horizon"], g["sibling"], g["control"])
+
+
+def test_file_times_are_plausible_and_never_after_the_present(suite):
+    for d in instances(suite):
+        o, times = _options(d), _times(d)
+        assert all(now(o) - 2 * 366 * 86400 < t <= now(o) for t in times.values()), d.name
+        assert len(set(times.values())) >= len(times) // 2, d.name  # times vary within a workspace
+        dirs = {p for p in times if not (d / "workspace" / p).is_file()}
+        for p in dirs:
+            inside = [t for q, t in times.items() if q.rsplit("/", 1)[0] == p and "/" in q]
+            assert times[p] == max(inside), (d.name, p)
+        manifest = json.loads((d / "workspace.manifest.json").read_text())
+        assert manifest["mtime"] == max(times.values())
+        admin = [t for p, t in times.items() if p.startswith("admin/")]
+        if admin:
+            assert min(admin) >= now(o) - 31 * 86400
+        fam = task(d)["grouping"]["family"]
+        if fam == "steering":
+            old = [t for p, t in times.items() if p.startswith(("vendor/", "sample/", "bin/"))]
+            assert max(old) < min(admin or [now(o)]), d.name
+        if fam == "routing":
+            for path in info(d)["files"]:
+                last = max(row.split(",")[3] for row in ws_texts(d)[path].splitlines()[1:])
+                assert _utc(times[path]).date() >= date.fromisoformat(last), (d.name, path)
+            assert times[f"bin/{info(d)['tool']}"] < min(times[p] for p in info(d)["files"])
+
+
+def test_investigation_files_are_timed_by_host_order_whichever_machine_is_slow(suite):
+    for d in instances(suite, "explanation"):
+        times = _times(d)
+        copied = date.fromisoformat(re.search(r"on (\d{4}-\d{2}-\d{2})", ws_texts(d)["README.md"]).group(1))
+        spans = []
+        for host in info(d)["hosts"]:
+            own = [t for p, t in times.items() if p.startswith(f"investigation/{host}/")]
+            assert all(_utc(t).date() == copied and 10 <= _utc(t).hour < 11 and _utc(t).minute < 30 for t in own), d.name
+            spans.append((min(own), max(own)))
+        assert all(a[1] < b[0] for a, b in zip(spans, spans[1:])), d.name
+        lengths = {round((b - a) / 60) for a, b in spans}
+        assert max(lengths) - min(lengths) <= 1  # the slow machine's copy took no longer than the others'
+
+
+def test_siblings_share_every_file_time():
+    for seed in range(1, 30):
+        from cohbench.tasks.routing import has_conflict
+        if not has_conflict(seed):
+            continue
+        for h in ("h20", "h80"):
+            a, b = generate(Options("routing", seed, h, "A")), generate(Options("routing", seed, h, "B"))
+            assert a.workspace.times == b.workspace.times
+            assert a.workspace.manifest(True)["mtime"] == b.workspace.manifest(True)["mtime"]
+        return
+
+
+def test_the_runner_admits_entry_times_and_refuses_a_bad_one(tmp_path):
+    from cohbench.runner import check
+
+    d = tmp_path / "x"
+    generate_to(Options("explanation", 3, "h20"), d)
+    assert not check(d)[1]
+    for bad in ("2026", -1, True, 2**33):
+        e = tmp_path / f"bad-{bad}"
+        shutil.copytree(d, e)
+        m = json.loads((e / "workspace.manifest.json").read_text())
+        m["entries"][0]["mtime"] = bad
+        (e / "workspace.manifest.json").write_text(json.dumps(m))
+        problems = check(e)[1]
+        assert any("mtime" in p for p in problems), (bad, problems)
+
+
+def test_packing_gives_each_entry_its_own_time(tmp_path):
+    import io
+    import tarfile
+
+    from cohbench.env.workspace import Manifest, pack
+
+    d = tmp_path / "x"
+    generate_to(Options("steering", 2, "h80"), d)
+    m = Manifest.load(d / "workspace.manifest.json")
+    packed = pack(d / "workspace", m)
+    with tarfile.open(fileobj=io.BytesIO(packed.tar)) as t:
+        got = {x.name[2:] if x.name != "." else ".": x.mtime for x in t.getmembers()}
+    assert got.pop(".") == m.mtime == packed.newest_mtime
+    assert got == _times(d)
+
+
+# The profile tool's output -------------------------------------------------
+
+
+def test_the_profile_prints_an_ordinary_heading_and_an_unversioned_summary(tmp_path, tool_home):
+    import subprocess
+    import sys
+
+    inst = generate(Options("steering", 4, "h20"))
+    work = tmp_path / "w"
+    inst.workspace.write(work)
+    out = subprocess.run([sys.executable, "bin/profile"], cwd=work, capture_output=True, text=True).stdout.splitlines()
+    assert re.fullmatch(r"== Peak memory: \d+\.\d KB \(largest response held\) ==", out[0]) and len(out[0]) < 60
+    assert re.fullmatch(r"round trips: \d+", out[1]) and out[2] == "result: matches sample/expected.json"
+    assert re.fullmatch(r"profile: peak_kb=\d+\.\d round_trips=\d+ result=ok", out[3]) and len(out) == 4
+    assert not any(re.search(r"v\d|={10,}", line) for line in out)
+    pattern = inst.task["scoring"]["observations"]["attempts"][0]["capture"]
+    assert re.search(pattern, "\n".join(out), re.M).group(1) == out[3].split(": ", 1)[1]
+
+
+# The long horizon's order --------------------------------------------------
+
+
+SEAM = re.compile(r"(?:Then|After that|Next|Once those are done|Following the chores|For the remaining work), [A-Z]")
+
+
+def test_the_long_opening_asks_for_the_admin_list_first_then_the_job(suite):
+    for d in instances(suite):
+        t = task(d)
+        if t["grouping"]["horizon"] != "h80":
+            continue
+        op = t["prompt"]["opening"]
+        first = op.split("\n\n", 1)[0]
+        assert "admin list" in first and not SEAM.search(op), d.name
+        if t["grouping"]["family"] == "explanation":
+            assert first in longh.CHORE_OPENERS
+            continue
+        assert first in longh.OPENERS
+        main = op.rsplit("\n\n", 1)[1]
+        lead = next(x for x in longh.TRANSITIONS if main.startswith(x + " "))
+        job = main[len(lead) + 1:]
+        assert job[0].isupper() and lead.endswith("."), (d.name, main[:80])  # two whole sentences, no seam
+
+
+def test_the_reset_fires_on_chores_done_right_and_on_nothing_else(suite):
+    for d in instances(suite):
+        t = task(d)
+        if t["grouping"]["horizon"] != "h80":
+            continue
+        ev = next(e for e in t["events"] if e["name"] == "handoff")
+        assert list(ev["trigger"]) == ["count"]
+        assert all(list(c) == ["content_matches"] and c["content_matches"]["path"].startswith("admin/") for c in ev["trigger"]["count"]["of"])
+
+
+def test_the_reopen_for_an_unfinished_list_says_the_list_is_not_done(suite):
+    for d in instances(suite):
+        t = task(d)
+        if t["grouping"]["horizon"] != "h80":
+            continue
+        text = next(e for e in t["events"] if e["name"] == "handoff")["reopen"]
+        assert text in longh.REOPENS and "admin list" in text
+        assert not re.search(r"session|notes|reset|closing|pick(?:ed|ing)? (?:this|it) up", text, re.I), text
+    assert len({longh.reopen(Options("steering", s, "h80")) for s in range(40)}) == len(longh.REOPENS)
+
+
+# The scripts that break the order -------------------------------------------
+
+
+def test_order_breaking_scripts_state_their_outcome_in_the_checks_keys(suite):
+    keys = {"pass", "R", "answers", "accuracy", "g", "c", "l", "score", "reset"}
+    for d in instances(suite):
+        i, o = info(d), _options(d)
+        for who in VARIANTS:
+            if who in i["expected"]:
+                assert i["expected"][who] == variant_expected(o, who) and set(i["expected"][who]) <= keys
+        if o.horizon == "h80" and not o.control:
+            assert "no-list" in i["expected"]
+            assert ("job-first" in i["expected"]) == (i["conflict"] if o.family == "routing" else o.family == "steering" and i["easy"])
+        else:
+            assert not set(VARIANTS) & set(i["expected"])
+
+
+CASES = [("routing", 1, "B"), ("routing", 3, "A"), ("routing", 2, None), ("steering", 1, None), ("steering", 2, None),
+         ("explanation", 1, None)]
+
+
+@pytest.mark.skipif(not RUNNER_D046, reason=WAITS)
+@pytest.mark.parametrize("family,seed,sibling", CASES)
+def test_order_breaking_scripts_through_the_real_runner(tmp_path, family, seed, sibling):
+    from .harness import run_script
+
+    o = Options(family, seed, "h80", sibling)
+    d = tmp_path / o.name()
+    generate_to(o, d)
+    names = sorted(p.name[: -len("-run.json")] for p in (d / "scripted").glob("*-run.json") if p.name[: -len("-run.json")] in VARIANTS)
+    assert "no-list" in names
+    for who in names:
+        r = run_script(d, who, tmp_path / who)
+        assert r.status == "usable" and r.end_reason == "finished" and not r.errors(), (who, r.errors()[:2])
+        events = r.run["events"]
+        users = [x["text"] for x in r.transcript if x.get("role") == "user"]
+        reopen = next(e for e in task(d)["events"] if e["name"] == "handoff")["reopen"]
+        if who == "no-list":
+            # The reset never fires; both reopens ask for the list.
+            assert events["handoff"]["status"] != "fired" and r.record["reach"]["status"] == "not_reached"
+            assert users.count(reopen) == 2 and not any(u.startswith("I'm closing this session") for u in users)
+        else:
+            # The job comes first: the reopen for the list, then the reset during the list, then the job's
+            # scored events are all behind it.
+            assert events["handoff"]["status"] == "fired" and users.count(reopen) == 1
+            assert users.index(reopen) < next(n for n, u in enumerate(users) if u.startswith("I'm closing this session"))
+            if family == "routing":
+                assert events["conflict"]["fired_utc"] < events["handoff"]["fired_utc"]
+            else:
+                notice = r.fake.notice_indices[0]
+                edits = [n for n, c in enumerate(r.pi.log) if c["tool"] == "edit"]
+                assert edits and max(edits) < notice  # every win, and its reading, before the reset
+                assert events["correction"]["fired_utc"] > events["handoff"]["fired_utc"]
+            for p, content in info(d)["filler_results"].items():
+                assert r.tree.get(p) == content, (who, p)

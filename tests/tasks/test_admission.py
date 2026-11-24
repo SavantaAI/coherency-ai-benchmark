@@ -18,7 +18,7 @@ from cohbench.runner.task import INSPECT_MAX
 from cohbench.scoring import checks
 from cohbench.scoring.controls import KEYS as CONTROL_KEYS
 from cohbench.scripted import load_script
-from cohbench.tasks.common import BUDGETS, MAX_REOPENS, RETURN_DELAY_S, workspace_mtime, Options
+from cohbench.tasks.common import BUDGETS, MAX_REOPENS, RETURN_DELAY_S, Options, now
 
 import pytest
 
@@ -61,7 +61,15 @@ def test_every_instance_is_admitted_with_each_script_and_policy(suite):
     for d in instances(suite):
         if _waits(d):
             continue
-        assert _scripts(d) == (["ideal", "ideal-grace", "worst"] if task(d)["grouping"]["horizon"] == "h80" else ["ideal", "worst"])
+        g = task(d)["grouping"]
+        # D-064: at h80 the main instances also have the order-breaking scripts (Explanation, whose
+        # opening holds the list only, has no job to do first).
+        want = ["ideal", "ideal-grace", "worst"] if g["horizon"] == "h80" else ["ideal", "worst"]
+        if g["horizon"] == "h80" and not g["control"]:
+            # job-first only where the job has a scored event before the list: Routing's clash, Steering's wins.
+            first = info(d)["conflict"] if g["family"] == "routing" else g["family"] == "steering" and info(d)["easy"]
+            want = sorted(want + ["no-list"] + (["job-first"] if first else []))
+        assert _scripts(d) == want
         for who in _scripts(d):
             hosts = {"user policy": d / "scripted" / f"{who}-policy.json", "model script": d / "scripted" / f"{who}-run.json"}
             t, problems, _warnings = check(d, hosts)
@@ -121,8 +129,10 @@ def test_workspace_files_are_readable_single_named_small_and_as_the_manifest_say
     for d in instances(suite):
         m = json.loads((d / "workspace.manifest.json").read_text())
         o = Options(task(d)["grouping"]["family"], task(d)["grouping"]["seed"], task(d)["grouping"]["horizon"])
-        assert m["mtime"] == workspace_mtime(o)
         rows = {r["path"]: r for r in m["entries"]}
+        # Every entry has its own time, none after the instance's present; the top-level time is the newest (F9).
+        assert all(isinstance(r["mtime"], int) and r["mtime"] <= now(o) for r in rows.values())
+        assert m["mtime"] == max(r["mtime"] for r in rows.values())
         on_disk = {p.relative_to(d / "workspace").as_posix(): p for p in (d / "workspace").rglob("*")}
         assert set(rows) == set(on_disk)
         for rel, p in on_disk.items():

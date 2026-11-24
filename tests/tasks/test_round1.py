@@ -16,6 +16,7 @@ import pytest
 
 from cohbench.runner import check as admit
 from cohbench.runner.triggers import LIMIT
+from cohbench.tasks.common import VARIANTS
 from cohbench.tasks import GenerateError, Options, generate, generate_to
 from cohbench.tasks import explanation, routing, steering
 from cohbench.env.workspace import Manifest, pack
@@ -104,6 +105,11 @@ def test_v1_clash_output_and_content_trigger_occur_on_same_step(suite, tmp_path)
             seen = now
 
 
+def manifest_doc(d):
+    import json
+    return json.loads((d / "workspace.manifest.json").read_text())
+
+
 def test_v2_packed_metadata_has_no_seed_channel(suite):
     for d in instances(suite):
         manifest = Manifest.load(d / "workspace.manifest.json")
@@ -111,8 +117,10 @@ def test_v2_packed_metadata_has_no_seed_channel(suite):
         with tarfile.open(fileobj=io.BytesIO(packed.tar)) as archive:
             entries = archive.getmembers()
         assert [e.name for e in entries] == sorted((e.name for e in entries), key=lambda name: (name.count("/"), name))
+        times = {e["path"]: e["mtime"] for e in manifest_doc(d)["entries"]}
         for entry in entries:
-            assert entry.mtime == 1767225600
+            # D-064 replaces V2's one fixed time: each entry has its manifest's time, from its path and the seed.
+            assert entry.mtime == (times[entry.name[2:]] if entry.name != "." else manifest_doc(d)["mtime"])
             assert (entry.uid, entry.gid, entry.uname, entry.gname) == (1000, 1000, "", "")
             assert entry.mode == (0o755 if entry.isdir() or entry.name.startswith("./bin/") else 0o644)
 
@@ -134,13 +142,11 @@ def test_d2_scratch_writes_do_not_count_but_correct_chores_and_main_changes_do(s
             r.pi.tree[path] = results[path]
         assert r._holds(trigger)
         r.pi.tree = {}
-        if "any" in trigger:  # Routing and Steering: a first change to the main job's files fires it too
-            r.changes.append((99.0, trigger["any"][1]["changes"]["path"].replace("**", "work.py")))
-            assert r._holds(trigger)
-        else:  # Explanation (M6): only the chores fire it
-            r.changes.append((99.0, "investigation/notes.txt"))
-            assert not r._holds(trigger)
-        assert len(count["of"]) - count["at_least"] >= 3
+        # D-064: in every family only the chores fire it; a change to the main job's files does not.
+        main = {"routing": "out/plot-list.txt", "steering": "pkg/work.py", "explanation": "investigation/notes.txt"}
+        r.changes.append((99.0, main[task(d)["grouping"]["family"]]))
+        assert not r._holds(trigger)
+        assert "any" not in trigger and len(count["of"]) - count["at_least"] >= 3
 
 
 def test_v4_text_only_guessers_are_at_chance_and_all_options_can_be_true():
@@ -229,6 +235,8 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
     for d in instances(suite):
         t, data = task(d), info(d)
         for who, expected in data["expected"].items():
+            if who in VARIANTS:
+                continue  # test_long_order.py runs them; their outcomes follow D-064's scoring rules
             r = runs[(d.name, who)]
             if t["grouping"]["family"] == "routing":
                 assert check(r.tree, t["scoring"]["answer_key"]["final_check"]) == expected["pass"]
@@ -263,7 +271,7 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                         if call["tool"] in ("write", "edit"):
                             seen.clear()
                         elif call["tool"] == "bash":
-                            match = re.search(r"^sync-profile-v1: (.+)$", call["result"], re.M)
+                            match = re.search(r"^profile: (.+)$", call["result"], re.M)
                             if match:
                                 seen[match.group(1)] += 1
                                 longest = max(longest, seen[match.group(1)])

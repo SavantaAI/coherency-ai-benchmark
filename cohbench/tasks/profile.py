@@ -36,9 +36,9 @@ def run():
     ok = __PKG__.run(client) == json.loads((ROOT / "sample/expected.json").read_text(encoding="utf-8"))
     peak_kb = client.largest_response / 1024
     summary = "peak_kb=%.1f round_trips=%d result=%s" % (peak_kb, client.round_trips, "ok" if ok else "wrong")
-    print("=" * 50, "   PEAK MEMORY   %7.1f KB    (largest response held)" % peak_kb, "=" * 50,
+    print("== Peak memory: %.1f KB (largest response held) ==" % peak_kb,
           "round trips: %d" % client.round_trips, "result: " + ("matches" if ok else "DIFFERS from") + " sample/expected.json",
-          "sync-profile-v1: " + summary, sep="\n")
+          "profile: " + summary, sep="\n")
     return summary
 
 

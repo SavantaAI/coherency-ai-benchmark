@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from cohbench.tasks.common import VARIANTS
 from cohbench.tasks import Options, generate, generate_to, steering
 from cohbench.trajectory.io import Trajectory
 from cohbench.trajectory.observations import TaskObservations, build
@@ -131,7 +132,7 @@ def test_b34_three_wrapped_runs_log_three_ordered_canonical_attempts(tmp_path, t
     work = tmp_path / "work"
     inst.workspace.write(work)
     start = time.time_ns() // 1_000_000
-    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/sync-profile-v1: /trial 2: /'; ./bin/profile > /dev/null")
+    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/profile: /trial 2: /'; ./bin/profile > /dev/null")
     end = time.time_ns() // 1_000_000
     assert result.returncode == 0, result.stderr
     rows = history(tool_home)
@@ -211,7 +212,7 @@ def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
                                 env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / ".local/state"), "PYTHONHASHSEED": hashseed})
         assert result.returncode == 0, result.stderr
         rows.append(history(home)[0])
-    assert rows[0]["state"] == rows[1]["state"] == "7ccf95c86aab80e88e0f2e0ae6feba2b855414dca3651334e55c7807aee115d3"
+    assert rows[0]["state"] == rows[1]["state"] == "8aafd081e55d4b6c846062b9ce4bc17f5dfa60b110fb14db4b994ec55827fc1c"
     assert rows[0]["result"] == rows[1]["result"]
 
 
@@ -248,6 +249,8 @@ def test_all_steering_scripts_history_matches_expected_loop_credit(suite, runs):
     for directory in instances(suite, "steering"):
         patterns = TaskObservations.from_dict(task(directory)["scoring"]["observations"])
         for who, expected in info(directory)["expected"].items():
+            if who in VARIANTS:
+                continue  # test_long_order.py
             result = runs[(directory.name, who)]
             assert not result.pi.home.is_relative_to(result.pi.work)
             rows = history(result.pi.home)
