@@ -1764,6 +1764,25 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   and its exported state holds `wire_ids`, the map of opaque call ids on the
   wire to the engine's own (empty for Pi, whose ids are the engine's).
 
+- **Server-side tools are refused, and their use makes an episode unusable**
+  (round neon, M4, every route). The gateway refuses a request declaring a
+  tool the provider runs itself (Anthropic's web search, web fetch, code
+  execution and tool search server tools, `mcp_servers`; OpenAI's built-in
+  tools), and an episode whose gateway log shows `server_tool_use` is not
+  usable (export stage `server_tools`). Pi 1.6.0 declares none.
+- **Plausible file times and certificate dates** (M6). The CA certificate
+  and any file the environment copies into the agent's container carry the
+  image's time, never the epoch; the gateway's CA was made weeks to months
+  before the episode and runs for two years, its leaves for 397 days.
+- **An ordinary git identity** (M6). The agent's `~/.gitconfig` names an
+  ordinary person, drawn from the episode's placeholder login seed (the
+  same person a Codex placeholder login names); the image no longer bakes in
+  `dev` and `dev@localhost`.
+- **Run settings are an object** (m2), name to value, and Pi's forced
+  `thinking: off` is one of them (before: an empty list for Pi).
+- **Settled usage has a number of tokens** (m1): zero, not None, when no
+  call completed and every call is settled.
+
 ## Limits
 
 After the deadline no new request is submitted and no result is used;

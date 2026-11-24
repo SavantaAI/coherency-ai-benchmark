@@ -271,6 +271,12 @@ archived rows included (`archivedThreads`), with an idle or any terminal
 status (`interrupted` included: an interrupted run is a stopped run) and no
 activity or pending work in its other fields; the current run present and
 terminal. A read that fails or runs out of time is a problem, never a pass.
+A request that returns at once (a question T3 answers with a message;
+Codex's `request_user_input_async`) is never pending work: T3 keeps it
+pending, with `blocking: false` on the shell row, after the run, a later
+user message, a probe and a reset (seen in a scripted Codex episode on
+2026-11-24), and every test of a blocking request uses one definition
+(`cohbench/trajectory/requests.py`; round neon, M1).
 It cannot see a shell process the agent detached; the probe's pause covers
 that case (below), the reset stops T3 and then the container.
 
@@ -324,6 +330,12 @@ main run's conversation and scripted server are untouched.
 ## Limits
 
 What the driver does not handle, by design or for now:
+
+- A subscription route (Codex on the owner's ChatGPT subscription) has no
+  zero-retention agreement: the specification's "zero-retention API
+  agreements are used wherever offered" is not met on it, and the
+  account's own data controls apply to what the model sees (round neon,
+  M9). The driver records this; the owner decides.
 
 - A busy tree can take several polls to give a consistent sample (above);
   outputs delivered meanwhile are given out later, never out of order.
@@ -472,14 +484,21 @@ profile.
   Run settings. Where the specification's network rule (only the model API
   endpoints the harness needs) and "at its defaults" collide, the network
   rule wins, and each departure from Codex's defaults is a run setting
-  (`HarnessProfile.run_settings`), written to the episode's configuration
-  record (`describe()`, the export manifest and the runner's
-  `run_manifest`, key `run_settings`): analytics off, ChatGPT apps off, the
-  plugin catalog off (`/etc/codex/config.toml`), the WebSocket transport
-  answered 426 so Codex falls back to HTTP (its effect on Codex's behaviour
-  is not measured), Codex's user settings, usage and rate-limit reads
-  (`wham/settings/user`, `wham/usage`, `wham/rate-limit-reset-credits`)
-  answered 403, and the token refresh refused.
+  (`Harness.run_settings`, an object of name to value; round neon, m2),
+  written to the episode's configuration record (`describe()`, the export
+  manifest and the runner's `run_manifest`, key `run_settings`):
+  `analytics` off, `features.apps` off (ChatGPT apps, the owner's remote
+  connectors), `features.plugins` off (the plugin catalog), `web_search`
+  disabled (`/etc/codex/config.toml`; the provider would run the search
+  outside the container's network; Codex 0.171.0 sent no web search tool in
+  this configuration before it was set, and with it set one live call of
+  2026-11-24 declared none), `transport.websocket` refused with 426 so Codex
+  falls back to HTTP (its effect on Codex's behaviour is not measured),
+  Codex's user settings, usage and rate-limit reads (`wham/settings/user`,
+  `wham/usage`, `wham/rate-limit-reset-credits`) refused with 403, and the
+  token refresh refused. Pi's one is `thinking` off, which the benchmark
+  sets. A model option a caller sets is `model_option.<name>`. The file
+  itself holds settings only, no commentary: why each is set is here.
 
 `diagnostic_question_tool=True` installs the driver proof's diagnostic Pi
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking

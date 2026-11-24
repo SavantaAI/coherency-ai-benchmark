@@ -1521,9 +1521,18 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   has no answer or cancelled-answer event for it; what became of the
   request is in the manifest only (`questions.<seq>`: `returns_at_once`
   true and `request_status`, T3's status of the request, `pending` or
-  `cancelled` at the end). A question that blocks its run (Pi's, or a
-  request with capability `live`) still ends the turn `waiting` and is
-  answered as before.
+  `cancelled` at the end). It is a message in every respect (round neon,
+  M2): its text is what a message says, its questions and options without
+  the question form's header (`requests.asked_text`, which the driver
+  reports too), and the closing output and what is narration are decided
+  for it exactly as for a message-tool output. The same episode under Pi
+  with the message tool and under Codex with this question gives one
+  scorer view. That includes `main`'s rule for a message after a run's
+  last assistant text: the text is narration and the run has no closing
+  output, under Pi as under Codex. Whether a request blocks is one
+  definition (`cohbench/trajectory/requests.py`). A question that blocks
+  its run (Pi's, or a request with capability `live`) still ends the turn
+  `waiting` and is answered as before.
 - **Runs started without the user.** When a command ends after the turn
   that started it, T3 wakes Codex with a message it wrote itself
   ("Background command completed ...", `createdBy` agent, `creationSource`

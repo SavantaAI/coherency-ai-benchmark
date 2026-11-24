@@ -148,17 +148,32 @@ for OpenAI. Responses the gateway writes itself carry no `Server` header.
 A route's `credential` has a `kind`:
 
 - `api_key` (the default): `header`, `format` with `{key}`, and `key_file`
-  holding the key alone. A Claude subscription's bearer OAuth token is this
-  kind with `header: authorization` and `format: "Bearer {key}"` (route
-  `anthropic_oauth`). It is built and tested with made-up tokens only; no
-  live run has used it.
+  holding the key alone.
+- `oauth_token`: read like an API key, for a subscription's bearer token (a
+  Claude subscription's OAuth token, route `anthropic_oauth`, with `header:
+  authorization` and `format: "Bearer {key}"`). Being a subscription
+  credential, it has every protection a route of a kind other than `api_key`
+  has: cookies and redirects dropped, the credential record on a 401, the
+  426 answer to a WebSocket upgrade, the client-closed rule, and the
+  driver's fatal checks (round neon, M8). Built and tested with made-up
+  tokens only; no live run has used it.
 - `chatgpt_auth`: `auth_file` is a Codex CLI `auth.json` in ChatGPT mode
   (`gateway/credentials.py`). The access token goes upstream as
   `authorization: Bearer <token>` and the account id as `chatgpt-account-id`
   (`account_header`). The client's own values of both headers are dropped.
   The refresh token and the id token are loaded only so that redaction and
   screening know them; the account id is screened too, so a response that
-  names it is refused.
+  names it is refused. So is everything in the login that identifies the
+  owner (round neon, M7; `credentials.identifying_strings`): each token's
+  payload and signature segments, and every identifying claim decoded from
+  them (mail address, user, account and organisation ids, organisation
+  titles, session ids, subject, token and group ids), with a floor of 8
+  characters (12 for an organisation title, often an ordinary word such as
+  "Personal") so that short common strings do not become needles. A JWT's
+  header segment is the issuer's, the same for every user, and is no needle.
+  The same list goes to the gateway's screening and redaction and to the
+  host-side scans of run directories and exports (`KeySource`), and is held
+  only where the login is: the gateway process and the host-side scan.
 
 **The gateway never refreshes a login.** A refresh rotates the refresh
 token, which would sign the owner's own Codex out. So:
@@ -179,6 +194,14 @@ token, which would sign the owner's own Codex out. So:
   request of the route (the account lookup included), and even when
   screening then replaces the answer (a 502, say).
 
+On a subscription route the gateway also records the account's own limit:
+a 429 whose error type or code is `usage_limit_reached` or
+`usage_not_included` gets `account_problem` with that type in its log line
+(round neon, M3; `credentials.account_problem`). The driver ends such an
+episode with end reason `subscription_limit`, one to rerun: the benchmark's
+failure, not the agent's. An ordinary rate limit that the harness retries
+and survives is not this.
+
 Each of these writes `credential_problem` in the request's log line:
 `expired`, `rejected` or `refresh_attempted`. Every log line of a
 subscription route also carries `credential_kind`. The episode driver
@@ -186,6 +209,21 @@ treats one such line during a turn as the fatal renewal failure, with the
 hint, whatever the request was (cohbench/driver/README.md). An API key
 route writes neither field and behaves as before: a 401 is an ordinary
 refusal.
+
+**Server-side tools.** A tool the provider runs itself on the agent's behalf
+(OpenAI's `web_search`, `file_search`, `code_interpreter`,
+`image_generation`, `mcp`; Anthropic's web search, web fetch, code execution
+and tool search server tools; the `mcp_servers` and `web_search_options`
+fields) is network access by another door. On an inference path the gateway
+reads the whole request body, Codex's tool namespaces included, and refuses
+with 403 (`gateway_error` `server_tool_refused`, the tools in
+`server_tools`) a request that declares one the route's `server_tools`
+allowlist does not name; every shipped route's is empty (round neon, M4, on
+every route). A body in a coding the gateway cannot undo (zstd before
+Python 3.14) is relayed and marked `server_tools_unchecked`; the gateway
+image runs 3.14. Separately, an episode whose log shows server-side tool use
+(`server_tool_use`) is not usable (the driver's export, stage
+`server_tools`).
 
 **Responses that name the account.** A route's `projections` maps
 `"METHOD /path"` to a projection (`credentials.PROJECTIONS`). The gateway
@@ -337,11 +375,14 @@ has not been checked against a real client.
 At every start the gateway runs `openssl` to create, in `/run/gateway-tls`
 (mode 0700, owned by the gateway user):
 
-- a P-256 CA named `ca_name` (default "Local Root CA"), valid for `cert_days`
-  (7). The certificate is written as `ca_cert_file` (default `local-ca.crt`)
-  and the key as `ca.key` (0600);
+- a P-256 CA named `ca_name` (default "Local Root CA"). Its validity starts
+  weeks to months in the past and runs for two years, as an ordinary local
+  CA made some time ago would (round neon, M6; `openssl ca` sets the start
+  date). The certificate is written as `ca_cert_file` (default
+  `local-ca.crt`) and the key as `ca.key` (0600);
 - one leaf certificate per active host, signed by that CA, naming only that
-  host. The gateway picks the leaf by SNI.
+  host, valid for `cert_days` (397) from a start a quarter to half of that
+  period ago, so it always covers now. The gateway picks the leaf by SNI.
 
 Nothing goes to the log volume or the image. Only the CA certificate should
 leave the container. A restarted gateway has a new CA, so copy the

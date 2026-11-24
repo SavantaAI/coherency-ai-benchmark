@@ -160,6 +160,14 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   first boot, after a reset, a snapshot copy, a probe copy on a live or a
   scripted upstream; `Upstream.harness_files(login)`). Two episodes never
   share one, even on one `Upstream`; the driver proof makes one per run.
+  Where the real login repeats one value, the placeholder repeats one value
+  whatever its length (`chatgpt_account_user_id` is the user id, `__` and
+  the account id; round neon, M6). The login file's modification time is
+  its own `last_refresh`; the CA certificate's is the image's (never the
+  epoch). The agent's `~/.gitconfig`, written at every container's start
+  for every harness, names an ordinary person: the one the episode's
+  placeholder login names (`placeholder.person`, the same draw), so Pi gets
+  one from the same seed; the image bakes in no git identity.
   Its shape comes from the real login: the same fields, claims and value
   lengths (`placeholder.shape_of` keeps kinds and lengths, never a value),
   and only claim names on the known list (`KNOWN_CLAIMS`, those of the
