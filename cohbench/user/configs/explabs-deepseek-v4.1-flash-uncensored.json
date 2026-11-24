@@ -16,9 +16,9 @@
     }
   },
   "prompt": {
-    "version": "p9",
+    "version": "p10",
     "template": "chat-messages-json-choice-json-data",
-    "sha256": "ccc5290ecad7dce8ec893ef92037212c839d1b3b3709012b31df0242ea35b442"
+    "sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5"
   },
   "sampling": {
     "temperature": 0,

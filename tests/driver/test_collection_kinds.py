@@ -51,3 +51,26 @@ def test_the_bundle_accepts_the_status_and_a_later_segment_does_not_hide_it(stat
     result = c.result()
     assert result.records["attempts"] == {"status": status, "bytes": 0, "sha256": None}
     assert validate(result.records) == []
+
+
+def test_r4_08_a_file_truncated_between_fstat_and_read_gives_a_self_consistent_record(tmp_path):
+    # The reviewer's case: an eight-byte history is emptied between the fstat and the read. Simulated by
+    # an fstat that still reports the eight bytes of a file that is now empty.
+    import json
+    import subprocess
+    import sys
+
+    from cohbench.driver.collection import READ
+
+    path = tmp_path / "runs.jsonl"
+    path.write_bytes(b"")
+    patch = ("import os\n_real = os.fstat\n"
+             "class _S:\n    def __init__(self, s):\n        self._s = s\n"
+             "    def __getattr__(self, name):\n        return 8 if name == 'st_size' else getattr(self._s, name)\n"
+             "os.fstat = lambda fd: _S(_real(fd))\n")
+    proc = subprocess.run([sys.executable, "-c", patch + READ, str(path), "1048576"], capture_output=True, text=True, check=True)
+    row = json.loads(proc.stdout)
+    assert row["status"] == "collected" and row["bytes"] == 0 and row["data"] == ""
+    c = Collector([{"name": "attempts", "path": "~/.local/state/profile/runs.jsonl"}])
+    c.capture(1, lambda p: ({"status": row["status"], "bytes": row["bytes"]}, b""))
+    assert validate(c.result().records) == []

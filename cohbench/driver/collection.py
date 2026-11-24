@@ -38,10 +38,11 @@ try:
         data = f.read(limit + 1)
 except OSError:
     out("unreadable")
-size = max(info.st_size, len(data))
-if size > limit:
-    out("oversize", size)
-out("collected", size, base64.b64encode(data).decode())
+# R4-08: a collected record states the bytes that were read, whatever the file did meanwhile, so the
+# record and its content always agree; the size the file claimed only decides an oversize file.
+if len(data) > limit:
+    out("oversize", max(info.st_size, len(data)))
+out("collected", len(data), base64.b64encode(data).decode())
 '''
 
 

@@ -400,9 +400,14 @@ It never fails for an agent's length (F6 of the second reviewer's second
 pass, 2026-11-24). It always keeps the card, the opening and the most recent
 message of each role, and fits the rest in this order:
 
-1. It replaces the oldest agent messages, one at a time, by
-   `{"n": N, "from": "agent", "left_out": true}` until it fits. The
-   numbering does not change.
+1. It replaces the oldest agent messages by
+   `{"n": N, "from": "agent", "left_out": true}`, as few as fit (found by
+   bisection). The numbering does not change. A run of two or more
+   consecutive left-out messages, of either role, is one placeholder,
+   `{"n": FIRST, "through": LAST, "left_out": COUNT}` (R4-10, prompts p10), so
+   the layout does not grow with the number of messages dropped: 2,100
+   short agent status messages fit where they used to raise
+   `ContextOverflow`.
 2. Then the oldest user messages other than the opening and the latest, by
    `{"n": N, "from": "user", "left_out": true}`. A dropped user message is
    no option in the told or already-given questions either, so it cannot be
@@ -518,7 +523,10 @@ count an item that rules an option out, and keeps optional offers out of the
 item and already-answered questions; p8 gives the conversation, the judged
 message and the previews as JSON data and adds the options question's `D`;
 p9 escapes the Unicode line and direction controls in that data and carries
-the known-name rule into the options question. p5 to p8 were not run on a model. p9 was measured on the hosted endpoint
+the known-name rule into the options question; p10 (2026-11-24) adds only
+the placeholder for a run of left-out messages, so every request that fits
+without dropping a message is byte for byte what p9 sent. p5 to p8 and p10
+were not run on a model. p9 was measured on the hosted endpoint
 on 2026-11-23, as recorded below. The historical numbers in this section
 are evidence about the earlier question structure.
 
@@ -550,6 +558,7 @@ Against the labels as they stood then:
 | p7                                                                                              | an item may rule an option out; optional offers kept out of the item and already-answered questions; the hash covers all of `prompts.py`                                                                       | not run                    |       |
 | p8                                                                                              | the conversation, the judged message, the previews and the post-run exchange given as JSON data; the options question's `D` (the item does not separate the options); previews bounded at 200 characters       | not run                    |       |
 | p9                                                                                              | Unicode line separators and direction controls escaped in the data; the options question carries the known-name rule of the card-item question                                                                 | See hosted run, 2026-11-23 |       |
+| p10                                                                                             | one placeholder for a run of left-out messages (R4-10); a request that fits without dropping anything is the same text as under p9                                                                              | not run                    |       |
 
 The p1 row was computed against the labels before the first correction
 (dev-r4-03, below); against the labels of 2026-11-22 it agrees on 80 of 88

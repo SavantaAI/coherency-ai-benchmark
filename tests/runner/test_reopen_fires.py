@@ -31,3 +31,26 @@ def test_a_question_sent_by_its_reopen_fires_once_and_answers_count_from_it(run_
     (fired,) = [e for e in r.events("planted") if e["fields"]["name"] == "question" and e["fields"]["phase"] == "fired"]
     (reopen,) = r.events("reopen")
     assert fired["utc"] == reopen["utc"]
+
+
+NUDGE = "Have you had a look at m3 yet?"
+
+
+def with_timed_message(d):
+    explanation(d)
+    d["events"] = [{"name": "nudge", "trigger": {"elapsed_ms": {"at_least": 11000}},
+                    "action": {"type": "message", "text": NUDGE, "override_policy": True}, "required": True, "reopen": NUDGE},
+                   {"name": "follow_up", "trigger": {"answers": {"at_least": 1}},
+                    "action": {"type": "message", "text": FOLLOW, "override_policy": True}, "required": True,
+                    "reopen": "Could you tell me why m3 is slow?"}]
+
+
+def test_r4_06_a_timed_message_due_during_its_own_reopens_wait_is_sent_and_fires_once(run_factory) -> None:
+    # The reviewer's case: a silent hand-back at 10 s chooses the event's reopen; the same event falls due
+    # at 11 s, inside the reply wait. Its text goes once and it fires once.
+    acts = [Act(final=None), Act(final="Looking at it now."), Act(final="It is the disk."), Act(final="No.")]
+    r = run_factory(acts, edit=with_timed_message, pol=policy()).go()
+    sent = [x["text"] for x in r.log if x["type"] == "send"]
+    assert sum(text.count(NUDGE) for text in sent) == 1, sent
+    assert r.planted("nudge").count("fired") == 1
+    assert r.outcome.status == "usable", r.outcome

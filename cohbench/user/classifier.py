@@ -131,16 +131,32 @@ class Classifier:
         def turn(q: str, longest: str) -> int:
             return est(q) + est(longest) + 2 * MESSAGE_OVERHEAD
 
-        def line(i: int) -> str:
+        def line(i: int, gone: set[int]) -> str:
             e = transcript[i]
-            if i in dropped_agent:
-                return P.dropped(i + 1)
-            if i in dropped_user:
-                return P.data({"n": i + 1, "from": "user", "left_out": True})
+            if i in gone:  # a lone dropped message keeps its own placeholder (runs are merged in `lines`)
+                return P.dropped(i + 1) if e.role == AGENT else P.data({"n": i + 1, "from": "user", "left_out": True})
             if i in cuts:
                 k = cuts[i]
                 return P.data({"n": i + 1, "from": "user" if e.role == USER else "agent", "start": e.text[:k // 3], "end": e.text[len(e.text) - (k - k // 3):]})
             return P.entry(i + 1, e.role, e.text)
+
+        def lines() -> list[str]:
+            """R4-10: a run of two or more consecutive dropped messages is one placeholder that says how
+            many it stands for, so the layout does not grow with the number of messages dropped."""
+            gone = set(dropped_agent) | set(dropped_user)
+            out: list[str] = []
+            i = 0
+            while i < len(transcript):
+                j = i
+                while j < len(transcript) and j in gone:
+                    j += 1
+                if j - i >= 2:
+                    out.append(P.dropped_run(i + 1, j, j - i))
+                    i = j
+                    continue
+                out.append(line(i, gone))
+                i += 1
+            return out
 
         def total() -> tuple[str, int]:
             uopts = [(i + 1, transcript[i].text) for i in users_idx if i not in dropped_user]
@@ -150,7 +166,7 @@ class Classifier:
                        turn(P.q_given(uopts), longest) if uopts else 0)
             k = msg_keep[0]
             msg = P.message(output) if k is None else P.message(output, (output[:k // 3], output[len(output) - (k - k // 3):]))
-            ctx = P.transcript_block([line(i) for i in range(len(transcript))]) + P.REST.format(card=card_txt, output=msg)
+            ctx = P.transcript_block(lines()) + P.REST.format(card=card_txt, output=msg)
             return ctx, est(P.SYSTEM) + MESSAGE_OVERHEAD + base + tail + est(ctx)
 
         ctx, size = total()
@@ -158,11 +174,26 @@ class Classifier:
         if size <= limit:
             return ctx, note
         for pool, out in (([i for i in agents_idx if i not in keep], dropped_agent), ([i for i in users_idx if i not in keep], dropped_user)):
-            for i in pool:
-                if size <= limit:
-                    break
-                out.append(i)
+            if size <= limit or not pool:
+                continue
+
+            def fits(k: int) -> bool:
+                nonlocal ctx, size
+                out[:] = pool[:k]
                 ctx, size = total()
+                return size <= limit
+
+            # The fewest oldest messages of this pool whose dropping fits, found by bisection (R4-10: a
+            # long run of short messages made dropping them one at a time slow); all of them if none fits.
+            if fits(len(pool)):
+                lo, hi = 0, len(pool)
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if fits(mid):
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                fits(hi)
         floor_msg = int(self.cfg.context["keep_message_tokens"] * cpt)
         floor_min = 60
 

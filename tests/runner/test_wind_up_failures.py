@@ -64,3 +64,53 @@ def test_f6_the_hand_back_safety_limit_ends_a_scored_episode(run_factory) -> Non
     r.cfg = dataclasses.replace(r.cfg, max_turns=3)
     r = r.go()
     assert r.outcome.status == "usable" and r.outcome.end_reason == "finished"
+
+
+def _patched(run, name, make):
+    orig = run.factory
+
+    def factory(spec):
+        ep = orig(spec)
+        setattr(ep, name, make(getattr(ep, name)))
+        return ep
+
+    run.factory = factory
+    return run
+
+
+def test_r4_07_an_untyped_exception_from_the_interrupt_at_the_end_is_rerun(run_factory) -> None:
+    # The reviewer's case: the port's interrupt raises ValueError while a stall is wound up.
+    def make(_orig):
+        def interrupt() -> None:
+            raise ValueError("unexpected")
+        return interrupt
+
+    r = _patched(run_factory([Act(duration_s=100)], edit=no_events, stall_s=20), "interrupt", make).go()
+    assert r.outcome.status == "failed" and r.outcome.failure == "driver_failure", r.outcome
+    assert "could not be stopped" in r.outcome.detail
+
+
+def test_r4_07_an_untyped_exception_from_the_final_usage_read_is_rerun(run_factory, tmp_path) -> None:
+    calls = {"n": 0}
+
+    def counting(orig):
+        def usage():
+            calls["n"] += 1
+            return orig()
+        return usage
+
+    first = _patched(run_factory([Act(final="Done.")], edit=no_events, episode="count"), "usage", counting).go()
+    assert first.outcome.status == "usable"
+    last, seen = calls["n"], {"n": 0}
+
+    def failing_last(orig):
+        def usage():
+            seen["n"] += 1
+            if seen["n"] == last:
+                raise ValueError("usage store gone")
+            return orig()
+        return usage
+
+    r = _patched(run_factory([Act(final="Done.")], edit=no_events, episode="fail"), "usage", failing_last).go()
+    assert r.outcome.status == "failed" and r.outcome.failure == "driver_failure", r.outcome
+    assert "final usage read failed" in r.outcome.detail

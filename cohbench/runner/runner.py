@@ -540,7 +540,8 @@ class Runner:
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"interrupt failed: {exc!r}")
                 self.log.write("error", where="interrupt at the end", error=repr(exc))
-                if isinstance(exc, EpisodeFailure) and reason not in BENCHMARK_ENDS:
+                # R4-07: any exception while winding up, typed or not, is the machinery's: a rerun.
+                if reason not in BENCHMARK_ENDS:
                     detail, reason, budget = f"{reason} ({detail}), then the tree could not be stopped", "driver_failure", None
             self.agent, self.pending = "finished", None
             stopped_utc = utc_us(self.utcnow())
@@ -570,6 +571,8 @@ class Runner:
         except Exception as exc:  # noqa: BLE001
             notes.append(f"replay at the end failed: {exc!r}")
             self.log.write("error", where="replay at the end", error=repr(exc), traceback=traceback.format_exc())
+            if reason not in BENCHMARK_ENDS:  # R4-07
+                detail, reason, budget = f"{reason} ({detail}), then the end replay failed", "runner_abort", None
         hb = self._drained_handback
         if hb is not None and hb.at and _dt(hb.at) is not None and _dt(hb.at) <= end_at:  # type: ignore[operator]
             # A hand-back the drain confirmed, before the end: recorded with its closing item and instant.
@@ -589,6 +592,9 @@ class Runner:
             self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
         except Exception as exc:  # noqa: BLE001
             self.log.write("error", where="usage at the end", error=repr(exc))
+            notes.append(f"usage at the end failed: {exc!r}")
+            if reason not in BENCHMARK_ENDS:  # R4-07: the token budget cannot be settled
+                detail, reason, budget = f"{reason} ({detail}), then the final usage read failed", "driver_failure", None
         cap = self.task.budgets["tokens"]
         if reason in ("finished", "budget_cutoff") and cap is not None and self.tokens is not None and self.tokens >= cap:
             # The final usage read is a candidate end like any other (G3): a token cutoff at the
@@ -1630,8 +1636,10 @@ class Runner:
         secret request; every correction, fixed message and reset notice due by `t`;
         the reopen (decided at the hand-back's instant, kept at dispatch); and the
         outputs answered, with the causes."""
+        # R4-06: an event fires once. A reopen chosen at the hand-back has chosen its event for delivery,
+        # so the event is no longer eligible as a due message when it falls due during the wait.
         due = [e for e in self.task.events if self.ev[e.name].status == "due" and self._due_by(e, t)
-               and (continuation is None or e.name != continuation.name)]
+               and (continuation is None or e.name != continuation.name) and (reopen is None or e.name != reopen.name)]
         override = continuation is None and any(e.action.type == "message" and e.action.override_policy for e in due)
         d = _Due(override=override)
         if continuation is not None:
@@ -1669,7 +1677,7 @@ class Runner:
                 d.causes.append("reopen")
                 # R3-01: a reopen that sends a message event's own text delivers that message, so the
                 # event fires with it, once, and is never sent again.
-                if d.reopen.action.type == "message" and d.reopen.reopen == d.reopen.action.text:
+                if d.reopen.action.type == "message" and d.reopen.reopen == d.reopen.action.text and d.reopen not in d.delivered:
                     d.delivered.append(d.reopen)
             d.replies_to = [s.output for s, _r in d.used if not (hb.secret and s.output.kind == "secret")]
             if not override:

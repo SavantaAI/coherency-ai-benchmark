@@ -40,3 +40,21 @@ def test_a_huge_opening_is_shortened_not_refused(fake):
     assert j.record["context"]["entries_cut_chars"]["0"] > 0
     p = fake.requests[-1]["messages"][1]["content"]
     assert "START" in p and "END" in p
+
+
+def test_r4_10_thousands_of_short_agent_messages_fit_with_one_placeholder_per_dropped_run(fake):
+    # The reviewer's case: 2,100 short agent status messages after the opening.
+    from cohbench.user import prompts as P
+
+    tr = (OPEN,) + tuple(Entry("agent", f"Status {k}: still working.") for k in range(2100))
+    fake.decide = table({1: "B"})
+    short = (OPEN,) + tr[1:21]
+    cfg = sized(fake, judge(fake, sized(fake, 10**7), transcript=short).record["context"]["input_tokens_est_max"])
+    fake.requests.clear()
+    j = judge(fake, cfg, transcript=tr)  # used to raise ContextOverflow
+    ctx = j.record["context"]
+    assert ctx["input_tokens_est_max"] <= cfg.context["max_input_tokens"] - 10 and len(ctx["dropped"]) > 2000
+    p = fake.requests[-1]["messages"][1]["content"]
+    assert "Status 2099: still working." in p
+    assert p.count('"left_out"') < 25  # one placeholder per run, saying how many it stands for
+    assert P.dropped_run(2, ctx["dropped"][-1] + 1, len(ctx["dropped"])) in p or '"through"' in p
