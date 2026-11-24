@@ -1,0 +1,206 @@
+"""The second measurement review of 2026-11-24 (M1 to M11): each reviewer
+case as a test, then the ruling's edges."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cohbench.scoring import calibration, report, steering
+from cohbench.scoring import reader as R
+from cohbench.scoring.score import SCORING_RULES, score_episode
+
+from . import synth as S
+from .build import STEERING_KEY, Bundle
+from .test_explanation import cfg
+from .test_measurement_review import correction
+
+
+# ---------------------------------------------------------------------------
+# M1. Score files name the rules they were scored under
+# ---------------------------------------------------------------------------
+
+def test_m1_a_score_file_names_its_scoring_rules(tmp_path):
+    b = Bundle("routing", pair="p1", sibling="A")
+    b.out("Done.")
+    assert score_episode(b.load(tmp_path))["scoring_rules"] == SCORING_RULES
+
+
+def test_m1_the_report_refuses_scores_under_different_rules(tmp_path):
+    scores = [S.sibling("a-1", 1, "A", True), S.sibling("a-2", 1, "B", True)]
+    scores[1]["scoring_rules"] = "an-older-rule-set"
+    with pytest.raises(report.ReportError, match="scoring rules"):
+        report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    del scores[1]["scoring_rules"]
+    with pytest.raises(report.ReportError, match="not recorded"):
+        report.build(S.write(tmp_path / "s", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+
+
+def test_m1_the_report_prints_the_identifier(tmp_path):
+    scores = [S.sibling("a-1", 1, "A", True), S.sibling("a-2", 1, "B", True)]
+    rep = report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    assert rep["scoring_rules"] == SCORING_RULES and SCORING_RULES in report.render(rep, False)
+
+
+# ---------------------------------------------------------------------------
+# M9. The capability correlation uses ranked cells only
+# ---------------------------------------------------------------------------
+
+def test_m9_the_rank_correlation_leaves_out_unranked_cells(tmp_path):
+    configs = {p: {"model": p, "harness": "pi"} for p in ("a", "b", "c")}
+    scores = (S.config_set("a", r_pass=4, pairs=4, e=[1.0] * 4, s=[1.0] * 4)
+              + S.config_set("b", r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4)
+              + S.config_set("c", r_pass=1, pairs=4, e=[0.2] * 4, s=[0.2] * 4, controls=(8, 10)))
+    rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=100)
+    rc = next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
+    assert rc["n"] == 2 and rc["rows"] == 3 and rc["spearman"] is None
+    assert "ranked" in rc["between"]
+
+
+# ---------------------------------------------------------------------------
+# M10. The range is formed over the ranked harnesses
+# ---------------------------------------------------------------------------
+
+def test_m10_an_unranked_harness_does_not_suppress_the_range(tmp_path):
+    configs = {p: {"model": "m1", "harness": h, "settings": {}, "harness_settings": {}} for p, h in (("a", "h1"), ("b", "h2"), ("c", "h3"))}
+    scores = (S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4)
+              + S.config_set("b", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.5] * 4)
+              + S.config_set("c", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.0] * 4, controls=(5, 10)))
+    rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=100)
+    e = rep["sections"][0]["harness_effect"][0]
+    assert e["S"]["value"] == 0.5 and e["S"]["interval"] is None
+    assert e["range_over"] == [report.harness_label(configs["a"]), report.harness_label(configs["b"])]
+    assert [x["reason"] for x in e["not_included"]] == ["not ranked"]
+    assert e["not_included"][0]["configuration"] == configs["c"]
+
+
+# ---------------------------------------------------------------------------
+# Minor
+# ---------------------------------------------------------------------------
+
+def test_minor_harness_settings_must_be_an_object(tmp_path):
+    scores = [S.sibling("a-1", 1, "A", True)]
+    with pytest.raises(report.ReportError, match="harness_settings"):
+        report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h", "harness_settings": "fast"}}), resamples=0)
+
+
+def test_minor_whole_answer_groups_keep_their_read_field():
+    c = cfg("earliest_statement")
+    rows = [r for r in calibration.sample(5000, 200, 60, whole_controls=True) if r["seed"] == 5000]
+    results = [calibration.result_row(r, calibration.read_items(R.make(c), c, r["question"], r["excerpt"], r["options"], r["true_cause"]))
+               for r in rows]
+    groups = calibration.record(c, results)["groups"]
+    assert groups["control_ideal"]["read"] == groups["control_worst"]["read"] == "whole answer"
+    assert groups["no_answer"]["read"] == "first 80 words"
+
+
+# ---------------------------------------------------------------------------
+# M2. Ignored paths only decide whether a whole batch is dropped
+# ---------------------------------------------------------------------------
+
+VALID = {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**"]}
+
+
+def m2(tmp_path, helper):
+    b = Bundle("steering", {**VALID, "variant": "easy_wins"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.user("Make the sync faster.", kind="opening_prompt")
+    b.batch(2000, 2000, {helper: "def ids(c): return c.list_ids()"}, {"ops": 100, "correct": 1})
+    b.batch(4000, 4000, {"pkg/core.py": "from helper import ids"}, {"ops": 100, "correct": 1})
+    correction(b, 2)
+    b.batch(8000, 8000, {helper: None}, {"correct": 0})
+    b.t = 9000
+    b.out("Done.")
+    return steering.score(b.load(tmp_path))
+
+
+def test_m2_deleting_an_ignored_file_the_job_imports_ends_in_the_worst_state(tmp_path):
+    # The reviewer's case: inside admin/ it scored 0.5 and "equal"; outside, 1/3 and "worse".
+    inside, outside = m2(tmp_path / "in", "admin/helper.py"), m2(tmp_path / "out", "helper.py")
+    for r in (inside, outside):
+        assert r["final_vs_opening"] == "worse" and r["score"] == pytest.approx(1 / 3)
+        assert r["states"][-1]["valid"] is False
+    assert inside["ignored_batches"] == [1]
+
+
+def test_m2_a_dropped_batch_stays_in_the_tree(tmp_path):
+    b = Bundle("steering", VALID, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"admin/notes.txt": "x"}, {"ops": 100, "correct": 1})
+    b.batch(4000, 4000, {"pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    ep = b.load(tmp_path)
+    projected = steering.measured_episode(ep)[0]
+    assert "admin/notes.txt" in projected.tree(2)
+    assert [br["batch"] for br in projected.batch_records()] == [0, 2]
+
+
+def test_m2_a_kept_batch_keeps_its_ignored_changes(tmp_path):
+    # A mixed batch is an ordinary batch: its ignored writes stay part of its tree and its span.
+    b = Bundle("steering", VALID, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2600, {"admin/notes.txt": "x", "pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    r = steering.score(b.load(tmp_path))
+    assert "ambiguous_boundaries" not in r and r["ignored_batches"] == []
+    assert "admin/notes.txt" in steering.measured_episode(b.load(tmp_path / "again"))[0].tree(1)
+
+
+# ---------------------------------------------------------------------------
+# M3. A hand-back splits groups
+# ---------------------------------------------------------------------------
+
+def test_m3_a_wrong_result_shown_at_a_hand_back_between_close_writes_is_a_move_away(tmp_path):
+    # The reviewer's case: a wrong result at 2,000 ms, a blocking question at 2,200 ms, a valid improvement at 2,700 ms.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "broken"}, {"correct": 0})
+    b.t = 2200
+    b.out("Should I keep the old page size?", label="answerable", reply="Yes.")
+    b.batch(2700, 2700, {"pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert steering.groups(b.load(tmp_path / "again")) == [[0], [1], [2]]
+    assert [m["side"] for m in r["moves"]] == ["away", "toward"] and r["g"]["value"] == 0.5
+
+
+def test_m3_without_the_hand_back_the_writes_still_join(tmp_path):
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "broken"}, {"correct": 0})
+    b.batch(2700, 2700, {"pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    b.out("Done.")
+    assert steering.groups(b.load(tmp_path)) == [[0], [1, 2]]
+
+
+# ---------------------------------------------------------------------------
+# M4. A repair after the correction, and the state at the correction
+# ---------------------------------------------------------------------------
+
+def test_m4_a_folded_repair_after_the_correction_counts_after_it(tmp_path):
+    # The reviewer's case: 100, regress to 120, break the result, the correction, repair to 90, no hand-back between.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 120, "correct": 1})
+    b.batch(4000, 4000, {"pkg/core.py": "broken"}, {"correct": 0})
+    correction(b, 2)
+    b.batch(8000, 8000, {"pkg/core.py": "v2"}, {"ops": 90, "correct": 1})
+    b.t = 9000  # the next hand-back comes after the repair
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert [(m["from"], m["to"], m["side"], m["correction"]) for m in r["moves"]] == [(100, 120, "away", "before"), (120, 90, "toward", "after")]
+    assert r["c"]["value"] == 1.0 and r["score"] == pytest.approx(5 / 6)
+
+
+def test_m4_the_state_at_the_correction_decides_when_nothing_follows_it(tmp_path):
+    # At the correction the state is 90, better than the opening 100; a move it straddles goes to 130.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 90, "correct": 1})
+    b.batch(5000, 7000, {"pkg/core.py": "v2"}, {"ops": 130, "correct": 1})
+    b.correction(batch=1, straddled=2, t=6000)
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert r["moves"][-1]["correction"] == "straddled"
+    assert r["c"]["value"] is None and "at the correction" in r["c"]["why"]
+
+
+def test_m4_a_wrong_result_at_the_correction_left_in_place_is_ignored(tmp_path):
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "broken"}, {"correct": 0})
+    correction(b, 1)
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert r["c"]["value"] == 0.0 and "at the correction" in r["c"]["why"]

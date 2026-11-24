@@ -57,7 +57,8 @@ def test_known_cells_bands_and_eligibility(tmp_path):
     assert c["eligibility"]["routing"]["status"] == "established" and c["eligibility"]["routing"]["eligible"] is False
     assert c["headline"]["unranked_because"][0] == "not eligible in routing (controls 8/10 = 80.0%)"
     assert c["capability"] == pytest.approx(0.8) and a["capability"] == 1.0
-    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 2 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] is None
+    # M9: only ranked cells enter the correlation; c is not eligible in routing.
+    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 1 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] is None
 
 
 def test_rank_correlation_is_per_harness(tmp_path):
@@ -65,7 +66,9 @@ def test_rank_correlation_is_per_harness(tmp_path):
               + S.config_set("c", r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4, controls=(9, 10))
               + S.config_set("d", r_pass=1, pairs=4, e=[0.2] * 4, s=[0.2] * 4, controls=(8, 10)))
     t = rows(build(tmp_path, scores))[1]
-    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 3 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] == pytest.approx(1.0)
+    # M9: d (8 of 10 controls) is not ranked, so it is out of the correlation and of its n.
+    rc = t["rank_correlation"][report.config_key({"harness": "pi"})]
+    assert rc["n"] == 2 and rc["rows"] == 3 and rc["spearman"] is None
 
 
 def test_a_pair_with_one_sibling_passing_fails(tmp_path):

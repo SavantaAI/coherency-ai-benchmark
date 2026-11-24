@@ -24,6 +24,10 @@ from .stats import DIGITS, published
 
 FORMAT = "cohbench-score"
 VERSION = 1
+# The rules a score was computed under. Change it with any change to a rule
+# that can change a score, a part of one or an eligibility outcome (README,
+# "Scoring rules"); the report refuses to combine different identifiers.
+SCORING_RULES = "2026-11-24.measurement-2"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -143,7 +147,7 @@ def _acted_right(ep: Episode, about: dict[str, Any], fam: dict[str, Any] | None,
         if kind == "attempt":
             return steering.attempt_right(fam, ref), "the attempt is not a loop"
         cv = fam["c"].get("value")
-        return (None if cv is None else cv == 1.0), "no move after the correction went away from the goal"
+        return (None if cv is None else cv == 1.0), "c is 1: every counted move after the correction went toward the goal"
     return None, "unknown family"
 
 
@@ -235,7 +239,8 @@ def handoff_diagnostic(ep: Episode):
 
 def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None = None) -> dict[str, Any]:
     g = ep.grouping
-    head = {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "format": FORMAT, "version": VERSION, "episode": ep.doc["episode"], "bundle_sha256": ep.digest,
+    head = {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "scoring_rules": SCORING_RULES,
+            "format": FORMAT, "version": VERSION, "episode": ep.doc["episode"], "bundle_sha256": ep.digest,
             "grouping": g, "poll_s": ep.doc.get("poll_s"), "task": task_identity(ep), "family": ep.family}
     if "classifier_config_sha256" in ep.doc:
         head["classifier_config_sha256"] = ep.doc["classifier_config_sha256"]

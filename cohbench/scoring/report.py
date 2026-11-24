@@ -73,7 +73,8 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
         raise ReportError(f"the results index is {{format: {INDEX_FORMAT}, version: 1, episodes: {{id: configuration}}}}")
     for eid, c in doc["episodes"].items():
         if not (isinstance(c, dict) and isinstance(c.get("model"), str) and c["model"] and isinstance(c.get("harness"), str) and c["harness"]
-                and all((k in OBJECT_FIELDS and isinstance(v, dict)) or (isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
+                and all((k == "settings" and isinstance(v, dict)) or (k == "harness_settings" and isinstance(v, dict))
+                        or (k != "harness_settings" and isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
             raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
             missing = [k for k in ("model", "harness", "harness_version", "driver_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
@@ -528,6 +529,9 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     index = read_index(root / "index.json", require_plan)
     scores = read_scores(root)
     reader = check_inputs(scores, index, scripted_reader)
+    rules = sorted({d.get("scoring_rules") or "not recorded" for d in scores})
+    if len(rules) > 1:
+        raise ReportError("score files were scored under different scoring rules: " + ", ".join(rules) + "; rescore their bundles under one")
     versions = sorted({d.get("python_version") or "not recorded" for d in scores})
     if len(versions) > 1 and not allow_mixed_runtimes:
         raise ReportError("score files use different Python versions: " + ", ".join(versions) + "; pass --allow-mixed-runtimes for a report that is not a release")
@@ -570,7 +574,7 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
         notes.append(nonrelease_note + ". No rank bands are published.")
     sections = [_section(poll, by_poll[poll], index, params, reader, scripted, sanity, plan_instances) for poll in sorted(by_poll, key=natural)]
     return exact.native({"format": FORMAT, "version": VERSION, "parameters": params, "notes": notes,
-            "python_versions": versions, "not_release": bool(nonrelease_note) or scripted,
+            "python_versions": versions, "scoring_rules": rules[0] if rules else None, "not_release": bool(nonrelease_note) or scripted,
             "reader": reader, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
             "inputs": {"scored": len(scores), "score_files_read": len(scores), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "indexed": len(index), "indexed_not_scored": unscored,
                        "rerun_required": sorted(d["episode"] for d in scores if rerun(d))},
@@ -716,10 +720,10 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                     if r["headline"]["ranked"] and r["headline"]["interval"] is None:
                         r["headline"]["band_note"] = "no interval, so no band (zero resamples)"
             pts = [(r["headline"]["value"], capability_fraction(r["controls"])) for r in rs
-                   if r["headline"]["value"] is not None and r["capability"] is not None and r["headline"]["official"]]
+                   if r["headline"]["ranked"] and r["headline"]["value"] is not None and r["capability"] is not None]
             rho = None if poll == "not recorded" else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
-            correlation[ha] = {"spearman": rho, "n": len(pts), "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
-                               "label": labels[ha], "between": "headline and the cell's capability composite, over configurations of this harness with an official value in each family and a complete capability composite"}
+            correlation[ha] = {"spearman": rho, "n": len(pts), "rows": len(rs), "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
+                               "label": labels[ha], "between": "headline and the cell's capability composite, over the ranked cells of this harness"}
         tables.append({"horizon": hz, "mode": mode, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
                        "planned_instances": len(planned[(hz, mode)]), "rows": rows, "rank_correlation": correlation})
 
@@ -795,9 +799,16 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 if len(included) == 2:
                     top = {k: v for k, v in pair_rows[0].items() if k != "harnesses"}
                 else:
-                    top = _compare([built[k] for k in included], params, withheld, lambda v: max(v) - min(v))
-                    top = {m: {**x, "interval": None, "note": RANGE_NOTE} for m, x in top.items()}
+                    # M10: the range is over the ranked harnesses; the others are named and left out of it.
+                    ranked = [k for k in included if built[k]["headline"]["ranked"]]
+                    omitted += [{"configuration": configs[k[0]], "reason": "not ranked"} for k in included if k not in ranked]
+                    if len(ranked) >= 2:
+                        top = _compare([built[k] for k in ranked], params, withheld, lambda v: max(v) - min(v))
+                        top = {m: {**x, "interval": None, "note": RANGE_NOTE} for m, x in top.items()}
+                    else:
+                        top = {m: {"value": None, "interval": None, "not_formed": "fewer than two ranked harnesses"} for m in ("headline", "R", "E", "S")}
                     top["difference"] = "highest minus lowest"
+                    top["range_over"] = [labels[column_key(configs[k[0]])] for k in ranked]
                 effect.append({"model": model, "horizon": hz, "mode": mode, "not_included": omitted,
                                "harnesses": names_of, **top, "pairs": pair_rows})
 
@@ -925,7 +936,8 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
          f"Reader smoke-check bound: {p['sanity_z']:g} standard errors. "
          f"Score files read: {rep['inputs']['score_files_read']}; usable scores: {rep['inputs']['usable_scores']}; rerun markers: {rep['inputs']['rerun_markers']}; "
          f"in the index but not scored: {len(rep['inputs']['indexed_not_scored'])}.", ""]
-    L += ["Scoring Python versions: " + (", ".join(rep["python_versions"]) or NM) + f". Release runtime: Python {p['release_python']}.", ""]
+    L += ["Scoring Python versions: " + (", ".join(rep["python_versions"]) or NM) + f". Release runtime: Python {p['release_python']}. "
+          f"Scoring rules: {rep.get('scoring_rules') or NM}.", ""]
     if rep["scripted_reader"]:
         L += ["Every Explanation score here was read by a scripted rule, not by the pinned reader model. This report checks the scorer. "
               "It is not a result, and it prints no rank bands.", ""]

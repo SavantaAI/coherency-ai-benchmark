@@ -146,6 +146,11 @@ def sample(start=5000, count=200, controls=60, whole_controls=False):
     return rows
 
 
+def result_row(row, items):
+    """One input's votes as the record aggregates them, with what was read."""
+    return {"seed": row["seed"], "input": row["input"], "read": row["read"], "items": items}
+
+
 def record(cfg, rows):
     groups = {}
     for name in sorted({r["input"] for r in rows}):
@@ -299,7 +304,7 @@ def run(
         items = read_items(
             rd, cfg, row["question"], row["excerpt"], row["options"], row["true_cause"]
         )
-        return cfg, {"seed": row["seed"], "input": row["input"], "items": items}
+        return cfg, result_row(row, items)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = [pool.submit(execute, job) for job in jobs]

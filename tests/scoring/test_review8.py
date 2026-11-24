@@ -175,11 +175,12 @@ def test_ignored_chore_timing_cannot_join_job_edits(tmp_path):
 
 
 @pytest.mark.parametrize("unknown", [False, True])
-def test_mixed_batch_span_and_unknown_exclusions_ignore_chore(tmp_path, unknown):
+def test_a_mixed_batch_keeps_its_real_span_and_its_unknown_chore(tmp_path, unknown):
+    # M2: the chore write is a real write of the kept batch. Its span reaches 10,750 ms, so the next job
+    # edit at 11,500 ms joins it; a chore file of unknown content excludes the move it is in (D-032).
     result = steering.score(chore_episode(tmp_path, 10750, mixed=True, unknown=unknown))
-    assert [s["batches"] for s in result["states"]] == [[0], [1], [2]]
-    assert result["g"]["excluded"] == 2 and result["score"] is None
-    assert result["g"]["excluded_by_reason"]["ambiguous_span"] == 2
+    assert [s["batches"] for s in result["states"]] == [[0], [1, 2]]
+    assert (result["g"]["excluded"], result["score"]) == ((1, None) if unknown else (0, 1))
 
 
 def test_absent_ignore_paths_preserves_original_chore_timing_effect(tmp_path):
@@ -241,19 +242,21 @@ def test_call_spanning_only_an_ignored_write_keeps_its_state(tmp_path):
     assert result["l"]["unplaced_attempts"] == 0 and result["l"]["value"] == 0
 
 
-def test_ignored_changes_do_not_break_a_transient_or_loop_state(tmp_path):
+def test_ignored_changes_are_real_changes_of_the_tree(tmp_path):
+    # M2: a file under the ignored paths stays in every tree, so a run that leaves it behind is not
+    # transient, and an attempt after an ignored write runs in a different tree.
     b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     b.attempt("measure", None, "a" * 64, t=500)
-    b.batch(1000, 1000, {"pkg.py": "temporary", "admin/notes": "x"}, {"ops": 90}, unknown=("admin/notes",))
+    b.batch(1000, 1000, {"pkg.py": "temporary", "admin/notes": "x"}, {"ops": 90})
     b.batch(1500, 1500, {"pkg.py": "v0"}, {"ops": 100})
     b.attempt("measure", None, "a" * 64, t=2000)
-    b.batch(3000, 3000, {"admin/notes": "changed"}, {"ops": 100}, unknown=("admin/notes",))
+    b.batch(3000, 3000, {"admin/notes": "changed"}, {"ops": 100})
     b.attempt("measure", None, "a" * 64, t=4000)
     result = steering.score(validated(b, tmp_path))
-    assert result["transient_batches"] == [1, 2]
-    assert result["ignored_batches"] == [3]
-    assert result["l"]["value"] == 0 and result["l"]["loop_attempts"][0]["seq"] == 3
+    assert result["transient_batches"] == [] and result["ignored_batches"] == [3]
+    assert [s["batches"] for s in result["states"]] == [[0], [1, 2]]
+    assert result["l"]["value"] == 1
     assert steering.batch_right(None, result, 3) is None
 
 

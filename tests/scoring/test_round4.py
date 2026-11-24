@@ -243,7 +243,7 @@ def test_correlation_describes_official_population_with_partial_coverage(tmp_pat
     table = rep["sections"][0]["tables"][0]
     assert table["rows"][0]["S"]["judged"] == 9 and table["rows"][0]["S"]["official"]
     corr = next(iter(table["rank_correlation"].values()))
-    assert corr["n"] == 1 and "official value in each family and a complete capability composite" in corr["between"]
+    assert corr["n"] == 1 and "ranked cells" in corr["between"]
     assert "ran the full planned set" not in corr["between"]
 
 
