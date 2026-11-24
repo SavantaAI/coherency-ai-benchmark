@@ -397,15 +397,18 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                 if held:
                     reasons.append(f"{name} files held the key: {held[:5]}")
         if (stage / "gateway" / "requests.jsonl").exists():
-            from cohbench.env.environment import gateway_episode_usage
-
             from .usage import exported_calls
 
-            env.final_usage = gateway_episode_usage(stage / "gateway")
-            # Settling after export reads the exported log too (round 3, M4).
+            # One usage computation over the exported log: the manifest's
+            # totals and `usage()` after export are its output (round 4, A-7).
             env.final_calls = exported_calls(stage / "gateway")
+            env.final_usage = env.final_calls["summary"]
             manifest["gateway_usage"] = env.final_usage
-            ep._check_exported_credential(stage / "gateway")
+        # The last credential check, on the stopped main gateway's log, read
+        # by the one function for it (round 4, A-6).
+        problem = ep._check_stopped_credential(env.site.gateway.name)
+        if problem is not None:
+            raise ExportFailed("credential", [problem])
         if reasons:
             raise ExportFailed("artifacts", reasons)
 

@@ -219,6 +219,7 @@ class Workspace:
                     self.rec.save_text(f"server-log-{self.label}-restart-{n + 1}.txt", "".join(lines))
                 self.restarted = []
         finally:
+            self.final_credential_check()
             if self.registered:
                 results = dk.remove_registered(self.registered)
                 self.cleanup += results
@@ -235,43 +236,49 @@ class Workspace:
                 self._gw_root = self._gw_copy = None
 
     def gateway_log(self) -> Path:
-        """The gateway's log directory read as the episode code reads it
-        (cohbench/env/site.py `copy_logs`; round 3, M2): copied out of the
-        gateway container through Docker, scanned for the key, and unpacked
-        into a private directory, since the host may not read the bind
-        mount's files (they are the gateway user's, owner-only on a native
-        Linux host). A copy that fails is retried, then the proof is blocked:
-        a log not read never passes (M1). Once the gateway is gone, its last
-        copy."""
+        """The gateway's log directory read as the episode code reads it,
+        by the one function for it (cohbench/driver/gateway_log.py; round 3,
+        M2, and round 4, A-6): copied out of the gateway container through
+        Docker, scanned for the key, unpacked into a private directory, every
+        failure retried, then the proof blocked: a log not read never passes.
+        Once the gateway is gone, its last copy."""
         import shutil
         import tempfile
 
-        from cohbench.env.docker import copy_bytes, extract, key_hits
+        from cohbench.driver import gateway_log
+        from cohbench.env.docker import KeyLeak
 
         if self.topo is None:
             if self._gw_copy is None:
                 raise Blocked("the gateway's log was never read", {"label": self.label})
             return self._gw_copy
-        last = None
-        for attempt in range(3):
-            data, err = copy_bytes(self.topo.gateway.name, dk.GATEWAY_LOG, timeout=120)
-            if data is not None:
-                if key_hits(data, self.key):
-                    raise Blocked("the gateway's log held the key; nothing written", {"label": self.label})
-                fresh = Path(tempfile.mkdtemp(prefix=f"proof-gateway-{self.label}-"))
-                res = extract(data, fresh)
-                if res.get("ok"):
-                    if self._gw_root is not None:
-                        shutil.rmtree(self._gw_root, ignore_errors=True)
-                    self._gw_root = fresh
-                    inner = fresh / Path(dk.GATEWAY_LOG).name
-                    self._gw_copy = inner if inner.is_dir() else fresh
-                    return self._gw_copy
-                shutil.rmtree(fresh, ignore_errors=True)
-                err = res.get("error")
-            last = err
-            time.sleep(1.0)
-        raise Blocked("the gateway's log could not be read; whether the model API accepted the login is not known", {"label": self.label, "error": str(last)[:300]})
+        fresh = Path(tempfile.mkdtemp(prefix=f"proof-gateway-{self.label}-"))
+        try:
+            gateway_log.read(self.topo.gateway.name, [self.key], dest=fresh / "log")
+        except KeyLeak:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise Blocked("the gateway's log held the key; nothing written", {"label": self.label}) from None
+        except gateway_log.LogUnread as exc:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise Blocked(str(exc), {"label": self.label}) from None
+        if self._gw_root is not None:
+            shutil.rmtree(self._gw_root, ignore_errors=True)
+        self._gw_root, self._gw_copy = fresh, fresh / "log"
+        return self._gw_copy
+
+    def final_credential_check(self) -> None:
+        """The last check of this gateway, on its log after it has stopped
+        (round 4, A-6): a credential record there, or a log that cannot be
+        read, blocks the proof with the episode code's message."""
+        if self.key.kind != "chatgpt_auth" or self.topo is None:
+            return
+        try:
+            dk.run(["stop", "-t", "10", self.topo.gateway.name], check=False, timeout=60)
+            self.check_credential()
+        except Blocked as exc:
+            self.rec.block(exc.cause, exc.detail)
+        except Exception as exc:  # noqa: BLE001
+            self.rec.block(f"the gateway could not be stopped for its last credential check: {type(exc).__name__}: {exc}"[:300], {"label": self.label})
 
     def gateway_records(self) -> list[dict[str, Any]]:
         return gatewaylog.load(self.gateway_log())
@@ -477,20 +484,24 @@ class Workspace:
             time.sleep(poll_s)
 
     def check_credential(self) -> None:
-        """A2-B1, as the episode driver does: at every hand-back and at the
-        end of every operation (round 3, M1), whatever the run's status, a
-        credential record since the last look blocks the proof with the
-        episode code's message and renewal hint."""
-        if self.key.kind != "chatgpt_auth" or (self.topo is None and self._gw_copy is None):
+        """A2-B1, as the episode driver does: at every hand-back, at the end
+        of every operation (round 3, M1) and, last, on the stopped gateway's
+        log (round 4, A-6), whatever the run's status, a credential record
+        since the last look blocks the proof with the episode code's message
+        and renewal hint, read by the one function for it."""
+        if self.key.kind != "chatgpt_auth" or self.topo is None:
             return  # an API key route, or no gateway was ever started
-        from cohbench.driver import turns
+        from cohbench.driver import gateway_log
 
         seen = self.__dict__.setdefault("_credential_seen", set())
-        records = self.gateway_records()
-        spent = [r for r in records if r.get("id") not in seen and turns.credential_refused(r)]
+        try:
+            records = gateway_log.read(self.topo.gateway.name, [self.key])
+        except gateway_log.LogUnread as exc:
+            raise Blocked(str(exc), {"label": self.label}) from None
+        spent = [r for r in records if r.get("id") not in seen and gateway_log.refused(r)]
         seen.update(r.get("id") for r in records)
         if spent:
-            raise Blocked(turns.credential_message(spent),
+            raise Blocked(gateway_log.message(spent),
                           {"gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]]})
 
     def require_completed(self, st: dict[str, Any], what: str) -> bool:

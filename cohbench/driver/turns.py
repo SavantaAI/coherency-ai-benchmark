@@ -25,6 +25,9 @@ from typing import Any
 
 from cohbench.trajectory.closing import TOOL_TYPES, closing_item
 
+# The gateway's credential records: one definition (round 4, A-6).
+from .gateway_log import refused as credential_refused
+
 TERMINAL = {"completed", "failed", "cancelled", "interrupted", "rolled_back"}
 SEND_TO_USER = "send_to_user"
 
@@ -410,26 +413,6 @@ CREDIT_MESSAGE = "credit balance is too low"
 
 # A subscription's own refusal: the ChatGPT backend's usage-limit error.
 USAGE_LIMIT_TYPES = {"usage_limit_reached", "usage_not_included"}
-# What the gateway writes on a subscription route's request when its login
-# is spent (gateway/README.md, "Subscription credentials").
-CREDENTIAL_PROBLEMS = {"expired", "rejected", "refresh_attempted"}
-
-
-def credential_refused(rec: dict[str, Any]) -> bool:
-    """The gateway's explicit record that a subscription login was expired,
-    rejected by the upstream, or that the client tried to refresh it: on
-    any request of the route, whatever its kind or stored body (A-B1)."""
-    return rec.get("credential_problem") in CREDENTIAL_PROBLEMS
-
-
-def credential_message(spent: list[dict[str, Any]]) -> str:
-    """The one message for a spent subscription login, wherever it is found
-    (a hand-back, the episode's end, the exported log, a probe's gateway)."""
-    from gateway.credentials import RENEW_HINT
-
-    return f"the model API rejected the subscription login, or it has expired ({spent[0].get('credential_problem')}); {RENEW_HINT}"
-
-
 def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
     if rec is not None and credential_refused(rec):
         return True

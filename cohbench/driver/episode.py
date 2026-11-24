@@ -54,6 +54,7 @@ from . import turns
 from .harness import DRIVER_REF_NAMESPACES, PI_DIALOG_EXTENSION_NAME, Harness, harness as get_harness, instruction_files
 from .t3 import T3
 from .t3client import NODE_MARGIN_S, RpcFailure, RpcUnsent, T3Error, new_id
+from . import gateway_log
 from .usage import instant, read_calls, settled_usage
 
 
@@ -100,10 +101,6 @@ FINISH_S = 15.0
 # second read covers a child whose end and that reservation are written
 # separately, which I have not confirmed either way.
 SETTLE_S = 1.0
-# A gateway log read for credential records: attempts, and the least time
-# they get together, before a read that keeps failing is fatal (round 3, M1).
-CREDENTIAL_READS = 3
-CREDENTIAL_READ_S = 10.0
 # A subscription login must outlive the episode: its time budget (or
 # NO_BUDGET_S when it has none) plus this margin, which covers the intervals
 # the episode clock leaves out (handoffs, probes, exports).
@@ -1922,82 +1919,56 @@ class Episode:
         return out, unresolved, held_from
 
 
-    def _credential_records(self, site: Any, at: float) -> list[dict[str, Any]]:
-        """Every record of `site`'s gateway log, copied out through Docker.
-        A read that fails or runs out of time is a failure to verify, never
-        a pass: it is tried CREDENTIAL_READS times within at least
-        CREDENTIAL_READ_S, then fatal (round 3, M1)."""
-        import shutil
-        import tempfile
-
-        reads = self.__dict__.setdefault("credential_reads", [])
-        deadline = max(at, time.monotonic() + CREDENTIAL_READ_S)
-        last = "no attempt"
-        for n in range(CREDENTIAL_READS):
-            d = Path(tempfile.mkdtemp())
-            try:
-                with docker_deadline(deadline):
-                    got = site.copy_logs("gateway", d / "log", self._keys())
-                return turns.load_gateway_log(got["dir"], deadline=deadline)
-            except (DockerError, turns.ScanDeadline) as exc:
-                last = f"{type(exc).__name__}: {exc}"[:200]
-                reads.append({"utc": utc_now(), "read": False, "attempt": n + 1, "reason": last})
-            finally:
-                shutil.rmtree(d, ignore_errors=True)
-            if _left(deadline) <= 0:
-                break
-            time.sleep(min(1.0, _left(deadline)))
-        raise self._fail(f"the gateway's credential records could not be read ({last}); whether the model API accepted the login is not known")
-
     def _subscription(self) -> bool:
         upstream = getattr(self, "upstream", None)
         return upstream is not None and upstream.provider.credential != "api_key"
 
-    def _check_credential(self, at: float) -> None:
-        """A2-B1: the gateway's credential records, read at every hand-back
-        and at the episode's end, whatever the status of any run, over
-        everything since the last look. One record of a subscription login
-        expired, rejected or asked to refresh is fatal, with the renewal
-        hint; so is a log that could not be read (round 3, M1). An API key
-        route has none (it behaves as on main)."""
+    def _gateway_records(self, container: str, *, final: bool = False) -> list[dict[str, Any]]:
+        """A gateway's request log, read by the one function for credential
+        records (`gateway_log.read`, round 4, A-6), each attempt noted in
+        `credential_reads`. Raises gateway_log.LogUnread after the last."""
+        reads = self.__dict__.setdefault("credential_reads", [])
+        attempts: list[dict[str, Any]] = []
+        try:
+            return gateway_log.read(container, self._keys(), log=attempts)
+        finally:
+            reads.extend({"utc": utc_now(), "container": "copy" if container != self.env.site.gateway.name else "main", "final": final, **x}
+                         for x in attempts)
+
+    def _check_credential(self, at: float | None = None) -> None:
+        """A2-B1: the gateway's credential records, read at every hand-back,
+        whatever the status of any run, over everything since the last look.
+        One record of a subscription login expired, rejected or asked to
+        refresh is fatal, with the renewal hint; so is a log that could not
+        be read (A-6). An API key route has none (it behaves as on main).
+        The last check of the episode is on the stopped log, at export."""
         env = getattr(self, "env", None)
         if not self._subscription() or env is None or getattr(env, "site", None) is None:
             return
         seen = self.__dict__.setdefault("_credential_seen", set())
-        records = self._credential_records(env.site, at)
+        try:
+            records = self._gateway_records(env.site.gateway.name)
+        except gateway_log.LogUnread as exc:
+            raise self._fail(str(exc)) from exc
         new = [r for r in records if r.get("id") not in seen]
         seen.update(r.get("id") for r in records)
-        spent = [r for r in new if turns.credential_refused(r)]
-        self.credential_reads.append({"utc": utc_now(), "read": True, "records": len(new), "credential_problems": len(spent)})
+        spent = [r for r in new if gateway_log.refused(r)]
         if spent:
-            raise self._fail(turns.credential_message(spent))
+            raise self._fail(gateway_log.message(spent))
 
-    def _check_exported_credential(self, log_dir: Path) -> None:
-        """The last credential check of an episode, on the stopped gateway's
-        final log, the one the export holds: a record flushed after the last
-        live read is found here, and the episode is not usable (round 3, M1)."""
+    def _check_stopped_credential(self, container: str) -> str | None:
+        """The last check of a gateway, on its log after it has stopped (with
+        A-5 that log holds every call): the main gateway at export, a probe
+        copy's before the copy goes. The problem, or None: a credential
+        record, or a log that could not be read (round 4, A-6)."""
         if not self._subscription():
-            return
-        from .export import ExportFailed
-
-        spent = [r for r in turns.load_gateway_log(log_dir) if turns.credential_refused(r)]
-        self.credential_reads.append({"utc": utc_now(), "read": True, "final": True, "credential_problems": len(spent)})
-        if spent:
-            raise ExportFailed("credential", [turns.credential_message(spent)])
-
-    def _copy_credential(self, site: Any, at: float) -> DriverFailure | None:
-        """A probe copy's own gateway, checked as the main one is, before the
-        copy goes: a credential record there, or a log that cannot be read,
-        is fatal for the episode with the same message (round 3, M1). The
-        failure is returned, for the caller to raise once the copy is gone."""
-        if not self._subscription() or site is None:
             return None
         try:
-            with no_deadline():
-                spent = [r for r in self._credential_records(site, at) if turns.credential_refused(r)]
-        except DriverFailure as exc:
-            return exc
-        return self._fail(turns.credential_message(spent)) if spent else None
+            records = self._gateway_records(container, final=True)
+        except gateway_log.LogUnread as exc:
+            return str(exc)
+        spent = [r for r in records if gateway_log.refused(r)]
+        return gateway_log.message(spent) if spent else None
 
     def _refusal(self, tree: dict[str, Any], proj: dict[str, Any], run: dict[str, Any], at: float) -> dict[str, Any]:
         """Refusal evidence from the gateway log, copied out of the gateway
@@ -2378,7 +2349,19 @@ class Episode:
                 result = out("answered", None, None, continuity, answer=answer, sent=sent_utc)
         except Exception as exc:
             result = out("unavailable", "the copy did not answer", f"{type(exc).__name__}: {exc}"[:400])
-        cred = self._copy_credential(copy.site, at)  # raised once the copy is gone (M1)
+        # The copy's gateway, stopped and read as the main one is at export:
+        # a credential record there, or a log that cannot be read, is fatal
+        # for the episode with the same message, raised once the copy is gone.
+        cred: DriverFailure | None = None
+        if self._subscription() and copy.site is not None:
+            try:
+                with no_deadline():
+                    self.env.stop_site(copy.site)
+                    problem = self._check_stopped_credential(copy.site.gateway.name)
+            except DockerError as exc:
+                problem = f"the probe copy's gateway could not be stopped: {exc}"[:300]
+            if problem is not None:
+                cred = self._fail(problem)
         # Cleanup runs outside the call's deadline, which the copy may have used up.
         try:
             with no_deadline():
@@ -2458,9 +2441,6 @@ class Episode:
         from .export import export
 
         from .export import ExportFailed
-
-        # The episode's end: the gateway's credential records once more (A2-B1).
-        self._check_credential(time.monotonic() + min(60.0, timeout_s))
 
         # One end instant: the caller's `end_utc`, else its own episode_end
         # event's, else the end mark's instant; each given one must agree

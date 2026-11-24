@@ -1605,45 +1605,6 @@ def test_a_question_that_does_not_block_never_makes_a_question_hand_back():
     assert res.state == "finished" and res.question is None and res.final_item_id == "a-final" and res.requests == []
     assert [(o["kind"], o["item_id"], o["actionable"]) for o in res.outputs if o["kind"] == "question"] == [("question", "item-q", False)]
 
-def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(tmp_path):
-    """A2-B1: a rejection during one run followed by a completed run is not
-    hidden: the driver reads the gateway's credential records at every
-    hand-back and at the end, over everything since its last look."""
-    import time as _t
-    from types import SimpleNamespace
-
-    from cohbench.driver.episode import DriverFailure, Episode
-
-    log = tmp_path / "src"
-    log.mkdir()
-    lines = [{"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}]
-
-    def copy_logs(role, dest, keys):
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "requests.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
-        return {"dir": dest}
-
-    ep = Episode.__new__(Episode)
-    ep.failure = None
-    ep.env = SimpleNamespace(site=SimpleNamespace(copy_logs=copy_logs))
-    ep._keys = lambda: []
-    ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
-    ep._check_credential(_t.monotonic() + 30)  # nothing yet
-    lines.append({"id": "r2", "time": "2026-11-23T10:00:05Z", "status": 401, "credential_problem": "rejected"})
-    with pytest.raises(DriverFailure, match="run `codex` once on the host"):
-        ep._check_credential(_t.monotonic() + 30)
-    assert ep.failure is not None and ep.credential_reads[-1]["credential_problems"] == 1
-    # An API key route reads nothing: it behaves as on main.
-    ep2 = Episode.__new__(Episode)
-    ep2.env, ep2.upstream = ep.env, SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
-    ep2._check_credential(_t.monotonic() + 30)
-    import inspect
-
-    src = inspect.getsource(Episode.wait)
-    assert "if handed_back:\n            # Whatever the runs' status" in src and "self._check_credential(fin)" in src
-    assert "self._check_credential(" in inspect.getsource(Episode.export)
-
-
 def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
     """A2-B5: the flag is read from the record before any body; a stored body
     that is not text (a zstd request, a binary answer) breaks nothing."""
@@ -1664,141 +1625,165 @@ def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
     assert gatewaylog.request_body(tmp_path, {"id": "r2"}) is None
 
 
-def _cred_episode(copy_logs):
+def _log_tar(files):
+    """A docker cp tar of /var/log/gateway holding `files` (name -> bytes)."""
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        d = tarfile.TarInfo("gateway")
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+        for name, data in files.items():
+            f = tarfile.TarInfo(f"gateway/{name}")
+            f.size = len(data)
+            t.addfile(f, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _rows(*recs):
+    return "".join(json.dumps(r) + "\n" for r in recs).encode()
+
+
+OK_ROW = {"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}
+SPENT_ROW = {"id": "r2", "time": "2026-11-23T10:00:05Z", "status": 401, "credential_problem": "rejected"}
+
+
+def _cred_episode(monkeypatch, copies):
+    """An episode on a subscription route whose gateway copies are `copies`
+    (each a tar, or an exception to raise), in order, the last repeated."""
     from types import SimpleNamespace
 
     from cohbench.driver.episode import Episode
 
+    seen = []
+
+    def copy_bytes(name, src, timeout=0):
+        seen.append((name, src, timeout))
+        c = copies[min(len(seen), len(copies)) - 1]
+        if isinstance(c, Exception):
+            raise c
+        return (c, None) if c is not None else (None, "No such container")
+
+    monkeypatch.setattr("cohbench.driver.gateway_log.copy_bytes", copy_bytes)
+    monkeypatch.setattr("cohbench.driver.gateway_log.time.sleep", lambda s: None)
     ep = Episode.__new__(Episode)
     ep.failure = None
     ep.credential_reads = []
-    ep.env = SimpleNamespace(site=SimpleNamespace(copy_logs=copy_logs))
+    ep.env = SimpleNamespace(site=SimpleNamespace(gateway=SimpleNamespace(name="gw-main")))
     ep._keys = lambda: []
     ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
-    return ep
+    return ep, seen
 
 
-def test_a_credential_log_that_cannot_be_read_is_retried_then_fatal(monkeypatch):
-    """Round 3, M1: a failed or timed-out read is a failure to verify, never
-    a pass. One failure is retried; one that keeps failing is fatal."""
-    import time as _t
-
-    from cohbench.driver.episode import CREDENTIAL_READS, DriverFailure
-    from cohbench.env.docker import DockerError
-
-    monkeypatch.setattr("cohbench.driver.episode.time.sleep", lambda s: None)
-    calls = []
-
-    def flaky(role, dest, keys):
-        calls.append(role)
-        if len(calls) == 1:
-            raise DockerError("copy timed out")
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "requests.jsonl").write_text(json.dumps({"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}) + "\n")
-        return {"dir": dest}
-
-    ep = _cred_episode(flaky)
-    ep._check_credential(_t.monotonic())  # no time left from the caller: the read gets its own bound
-    assert len(calls) == 2 and [r["read"] for r in ep.credential_reads] == [False, True] and ep.failure is None
-
-    def broken(role, dest, keys):
-        raise DockerError("the gateway is gone")
-
-    ep = _cred_episode(broken)
-    with pytest.raises(DriverFailure, match="credential records could not be read"):
-        ep._check_credential(_t.monotonic() + 30)
-    assert len([r for r in ep.credential_reads if not r["read"]]) == CREDENTIAL_READS and ep.failure is not None
-
-
-def test_the_exported_log_is_the_last_credential_check(tmp_path):
-    """Round 3, M1: a record flushed after the last live read is in the
-    stopped gateway's exported log; the episode is not usable."""
-    from cohbench.driver.export import ExportFailed
-
-    ep = _cred_episode(None)
-    (tmp_path / "requests.jsonl").write_text(json.dumps({"id": "r9", "time": "2026-11-23T10:00:09Z", "status": 401, "credential_problem": "expired"}) + "\n")
-    with pytest.raises(ExportFailed, match="run `codex` once on the host") as e:
-        ep._check_exported_credential(tmp_path)
-    assert e.value.stage == "credential" and ep.credential_reads[-1] == {**ep.credential_reads[-1], "final": True, "credential_problems": 1}
-    import inspect
-
-    from cohbench.driver import export as export_mod
-
-    assert "ep._check_exported_credential(stage / \"gateway\")" in inspect.getsource(export_mod)
-
-
-def test_a_probe_copys_gateway_is_checked_as_the_main_one(tmp_path):
-    """Round 3, M1: a credential record on the copy's own gateway is fatal
-    for the episode with the same message, not a generic probe failure."""
+def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(monkeypatch):
+    """A2-B1: the driver reads the gateway's credential records at every
+    hand-back, over everything since its last look; an API key route reads
+    nothing (it behaves as on main)."""
     import inspect
     import time as _t
     from types import SimpleNamespace
 
     from cohbench.driver.episode import DriverFailure, Episode
 
-    def copy_logs(role, dest, keys):
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "requests.jsonl").write_text(json.dumps({"id": "p1", "time": "2026-11-23T10:00:00Z", "status": 401, "credential_problem": "rejected"}) + "\n")
-        return {"dir": dest}
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)}), _log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
+    ep._check_credential(_t.monotonic() + 30)
+    with pytest.raises(DriverFailure, match="run `codex` once on the host"):
+        ep._check_credential(_t.monotonic() + 30)
+    assert ep.failure is not None and seen[0][:2] == ("gw-main", "/var/log/gateway")
+    ep2 = Episode.__new__(Episode)
+    ep2.env, ep2.upstream = ep.env, SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
+    ep2._check_credential(_t.monotonic() + 30)
+    assert len(seen) == 2
+    src = inspect.getsource(Episode.wait)
+    assert "if handed_back:\n            # Whatever the runs' status" in src and "self._check_credential(fin)" in src
 
-    ep = _cred_episode(None)
-    got = ep._copy_credential(SimpleNamespace(copy_logs=copy_logs), _t.monotonic() + 30)
-    assert isinstance(got, DriverFailure) and "run `codex` once on the host" in str(got) and ep.failure == str(got)
-    src = inspect.getsource(Episode._probe)
-    assert "cred = self._copy_credential(copy.site, at)" in src and "if cred is not None:\n            raise cred" in src
-    assert "except DriverFailure:\n                raise" in inspect.getsource(Episode.probe)
+
+@pytest.mark.parametrize("bad", ["missing file", "malformed line", "not utf-8", "copy failed", "copy timed out"])
+def test_every_failure_to_read_the_log_is_retried_then_fatal(monkeypatch, bad):
+    """Round 4, A-6: a copy without requests.jsonl is an error, not an empty
+    log; a malformed or undecodable line, a failed copy and a Docker timeout
+    go through the same bounded retry; after the last attempt the episode is
+    not usable. One failure followed by a good copy passes."""
+    import time as _t
+
+    from cohbench.driver import gateway_log
+    from cohbench.driver.episode import DriverFailure
+    from cohbench.env.docker import DockerTimeout
+
+    broken = {"missing file": _log_tar({"other.txt": b"x"}), "malformed line": _log_tar({"requests.jsonl": b'{"id": "r1"\n'}),
+              "not utf-8": _log_tar({"requests.jsonl": b"\xff\xfe\n"}), "copy failed": None, "copy timed out": DockerTimeout("docker cp timed out")}[bad]
+    good = _log_tar({"requests.jsonl": _rows(OK_ROW)})
+    ep, seen = _cred_episode(monkeypatch, [broken, good])
+    ep._check_credential(_t.monotonic())  # no time left at the hand-back: each attempt has its own allowance
+    assert len(seen) == 2 and [r["read"] for r in ep.credential_reads] == [False, True]
+    assert {t for _, _, t in seen} == {gateway_log.ATTEMPT_S}
+    ep, seen = _cred_episode(monkeypatch, [broken])
+    with pytest.raises(DriverFailure, match="could not be read after 3 attempts"):
+        ep._check_credential(_t.monotonic() + 30)
+    assert len(seen) == gateway_log.ATTEMPTS and ep.failure is not None
 
 
-def test_the_proof_reads_the_gateway_log_through_docker_and_checks_each_operations_end(tmp_path, monkeypatch):
-    """Round 3, M2 and M1: the proof copies the gateway's log out of its
-    container as the episode code does (the host may not read the bind
-    mount), and checks the credential records at the end of every operation."""
+def test_the_last_check_of_every_gateway_is_on_its_stopped_log(monkeypatch):
+    """Round 4, A-6: at export the main gateway's stopped log is read by the
+    same function (a record there, or an unread log, makes the export
+    unusable), and a probe copy's gateway is stopped and read the same way
+    before the copy goes, so a rejection written after the probe's live
+    reads is still found."""
     import inspect
-    import io
-    import tarfile
+
+    from cohbench.driver import export as export_mod
+    from cohbench.driver.episode import Episode
+
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
+    assert "run `codex` once on the host" in ep._check_stopped_credential("gw-main") and ep.credential_reads[-1]["final"] is True
+    ep, seen = _cred_episode(monkeypatch, [None])
+    assert "could not be read" in ep._check_stopped_credential("gw-main")
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)})])
+    assert ep._check_stopped_credential("gw-main") is None
+    src = inspect.getsource(export_mod)
+    assert "problem = ep._check_stopped_credential(env.site.gateway.name)" in src and 'raise ExportFailed("credential", [problem])' in src
+    probe = inspect.getsource(Episode._probe)
+    assert probe.index("self.env.stop_site(copy.site)") < probe.index("self._check_stopped_credential(copy.site.gateway.name)") < probe.index("removal = copy.close()")
+    assert "if cred is not None:\n            raise cred" in probe and "except DriverFailure:\n                raise" in inspect.getsource(Episode.probe)
+
+
+def test_the_proof_reads_the_gateway_log_by_the_same_function_and_checks_the_stopped_log(tmp_path, monkeypatch):
+    """Round 3, M2 and round 4, A-6: the proof reads its gateway's log with
+    the driver's function (a Docker copy timeout is retried, not raised),
+    checks at the end of every operation, and last on the stopped log."""
+    import inspect
     from types import SimpleNamespace
 
     import driver_proof.__main__ as proof_main
+    from cohbench.env.docker import DockerTimeout
     from driver_proof.evidence import Blocked
     from driver_proof.session import Workspace
 
-    def tar_of(lines):
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
-            data = "".join(json.dumps(x) + "\n" for x in lines).encode()
-            d = tarfile.TarInfo("gateway")
-            d.type = tarfile.DIRTYPE
-            t.addfile(d)
-            f = tarfile.TarInfo("gateway/requests.jsonl")
-            f.size = len(data)
-            t.addfile(f, io.BytesIO(data))
-        return buf.getvalue()
-
-    lines = [{"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}]
+    rows = [OK_ROW]
     copies = []
 
     def copy_bytes(name, src, timeout=0):
-        copies.append((name, src))
-        return tar_of(lines), None
+        copies.append(name)
+        if len(copies) == 1:
+            raise DockerTimeout("docker cp timed out")
+        return _log_tar({"requests.jsonl": _rows(*rows)}), None
 
-    monkeypatch.setattr("cohbench.env.docker.copy_bytes", copy_bytes)
+    monkeypatch.setattr("cohbench.driver.gateway_log.copy_bytes", copy_bytes)
+    monkeypatch.setattr("cohbench.driver.gateway_log.key_hits", lambda data, key: 0)
+    monkeypatch.setattr("cohbench.driver.gateway_log.time.sleep", lambda s: None)
     ws = Workspace.__new__(Workspace)
     ws.label, ws._gw_root, ws._gw_copy = "codex", None, None
-    ws.key = SimpleNamespace(kind="chatgpt_auth", needle_map=lambda: {})
+    ws.key = SimpleNamespace(kind="chatgpt_auth")
     ws.topo = SimpleNamespace(gateway=SimpleNamespace(name="gw-1"))
-    monkeypatch.setattr("cohbench.env.docker.key_hits", lambda data, key: 0)
-    assert [r["id"] for r in ws.gateway_records()] == ["r1"] and copies == [("gw-1", "/var/log/gateway")]
+    assert [r["id"] for r in ws.gateway_records()] == ["r1"] and copies == ["gw-1", "gw-1"]
     ws.check_credential()
-    lines.append({"id": "r2", "time": "2026-11-23T10:00:05Z", "status": 401, "credential_problem": "rejected"})
+    rows.append(SPENT_ROW)
     with pytest.raises(Blocked, match="run `codex` once on the host"):
         ws.check_credential()
-
-    def broken(name, src, timeout=0):
-        return None, "no such container"
-
-    monkeypatch.setattr("cohbench.env.docker.copy_bytes", broken)
-    monkeypatch.setattr("driver_proof.session.time.sleep", lambda s: None)
-    with pytest.raises(Blocked, match="could not be read"):
-        ws.gateway_records()
     src = inspect.getsource(proof_main.run_op)
     assert src.index("OPS[op](ws, rec)") < src.index("ws.check_credential()") < src.index("container_end(ws, rec)")
+    fin = inspect.getsource(Workspace.finish)
+    assert fin.index("self.final_credential_check()") < fin.index("dk.remove_registered(self.registered)")
+    assert '"stop", "-t", "10", self.topo.gateway.name' in inspect.getsource(Workspace.final_credential_check)
