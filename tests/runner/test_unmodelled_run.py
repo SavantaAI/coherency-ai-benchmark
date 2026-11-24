@@ -12,17 +12,20 @@ from tests.runner.test_runner import _reset_mid_turn, budgets, chain, no_events
 
 
 def _wake_after_interrupt(monkeypatch):
-    """The driver's waits report a T3-started run only once an interrupt
-    was made: what a drain, not the main loop, would see."""
+    """Only the first wait after an interrupt reports a T3-started run: what
+    a drain, and not the main loop, sees."""
     real_wait, real_interrupt = FakeEpisode.wait, FakeEpisode.interrupt
 
     def interrupt(self):
-        self._woken = True
+        self._woken = getattr(self, "_woken", 0) or 1
         return real_interrupt(self)
 
     def wait(self, timeout_s):
         turn = real_wait(self, timeout_s)
-        return dataclasses.replace(turn, unmodelled_runs=("run-woken",)) if getattr(self, "_woken", False) else turn
+        if getattr(self, "_woken", 0) == 1:
+            self._woken = 2
+            return dataclasses.replace(turn, unmodelled_runs=("run-woken",))
+        return turn
 
     monkeypatch.setattr(FakeEpisode, "interrupt", interrupt)
     monkeypatch.setattr(FakeEpisode, "wait", wait)
