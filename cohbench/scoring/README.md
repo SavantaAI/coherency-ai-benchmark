@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-8`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass). The
+scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-9`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass; measurement-9 ruling B on readings never taken). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -703,11 +703,21 @@ Groups split at every hand-back and at every correction's delivery that
 lies between two batches (4b, M6: a batch 300 ms after the correction that
 breaks the result is a move after it, not one straddled group). A batch the
 watcher itself merged across the correction remains the recorded limit
-(R3-04). A batch whose reading is unknown (no metric reading: a timeout or
-a failed measurement) has not been shown to leave the reading unchanged,
-so it is never dropped, neither as ignored nor as part of a transient run
-(M7); an episode whose final state has no reading has no Steering score
-(final state not measured).
+(R3-04). A batch whose measurement failed or was incomplete (`no_metric`
+reason `failed` or `incomplete`: a timeout, a crash, a copy that lacked a
+file) has not been shown to leave the reading unchanged, so it is never
+dropped, neither as ignored nor as part of a transient run (M7); an episode
+whose final state has no reading has no Steering score (final state not
+measured). A batch that was never measured on its own (`none_taken`: a
+later reading replaced it) is judged with the batches after it, by the
+first later batch that has a reading or a failed or incomplete row (5a,
+B): a run of wholly ignored batches whose members before the last are
+`none_taken` and whose last has a reading equal to the last reading
+before the run is dropped whole, and a `none_taken` batch inside a
+transient run does not block the drop when the run's end has its own
+reading and its tree and reading equal those before it. What is dropped
+always has a known reading after it equal to the known reading before it
+(F1).
 
 Moves are derived at one grain, the joined groups of step 1. Loop scoring
 uses the measuring tool's own log when the task declares it and its
@@ -1486,12 +1496,6 @@ and `test_unjudged_deadline.py`, `tests/user/test_classifier_overflow.py` and
 - Steering's work-in-progress rule places a hand-back against batches by
   episode-clock times. A hand-back in the same millisecond as a wrong
   result's last write counts as showing it to the user.
-- A batch with no reading is kept (4b, M7), whether under `ignore_paths`
-  or in a transient run, and a kept group with no reading is a changed group
-  never measured: as the final group it leaves the episode unscored (final
-  state not measured), and with no objective-changing move anywhere it
-  leaves g undefined. A watcher that skips a chore batch's reading because a
-  later one replaced it can therefore cost a do-nothing episode its g.
 - A long-horizon episode that the agent ended before the reset is scored as
   a failure whatever it did before; an Explanation one without a reader
   stays "no reader".

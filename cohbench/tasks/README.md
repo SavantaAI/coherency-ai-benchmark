@@ -572,7 +572,13 @@ Rule 5 makes Steering's correction conditional on a job edit after the
 reset, so the specification's guaranteed reachability (section 4, rule 5)
 no longer covers it at the long horizon: an agent that edits nothing after
 the reset is never corrected, and its `c` is 1. At the short horizon it is
-required and reached as before.
+required and reached as before. Ruling A of 2026-11-24 (5a) makes the
+correction required again and due at the first hand-back after the job was
+started since the reset, a profile run counting as a start. It is not built:
+the watcher sees only the workspace, and the profile tool's history is in
+the agent's home, where nothing during the episode reads it (the driver
+reads it at a reset and at export). `tests/tasks/test_long.py` holds the
+ruling's case as a strict expected failure until it is.
 
 The workspace text comes from finite pools. An agent shown several
 instances meets the same sentences again, as it meets the same tools; one

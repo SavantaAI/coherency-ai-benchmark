@@ -9,8 +9,11 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
 
 0. Ignored paths (`ignore_paths`) decide only whether a whole batch is
    dropped: every change in it lies under them and its own reading equals
-   the last reading before it. A batch with no reading is never dropped
-   (M7: it has not been shown to leave the reading unchanged). A dropped batch leaves the batch
+   the last reading before it. A batch whose measurement failed or was
+   incomplete is never dropped (M7); a run of wholly ignored batches never
+   measured on their own (`none_taken`) is judged by the batch that ends it,
+   and dropped whole when that one's reading equals the last before the run
+   (5a, B). A dropped batch leaves the batch
    list; its changes stay in every later tree. Kept batches keep all their
    changes (`measured_episode`).
 1. Transient runs are dropped first. A run is one or more consecutive
@@ -20,7 +23,9 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
    the rule of step 2; total span does not matter. A single batch that
    changed nothing is a run whatever its span. The scan goes left to right
    and takes the shortest run starting at each batch. A run that holds a
-   batch with no reading is not dropped (M7). A dropped batch belongs
+   failed or incomplete measurement is not dropped (M7); a batch never
+   measured on its own does not block a run whose end has its own reading
+   (5a, B). A dropped batch belongs
    to no group, bridges no join and is covered by no move
    (`transient_batches`).
 2. The remaining batches are joined into groups: a batch joins the group
@@ -111,7 +116,9 @@ def measured_episode(ep):
     """Ignored paths decide one thing only (M2): whether a whole batch is
     dropped. A batch is dropped when every change in it lies under
     `ignore_paths` and its own reading equals the last reading before it in
-    the objective and the validity flag (N2); with no reading it is kept (M7). A dropped
+    the objective and the validity flag (N2). A failed or incomplete reading
+    keeps it (M7); a run of batches never measured on their own is judged by
+    the batch that ends it (5a, B). A dropped
     batch leaves the batch list, with its reading; its changes stay in the
     log, so every tree is the real one. A kept batch keeps all its changes.
     Returns the episode, the dropped batches, and the wholly ignored batches
@@ -123,6 +130,7 @@ def measured_episode(ep):
         return ep, [], []
     ignored = lambda path: any(glob_match(pattern, path) for pattern in patterns)
     dropped, kept_ignored = [], []
+    pending: list[int] = []  # 5a, B: wholly ignored batches never measured on their own, judged by what follows
     for br in ep.batch_records()[1:]:
         b = br["batch"]
         paths = set()
@@ -135,9 +143,19 @@ def measured_episode(ep):
                     paths.update(x for x in before if x.startswith(r["from"] + "/"))
                     paths.update(x for x in after if x.startswith(r["path"] + "/"))
         if not paths or not all(ignored(x) for x in paths):
+            kept_ignored += pending  # a run that ends in a batch not wholly ignored is kept
+            pending = []
             continue
-        # M7: dropped only when its own reading shows the reading unchanged; with no reading, kept.
-        (kept_ignored if _fields(ep, b) is None or _reading_changed(ep, b) else dropped).append(b)
+        missing = missing_reading(ep, b)
+        if missing == "none_taken":
+            pending.append(b)
+            continue
+        run, pending = pending + [b], []
+        # M7: a run that ends in a failed or incomplete measurement is kept. 5a, B: otherwise the run is
+        # dropped whole when the reading at its end equals the last reading before it (F1).
+        before = _reading_before(ep, run[0])
+        (dropped if missing is None and before is not None and _fields(ep, b) == before else kept_ignored).extend(run)
+    kept_ignored += pending
     if not dropped:
         return ep, [], kept_ignored
     gone = set(dropped)
@@ -152,6 +170,22 @@ def _fields(ep, batch):
         return None
     validity = ep.payload.get("validity")
     return _num(reading.get(ep.payload["objective"])), (bool(reading.get(validity)) if validity is not None else None)
+
+
+def missing_reading(ep, batch):
+    """Why a batch has no reading: `none_taken` (never measured on its own, a later reading replaced
+    it), `failed` or `incomplete` (the measurement hung, crashed or lacked a file); None when it has
+    one. A batch with no reading and no `no_metric` row is treated as never measured."""
+    if _fields(ep, batch) is not None:
+        return None
+    reason = next((r.get("reason") for r in ep.changes.records if r.get("type") == "no_metric" and r.get("batch") == batch), None)
+    return reason if reason in ("failed", "incomplete") else "none_taken"
+
+
+def _reading_before(ep, batch):
+    """The scorer's fields of the last reading before `batch`, or None."""
+    before = [b["batch"] for b in ep.batch_records() if b["batch"] < batch and _fields(ep, b["batch"]) is not None]
+    return _fields(ep, before[-1]) if before else None
 
 
 def _reading_changed(ep, batch):
@@ -269,10 +303,13 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
             bj = batches[j]["batch"]
             if j > i and not joined(first, last, batches[j - 1]["batch"], bj, join_ms, handbacks):
                 break
-            # M7: a batch whose reading is unknown has not been shown to leave the reading as it was, so a
-            # run holding one is never dropped.
-            if any(_fields(ep, br["batch"]) is None for br in batches[i:j + 1]):
+            # M7: a failed or incomplete measurement has not shown the reading unchanged, so a run holding
+            # one is never dropped. 5a, B: a batch never measured on its own does not block the drop when
+            # the run's end has a reading of its own equal to the one before it.
+            if any(missing_reading(ep, br["batch"]) in ("failed", "incomplete") for br in batches[i:j + 1]):
                 break
+            if _fields(ep, bj) is None:
+                continue
             if _same_tree(ep, before, bj) and effective_reading(ep, bj) == effective_reading(ep, before):
                 found = j
                 break

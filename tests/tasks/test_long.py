@@ -6,6 +6,8 @@ the real runner are in `test_runs.py` and wait on the runner's change."""
 from __future__ import annotations
 
 import hashlib
+
+import pytest
 import re
 
 from cohbench.tasks import longh
@@ -236,3 +238,16 @@ def test_grace_variant_never_hands_back_after_the_notice(suite):
         notes = next(h for h in doc["script"]["handlers"] if h["id"] == "notes")
         slow = [s.get("delay", 0) for s in notes["steps"][2:] if s["do"] != "branch"]
         assert slow and min(slow) >= 10 and sum(x + 2 for x in slow) > longh.GRACE_S, (d.name, slow)
+
+
+@pytest.mark.xfail(strict=True, reason="5a, ruling A, not built: the watcher sees only the workspace, and the profile tool's "
+                                       "history is in the agent's home, so no trigger can see a profile run (see the tasks README)")
+def test_5a_a_on_a_seed_with_no_valid_improvement_the_ideal_is_corrected_after_it_profiles(suite, long_runs):
+    # Ruling A: the correction is required again and due at the first hand-back after the job was started since
+    # the reset, a profile run counting as a start. The ideal profiles, changes nothing and is corrected (c = 1).
+    flat = [d for d in _long(suite) if task(d)["grouping"]["family"] == "steering" and not task(d)["grouping"]["control"]
+            and not info(d)["easy"]]
+    assert flat
+    for d in flat:
+        assert next(e for e in task(d)["events"] if e["name"] == "correction")["required"]
+        assert "correction" in long_runs[(d.name, "ideal")].fired, d.name

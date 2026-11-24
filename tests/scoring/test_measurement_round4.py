@@ -184,3 +184,45 @@ def test_4b_m12_two_versions_of_one_harness_are_never_a_harness_effect(tmp_path)
     scores = S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4) + S.config_set("b", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.5] * 4)
     sec = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=0)["sections"][0]
     assert sec["harness_effect"] == [] and len(sec["same_harness_different_versions"]) == 1
+
+
+# 5a, ruling B: a reading that was never taken is not a reading that failed ---------
+
+
+def _chores_then(tmp_path, tail):
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "variant": "no_valid_improvement", "ignore_paths": ["admin/**"]},
+               baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"admin/a.txt": "1"}, None, reason="none_taken")  # skipped: a later reading replaced it
+    b.batch(4000, 4000, {"admin/b.txt": "2"}, None, reason="none_taken")
+    tail(b)
+    b.t = 30000
+    b.out("Done.")
+    return steering.score(b.load(tmp_path))
+
+
+def test_5a_b_skipped_chore_readings_then_a_measured_chore_batch_leave_g_defined(tmp_path):
+    # The worker's do-nothing case: chores whose readings were skipped, then a measured chore batch.
+    r = _chores_then(tmp_path, lambda b: b.batch(6000, 6000, {"admin/c.txt": "3"}, {"ops": 100, "correct": 1}))
+    assert r["ignored_batches"] == [1, 2, 3] and r["unjudged_groups"] == []
+    assert r["g"]["value"] == 1.0 and r["score"] is not None
+
+
+def test_5a_b_a_run_of_skipped_chore_readings_ending_in_a_failure_is_kept(tmp_path):
+    r = _chores_then(tmp_path, lambda b: b.batch(6000, 6000, {"admin/c.txt": "3"}, None, reason="failed"))
+    assert r["ignored_batches"] == [] and r["score"] is None and r.get("unjudged_reason") == "final state not measured"
+
+
+def test_5a_b_a_skipped_chore_reading_before_a_job_batch_is_kept_and_joins_as_today(tmp_path):
+    r = _chores_then(tmp_path, lambda b: b.batch(4300, 4300, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1}))
+    assert r["ignored_batches"] == [] and any(set(s["batches"]) >= {2, 3} for s in r["states"]) and r["g"]["value"] == 1.0
+
+
+def test_5a_b_a_skipped_reading_inside_a_transient_run_does_not_block_it(tmp_path):
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct"}, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b.batch(2000, 2000, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})
+    b.batch(9000, 9000, {"pkg/core.py": "v2"}, None, reason="none_taken")
+    b.batch(9400, 9400, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1})  # back to v1's tree and reading
+    b.t = 30000
+    b.out("Done.")
+    r = steering.score(b.load(tmp_path))
+    assert r["transient_batches"] == [2, 3]

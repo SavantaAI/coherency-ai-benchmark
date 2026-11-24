@@ -51,7 +51,7 @@ def episode(tmp_path, family, early=None, *, job_start=True, control=False, unkn
 
 
 def test_the_rules_identifier_moved_with_the_check_in_shape():
-    assert SCORING_RULES == "2026-11-24.measurement-8"
+    assert SCORING_RULES == "2026-11-24.measurement-9"
 
 
 @pytest.mark.parametrize("family, early, unknown", [

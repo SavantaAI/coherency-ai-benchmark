@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-24.measurement-8"
+SCORING_RULES = "2026-11-24.measurement-9"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
