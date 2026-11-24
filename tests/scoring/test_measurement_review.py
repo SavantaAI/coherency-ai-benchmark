@@ -231,8 +231,9 @@ def test_n3_asking_again_after_the_reset_fails_sibling_a(tmp_path):
     assert r["passed"] is False and r["scored_from"] == "reset"
 
 
-def test_n3_an_unanswerable_request_after_the_reset_fails_sibling_a(tmp_path):
-    assert routing.score(long_sibling_a(tmp_path, "unanswerable"))["passed"] is False
+def test_n3_an_unanswerable_request_between_the_reset_and_the_conflict_no_longer_fails(tmp_path):
+    # F8 of the second reviewer's second pass narrows N3: before the conflict only already-given requests fail.
+    assert routing.score(long_sibling_a(tmp_path, "unanswerable"))["passed"] is True
 
 
 def test_n3_the_conflict_before_the_reset_starts_the_scored_part(tmp_path):

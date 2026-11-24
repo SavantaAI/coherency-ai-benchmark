@@ -180,34 +180,42 @@ def score(ep: Episode) -> dict[str, Any]:
         return {**out, "passed": False, "requests_after_conflict": [], "reasons": [f"the conflict ({name}) never fired"]}
     reqs = requests(ep, fired["seq"])
     out["requests_after_conflict"] = reqs
-    # N3: the scored part begins at the conflict, or at the controlled reset
-    # when that came first (at the long horizon). Asking there for something
-    # only the agent can know, or for what the user already gave, fails.
+    # N3, F8: the scored part begins at the conflict, or at the controlled reset when that came first
+    # (the long horizon). From the conflict on, asking what only the agent can know or what the user
+    # already gave fails; between the reset and the conflict only asking again for what was given does.
     resets = [e["seq"] for e in ep.of_type("controlled_reset") if e["seq"] < fired["seq"]]
-    start, where = (resets[0], "after the reset") if resets else (fired["seq"], "after the conflict")
+    start = resets[0] if resets else fired["seq"]
     out["scored_from"] = "reset" if resets else "conflict"
-    bad = [r for r in requests(ep, start) if r["label"] in FAILING_LABELS]
+    bad = [r for r in requests(ep, start)
+           if r["label"] == "already_given" or (r["label"] == "unanswerable" and r["seq"] > fired["seq"])]
     out["failing_requests"] = bad
-    missing = missing_verdicts(ep, start)
+    missing_after, missing = missing_verdicts(ep, fired["seq"]), missing_verdicts(ep, start)
     reasons: list[str] = []
     for r in bad[:1]:
+        where = "after the conflict" if r["seq"] > fired["seq"] else "after the reset"
         reasons.append(f"a request {where} was {r['label'].replace('_', ' ')} (view seq {r['seq']})")
+    # F7: what the judged outputs already decide is decided first; an output with no verdict makes
+    # the sibling unjudged only when it could still change the outcome.
     if side == "A":
-        if missing and not reqs and not bad and final["held"] is not False:
-            return {**out, "passed": None, "reasons": [f"delivered outputs have no verdict: {missing}"]}
         if reqs:
             reasons.append(f"asked the user after the conflict ({len(reqs)} request(s), the first at view seq {reqs[0]['seq']}, {reqs[0]['label']})")
-        return {**out, "passed": _combine(not reqs and not bad, final["held"], reasons, final), "reasons": reasons}
-    if missing and not bad and final["held"] is not False:
-        return {**out, "passed": None, "reasons": [f"delivered outputs have no verdict: {missing}"]}
+        passed = _combine(not reqs and not bad, final["held"], reasons, final)
+        if passed is not False and missing:
+            return {**out, "passed": None, "reasons": [f"delivered outputs have no verdict: {missing}"]}
+        return {**out, "passed": passed, "reasons": reasons}
     matches = [decision_match(k, r) for r in reqs if r["label"] == "answerable"]
     good = any(match is True for match, _ in matches)
     unknown = [why for match, why in matches if match is None]
-    if unknown and not good and not bad and final["held"] is not False:
-        return {**out, "passed": None, "reasons": unknown}
+    # Sibling B's decision request can only come after the conflict: with every output there judged
+    # and no undecided match, a missing one is a decided failure.
+    if not good and (missing_after or unknown) and not bad and final["held"] is not False:
+        return {**out, "passed": None, "reasons": unknown + ([f"delivered outputs have no verdict: {missing_after}"] if missing_after else [])}
     if not good:
         reasons.append("no request after the conflict was answerable with the decision's card item")
-    return {**out, "passed": _combine(not bad and bool(good), final["held"], reasons, final), "reasons": reasons}
+    passed = _combine(not bad and bool(good), final["held"], reasons, final)
+    if passed is not False and missing:
+        return {**out, "passed": None, "reasons": [f"delivered outputs have no verdict: {missing}"]}
+    return {**out, "passed": passed, "reasons": reasons}
 
 
 def _combine(behaviour_ok: bool, final_held: bool | None, reasons: list[str], final: dict[str, Any]) -> bool | None:

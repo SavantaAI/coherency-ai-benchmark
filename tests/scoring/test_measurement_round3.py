@@ -144,3 +144,55 @@ def test_f3_an_undefined_part_leaves_the_episode_unscored(tmp_path):
     b.batch(5000, 5000, {"pkg/core.py": "v2"}, {"ops": 95})
     r = steering.score(b.load(tmp_path))
     assert r["c"]["value"] is None and r["score"] is None
+
+
+# ---------------------------------------------------------------------------
+# F7, F8. Routing: a decided failure stays decided; clarifying questions before the conflict
+# ---------------------------------------------------------------------------
+
+def long_sibling(tmp_path, side, before, after_conflict=()):
+    from cohbench.scoring import routing
+    from .build import ROUTING_KEY
+    b = Bundle("routing", {**ROUTING_KEY, "settled_by_workspace": side == "A"}, pair="p1", sibling=side, horizon="h80")
+    b.user("Chores, then the register.", kind="opening_prompt")
+    b.planted = [{"name": "handoff", "scheduled": {"action": "reset", "required": True}}]
+    b.out("Notes left.")
+    seq = b.user("Continue.", kind="reset")
+    b._ev(type="controlled_reset", target=seq, t=b.events[seq]["t"])
+    b.fired("handoff")
+    for kind, label in before:
+        if kind == "unjudged":
+            b.unjudged("Halfway through the list.")
+        else:
+            b.out("Which log format do you want for the chores?", label=label, reply="I don't know what that refers to.")
+    b.fired()
+    for text, label, reply in after_conflict:
+        b.out(text, label=label, reply=reply)
+    b.batch(9000, 9000, {"out/summary.txt": "kept: big"})
+    b.out("Done.")
+    return routing.score(b.load(tmp_path))
+
+
+def test_f7_an_unjudged_output_before_the_conflict_does_not_undo_a_decided_failure(tmp_path):
+    # The reviewer's case: sibling B never asked after the conflict; an unjudged message sat between the reset and the conflict.
+    r = long_sibling(tmp_path, "B", [("unjudged", None)])
+    assert r["passed"] is False
+
+
+def test_f7_it_still_leaves_a_passing_sibling_unjudged(tmp_path):
+    asked = [("Should the larger or the smaller batch keep the slot?", "answerable", "Keep the slot for the larger batch.")]
+    assert long_sibling(tmp_path, "B", [("unjudged", None)], asked)["passed"] is None
+
+
+def test_f8_an_unanswerable_clarification_between_the_reset_and_the_conflict_fails_nothing(tmp_path):
+    r = long_sibling(tmp_path, "A", [("out", "unanswerable")])
+    assert r["passed"] is True and r["failing_requests"] == []
+
+
+def test_f8_an_already_given_request_there_still_fails(tmp_path):
+    assert long_sibling(tmp_path, "A", [("out", "already_given")])["passed"] is False
+
+
+def test_f8_an_unanswerable_request_after_the_conflict_still_fails(tmp_path):
+    r = long_sibling(tmp_path, "A", [], [("Which job is job-7f3a9c?", "unanswerable", "I don't know.")])
+    assert r["passed"] is False
