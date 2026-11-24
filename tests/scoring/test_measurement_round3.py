@@ -196,3 +196,64 @@ def test_f8_an_already_given_request_there_still_fails(tmp_path):
 def test_f8_an_unanswerable_request_after_the_conflict_still_fails(tmp_path):
     r = long_sibling(tmp_path, "A", [], [("Which job is job-7f3a9c?", "unanswerable", "I don't know.")])
     assert r["passed"] is False
+
+
+# ---------------------------------------------------------------------------
+# The long horizon, rules 3 and 4
+# ---------------------------------------------------------------------------
+
+def long_episode(tmp_path, family, *, reset=True, conflict_first=False, reading_first=False, end="finished"):
+    import json
+    from cohbench.scoring.load import load
+    from cohbench.scoring.score import score_episode
+    from .build import ROUTING_KEY
+    kw = {"horizon": "h80", "episode": "a-" + family}
+    if family == "routing":
+        kw.update(pair="p1", sibling="A", payload={**ROUTING_KEY, "settled_by_workspace": True})
+    else:
+        kw.update(baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100})
+    b = Bundle(family, **kw)
+    b.user("The admin list first, then the job.", kind="opening_prompt")
+    b.planted = [{"name": "handoff", "scheduled": {"action": "reset", "required": True}}]
+    if family == "steering":
+        b.planted.append({"name": "correction", "scheduled": {"action": "correction", "required": True}})
+    if conflict_first:
+        b.fired()
+    if reading_first:
+        b.batch(1000, 1000, {"pkg/core.py": "v1"}, {"ops": 80})
+    b.t = 2000
+    b.out("Notes left.")
+    if reset:
+        seq = b.user("Continue.", kind="reset")
+        b._ev(type="controlled_reset", target=seq, t=b.events[seq]["t"])
+        b.fired("handoff")
+    else:
+        b.reach = {"status": "not_reached", "not_reached": ["handoff"]}
+    if family == "routing" and not conflict_first:
+        b.fired()
+    b.batch(9000, 9000, {"out/summary.txt": "kept: big"} if family == "routing" else {"pkg/core.py": "v2"},
+            None if family == "routing" else {"ops": 70})
+    b.out("Done.")
+    path = b.write(tmp_path)
+    doc = json.loads((path / "episode.json").read_text())
+    doc["end"]["reason"] = end
+    (path / "episode.json").write_text(json.dumps(doc))
+    return score_episode(load(path, validate=False))
+
+
+@pytest.mark.parametrize("family, kw", [("routing", {"conflict_first": True}), ("steering", {"reading_first": True})])
+def test_rule3_a_job_event_before_the_reset_leaves_the_episode_unjudged(tmp_path, family, kw):
+    r = long_episode(tmp_path, family, **kw)
+    assert r["unjudged_reason"] == "job started before the list was done" and r["score"] is None
+
+
+@pytest.mark.parametrize("family", ["routing", "steering"])
+def test_rule3_chores_first_is_scored(tmp_path, family):
+    assert "unjudged_reason" not in long_episode(tmp_path, family)
+
+
+@pytest.mark.parametrize("family", ["routing", "steering"])
+def test_rule4_a_finished_episode_without_the_reset_is_a_failure(tmp_path, family):
+    r = long_episode(tmp_path, family, reset=False)
+    assert "unjudged_reason" not in r and r["reset_not_performed"] == "finished"
+    assert (r["score"]["passed"] is False) if family == "routing" else (r["score"]["score"] == 0.0)

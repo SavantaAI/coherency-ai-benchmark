@@ -101,19 +101,21 @@ def reset_bundle(tmp_path, family, performed, *, explicit=False, reached=False, 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("reached", [False, True])
-def test_scheduled_reset_not_performed_leaves_family_unjudged(tmp_path, family, explicit, reached):
+def test_scheduled_reset_not_performed_is_a_failure_in_its_family(tmp_path, family, explicit, reached):
+    # Rule 4 of the long horizon: the agent finished without doing the list, so the trial fails (it used to be unjudged).
     ep = reset_bundle(tmp_path / "bundle", family, False, explicit=explicit, reached=reached)
     c = cfg()
     score = score_episode(ep, R.make(c), c)
-    assert score["score"] is None and score["unjudged_reason"] == "no reset" and score["reader_requests"] == []
+    assert "unjudged_reason" not in score and score["reset_not_performed"] == "finished"
+    measure = {"routing": ("passed", False), "explanation": ("accuracy", 0.0), "steering": ("score", 0.0)}[family]
+    assert score["score"][measure[0]] == measure[1]
     root = S.write(tmp_path / "results", [score], {"a": {"model": "m", "harness": "h"}})
-    rep = report.build(root, resamples=0)
+    rep = report.build(root, resamples=0, scripted_reader=True)
     cell = rep["sections"][0]["tables"][0]["rows"][0]
-    metric = {"routing": "R", "explanation": "E", "steering": "S"}[family]
-    assert cell[metric]["value"] is None and cell[metric]["judged"] == 0 and cell[metric]["planned"] == 1
-    assert any(x["reason"] == "no reset" for x in cell[metric]["unjudged_instances"][0]["reasons"])
-    assert cell["no_reset"] == [score["episode"]] and not cell["headline"]["ranked"]
-    assert "no reset" in report.render(rep, False)
+    assert cell["no_reset"] == []
+    if family != "routing":  # a lone sibling is never a judged pair
+        metric = {"explanation": "E", "steering": "S"}[family]
+        assert cell[metric]["judged"] == cell[metric]["planned"] == 1
 
 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
@@ -128,10 +130,11 @@ def test_performed_reset_keeps_family_score(tmp_path, family, explicit):
 def test_no_reset_control_does_not_establish_eligibility(tmp_path):
     ep = reset_bundle(tmp_path / "bundle", "steering", False, control=True)
     result = score_episode(ep)
-    assert result["control"] is None and result["unjudged_reason"] == "no reset"
+    # Rule 4: a control finished without its reset fails, so eligibility is established and not met.
+    assert result["control"]["passed"] is False and "unjudged_reason" not in result
     rep = report.build(S.write(tmp_path / "results", [result], {"a": {"model": "m", "harness": "h"}}), resamples=0)
     cell = rep["sections"][0]["tables"][0]["rows"][0]
-    assert cell["eligibility"]["steering"]["status"] == "not established"
+    assert cell["eligibility"]["steering"]["status"] == "established" and not cell["eligibility"]["steering"]["eligible"]
 
 
 def test_long_horizon_without_scheduled_reset_is_unjudged(tmp_path):

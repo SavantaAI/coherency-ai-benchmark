@@ -74,8 +74,9 @@ def test_normal_score_cli_accepts_explicit_reset_outcomes(tmp_path, performed):
     target = tmp_path / "score.json"
     assert main(["score", str(bundle), "--out", str(target)]) == 0
     score = json.loads(target.read_text())
-    assert (score["score"] is not None) is performed
-    assert score.get("unjudged_reason") == (None if performed else "no reset")
+    # Rule 4: without the reset the episode is a failure, scored, not unjudged.
+    assert score["score"] is not None and score.get("unjudged_reason") is None
+    assert ("reset_not_performed" in score) is not performed
 
 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])

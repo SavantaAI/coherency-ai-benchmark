@@ -296,9 +296,11 @@ def test_n4_an_episode_the_agent_ended_before_the_reset_counts_as_a_failure(tmp_
         assert result["score"]["score"] == 0.0 and result["score"]["ratio"] == {"numerator": 0, "denominator": 1}
 
 
-def test_n4_a_finished_episode_without_the_reset_stays_unjudged(tmp_path):
+def test_n4_a_finished_episode_without_the_reset_is_now_a_failure_too(tmp_path):
+    # Rule 4 of the long horizon (second reviewer's second pass) replaces the old unjudged outcome.
     ep = reset_bundle(tmp_path, "routing", False)
-    assert score_episode(ep)["unjudged_reason"] == "no reset"
+    result = score_episode(ep)
+    assert "unjudged_reason" not in result and result["score"]["passed"] is False
 
 
 def test_n4_the_report_counts_the_failure(tmp_path):
@@ -470,7 +472,7 @@ def test_n10_a_cell_without_controls_is_not_ranked_with_the_reason(tmp_path):
     assert any("no usable controls in steering" in why for why in c["headline"]["unranked_because"])
 
 
-@pytest.mark.parametrize("end, unjudged", [("budget_cutoff", None), ("finished", "no reset")])
+@pytest.mark.parametrize("end, unjudged", [("budget_cutoff", None), ("finished", None)])
 def test_n4_long_explanation_with_the_question_after_the_reset(tmp_path, end, unjudged):
     # The generators' N8 shape: the question is a required message at the first hand-back after the reset,
     # and the answers follow it (answers_after "question"). The episode ends during the chores.
