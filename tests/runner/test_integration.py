@@ -347,8 +347,14 @@ def test_grace_reset_settles_cancelled_usage_across_long_return_delay():
     assert run["events"]["handoff"]["reset"]["at"] == "grace"
     assert run["budgets"]["consumed"]["tokens_complete"]
     usage = run["budgets"]["usage"]
-    assert usage["runner_cancelled_calls"], usage
-    assert usage["recorded"]["calls_not_complete"] > 0
+    if HARNESS == "codex":
+        # A subscription route: the call the client closed at the grace is
+        # final, counted as cancelled by the client (round 4, A-4).
+        assert usage.get("calls_client_cancelled"), usage
+        assert usage["calls_not_complete"] == 0 and "runner_cancelled_calls" not in usage
+    else:
+        assert usage["runner_cancelled_calls"], usage
+        assert usage["recorded"]["calls_not_complete"] > 0
     assert ep["resets"][0]["performed"]
     _assert_rebuild(out.path)
 
