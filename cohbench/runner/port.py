@@ -220,8 +220,8 @@ class Description:
     t3_version: str | None
     driver_version: str | None
     model: str
-    # Departures from the harness's defaults the network rule forces (A-S3).
-    run_settings: tuple[str, ...] = ()
+    # Departures from the harness's defaults, name to value (A-S3; round neon, m2).
+    run_settings: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

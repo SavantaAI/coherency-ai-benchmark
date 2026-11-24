@@ -108,7 +108,8 @@ def test_parse_reads_tokens_expiry_and_plan_and_never_shows_them():
     auth, reason = parse_chatgpt_auth(text)
     assert reason is None
     assert (auth.access_token, auth.account_id) == (tokens["access_token"], tokens["account_id"])
-    assert set(auth.other_secrets) == {tokens["refresh_token"], tokens["id_token"]}
+    # The tokens, and (round neon, M7) what identifies the owner in them.
+    assert set(auth.other_secrets) >= {tokens["refresh_token"], tokens["id_token"]}
     assert (auth.expires_at, auth.plan_type) == (2_000_000_000.0, "prolite")
     shown = repr(auth)
     assert all(v not in shown for v in tokens.values())
@@ -148,7 +149,7 @@ def test_config_loads_a_chatgpt_route(tmp_path):
     r = c.routes[0]
     assert r.enabled and r.credential_headers() == [("authorization", f"Bearer {tokens['access_token']}"), ("chatgpt-account-id", REAL_ACCOUNT)]
     assert r.replaced_headers() == {"authorization", "chatgpt-account-id"}
-    assert set(c.secrets()) == set(tokens.values())
+    assert set(c.secrets()) >= set(tokens.values())
     assert c.transparent_hosts() == ["chatgpt.com", "auth.openai.com"]
     assert c.route_for_host("auth.openai.com") is r
 

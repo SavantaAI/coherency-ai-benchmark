@@ -68,12 +68,13 @@ def test_the_placeholder_login_holds_nothing_of_the_owner(tmp_path):
 def test_a_login_is_scanned_for_every_token_and_the_account_id(tmp_path):
     path, tokens = _login(tmp_path, exp=time.time() + 86400)
     key = CHATGPT.load(path)
-    assert key.kind == "chatgpt_auth" and set(key.needles) == set(tokens.values())
+    # Every token, and (round neon, M7) the identifying claims and segments too.
+    assert key.kind == "chatgpt_auth" and set(key.needles) >= set(tokens.values())
     assert all(v not in repr(key) for v in tokens.values())
     for value in tokens.values():
         s = StreamScanner(key.needle_map())
         s.feed(b"xx" + value.encode() + b"yy")
-        assert needle_hits(s.hits) == 1
+        assert needle_hits(s.hits) >= 1
         assert key.found_in("..." + value)
     assert docker.key_hits(json.dumps({"a": REAL_ACCOUNT}).encode(), key) == 1
 

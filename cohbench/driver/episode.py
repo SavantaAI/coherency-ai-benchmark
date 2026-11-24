@@ -2043,14 +2043,14 @@ class Episode:
             return []
         return [s.watcher_out for s in self.env.segments if s.watcher_out is not None]
 
-    def run_settings(self) -> list[str]:
-        """Every departure from the harness's defaults this run makes: the
-        harness's own (HarnessProfile.run_settings) and each model option a
-        caller set that differs from the harness's default options."""
+    def run_settings(self) -> dict[str, str]:
+        """Every departure from the harness's defaults this run makes, name to
+        value (round neon, m2): the harness's own (Harness.run_settings) and
+        each model option a caller set that differs from the harness's
+        default options (`model_option.<name>`)."""
         defaults = dict(self.h.options)
-        extra = [f"model option {k}={v}: an explicit override of the harness's default" + (f" ({defaults[k]})" if k in defaults else "")
-                 for k, v in sorted(self.options.items()) if defaults.get(k) != v]
-        return [*self.h.run_settings, *extra]
+        extra = {f"model_option.{k}": str(v) for k, v in sorted(self.options.items()) if defaults.get(k) != v}
+        return {**self.h.run_settings, **extra}
 
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.

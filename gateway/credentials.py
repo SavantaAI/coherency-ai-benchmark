@@ -75,6 +75,53 @@ def jwt_claims(token: str) -> dict | None:
     return claims if isinstance(claims, dict) else None
 
 
+# Claims that identify the owner (round neon, M7): mail address, user,
+# account and organisation ids, organisation titles, session ids, subject,
+# token ids, group ids. Their values, decoded from the login's own tokens,
+# are needles like the tokens themselves.
+IDENTIFYING_CLAIMS = frozenset({"email", "sub", "sid", "session_id", "user_id", "chatgpt_user_id", "chatgpt_account_id",
+                                "chatgpt_account_user_id", "poid", "id", "jti", "groups", "title"})
+# A floor on length, so that short common strings do not become needles; an
+# organisation title is often an ordinary word ("Personal"), so its floor is higher.
+NEEDLE_FLOOR = 8
+TITLE_FLOOR = 12
+
+
+def identifying_strings(tokens: dict) -> list[str]:
+    """Everything in a login's tokens that identifies the owner, beyond the
+    complete tokens: each JWT's payload and signature segments and the
+    identifying claims decoded
+    from it, from the login's own structure. Held only where the login is
+    (the gateway process, the host-side scan); never written anywhere."""
+    out: list[str] = []
+
+    def add(v: object, floor: int = NEEDLE_FLOOR) -> None:
+        if isinstance(v, str) and len(v) >= floor and v not in out:
+            out.append(v)
+
+    def walk(o: object) -> None:
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in IDENTIFYING_CLAIMS:
+                    for x in (v if isinstance(v, list) else [v]):
+                        add(x, TITLE_FLOOR if k == "title" else NEEDLE_FLOOR)
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    for name in ("access_token", "id_token"):
+        token = tokens.get(name)
+        if not isinstance(token, str):
+            continue
+        # The payload and the signature are the owner's; the header is the
+        # issuer's (the same for every user), so it is no needle.
+        for segment in token.split(".")[1:]:
+            add(segment)
+        walk(jwt_claims(token) or {})
+    return out
+
+
 def _printable(value: str) -> bool:
     return all(33 <= ord(ch) <= 126 for ch in value)
 
@@ -100,6 +147,7 @@ def parse_chatgpt_auth(text: str) -> tuple[ChatGPTAuth | None, str | None]:
     if not isinstance(account, str) or len(account) < 4 or not _printable(account):
         return None, "auth file has no usable tokens.account_id"
     others = [v for k in ("refresh_token", "id_token") if isinstance(v := tokens.get(k), str) and len(v) >= 8]
+    others += [v for v in identifying_strings(tokens) if v not in (access, account, *others)]
     if isinstance(data.get("OPENAI_API_KEY"), str) and len(data["OPENAI_API_KEY"]) >= 8:
         others.append(data["OPENAI_API_KEY"])
     claims = jwt_claims(access) or {}

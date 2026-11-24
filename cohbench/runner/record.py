@@ -146,7 +146,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "model": desc.model if desc else cfg.model,
         "mode": cfg.mode,
         # Part of the published configuration (A-S3).
-        "run_settings": list(desc.run_settings) if desc else [],
+        "run_settings": dict(desc.run_settings) if desc else {},
         "upstream": cfg.upstream[0],
         "task": {"instance": task.instance, "digest": task.digest, "dir": str(task.root.resolve()), "family": task.grouping.family},
         "after_deadline": list(r.after_deadline) if r else [],

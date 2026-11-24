@@ -64,3 +64,48 @@ def test_a_rejected_api_key_is_a_refusal_as_on_main(gateway_factory, upstream):
     got = turns.refusal(gw.log_dir, _run(), [], ["hello"])
     assert got["refused"] and not got["credential"]
     assert ANTHROPIC_KEY not in path.read_text()
+
+
+def _synthetic_login(tmp_path):
+    """A login with every identifying claim (the placeholder generator's
+    output, given a long organisation title as well as the usual one)."""
+    import base64
+
+    from cohbench.env.placeholder import make_login
+
+    doc = json.loads(make_login(plan_type="plus", now=1.79e9, seed=b"neon-m7"))
+    head, payload, sig = doc["tokens"]["id_token"].split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    claims["https://api.openai.com/auth"]["organizations"] = [{"id": "org-" + "Q" * 24, "is_default": True, "role": "owner", "title": "Personal"},
+                                                              {"id": "org-" + "R" * 24, "is_default": False, "role": "member", "title": "Northwind Research Group"}]
+    enc = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    doc["tokens"]["id_token"] = f"{head}.{enc}.{sig}"
+    (tmp_path / "auth.json").write_text(json.dumps(doc))
+    return doc, claims
+
+
+def test_every_identifying_claim_of_the_login_is_a_needle_for_screening_redaction_and_scans(tmp_path):
+    """Round neon, M7: the mail address, user and account ids, organisation
+    ids and titles, session ids, subject and each token's segments are
+    needles, from the login's own structure, with a floor on length; the
+    gateway's screen and redactor and the host's key scan use one list."""
+    from cohbench.env.docker import load_chatgpt_auth
+    from gateway.credentials import parse_chatgpt_auth
+    from gateway.records import Redactor
+    from gateway.screen import Screen
+
+    doc, claims = _synthetic_login(tmp_path)
+    auth, why = parse_chatgpt_auth(json.dumps(doc))
+    assert auth is not None, why
+    access_claims = json.loads(__import__("base64").urlsafe_b64decode(doc["tokens"]["access_token"].split(".")[1] + "=="))
+    a = access_claims["https://api.openai.com/auth"]
+    want = [claims["email"], a["user_id"], a["chatgpt_account_user_id"], a["poid"], access_claims["session_id"], claims["sid"], claims["sub"],
+            access_claims["jti"], "org-" + "Q" * 24, "org-" + "R" * 24, "Northwind Research Group", *doc["tokens"]["access_token"].split(".")[1:]]
+    secrets = [auth.access_token, auth.account_id, *auth.other_secrets]
+    missing = [i for i, w in enumerate(want) if w not in secrets]
+    assert missing == [] and "Personal" not in secrets and all(len(s) >= 8 for s in secrets)
+    # One list: the gateway's screen and redactor, and the host-side scan.
+    body = json.dumps({"error": {"message": f"account of {claims['email']} in Northwind Research Group"}}).encode()
+    assert Screen(secrets).body(body) and claims["email"] not in Redactor(secrets).text(body.decode())
+    key = load_chatgpt_auth(tmp_path / "auth.json", repo_root=tmp_path / "repo", now=1.79e9)
+    assert set(want) <= set(key.needles)

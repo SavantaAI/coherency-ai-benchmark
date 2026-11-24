@@ -11,25 +11,27 @@ from cohbench.driver.harness import harness
 from cohbench.runner.adapter import DriverEpisode
 
 
-def test_codex_lists_every_departure_and_pi_none():
-    s = " ".join(harness("codex").run_settings)
-    for what in ("analytics off", "apps off", "plugin catalog off", "426", "HTTP fallback", "not measured", "wham/settings/user", "refresh"):
-        assert what in s, what
-    assert harness("pi").run_settings == ()
+def test_codex_lists_every_departure_and_pi_its_forced_thinking():
+    """Round neon, m2: an object, name to value; Pi's forced `thinking: off`
+    is one; Codex's web search is off (M4)."""
+    assert harness("codex").run_settings == {"analytics": "off", "features.apps": "off", "features.plugins": "off", "web_search": "disabled",
+                                             "transport.websocket": "refused (426); HTTP fallback", "wham.settings_usage_rate_limits": "refused (403)",
+                                             "token_refresh": "refused"}
+    assert harness("pi").run_settings == {"thinking": "off"}
 
 
 def test_the_description_and_the_run_record_carry_them():
     from cohbench.runner.record import run_manifest  # noqa: F401  (the record reads Description.run_settings)
 
     ep = SimpleNamespace(describe=lambda: {"harness": "codex", "harness_version": "codex-cli 0.171.0", "t3_version": "t3 v0", "driver_version": "d",
-                                           "model": "gpt-6-luna", "run_settings": list(harness("codex").run_settings)})
+                                           "model": "gpt-6-luna", "run_settings": dict(harness("codex").run_settings)})
     adapter = DriverEpisode.__new__(DriverEpisode)
     adapter.ep = ep
     desc = adapter.describe()
     assert desc.run_settings == harness("codex").run_settings
     import inspect
 
-    assert '"run_settings": list(desc.run_settings)' in inspect.getsource(run_manifest)
+    assert '"run_settings": dict(desc.run_settings)' in inspect.getsource(run_manifest)
 
 
 def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_path):
@@ -41,9 +43,9 @@ def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_p
 
     ep = Episode.__new__(Episode)
     ep.h, ep.options = harness("codex"), {"reasoningEffort": "low"}
-    assert ep.run_settings()[-1].startswith("model option reasoningEffort=low: an explicit override")
+    assert ep.run_settings()["model_option.reasoningEffort"] == "low"
     ep.options = dict(harness("codex").options)
-    assert ep.run_settings() == list(harness("codex").run_settings)
+    assert ep.run_settings() == harness("codex").run_settings
     cfg = RunConfig(episode_id="e1", harness="codex", model="m", upstream=("scripted", tmp_path), mode="default", model_options=(("reasoningEffort", "low"),))
     assert cfg.model_options == (("reasoningEffort", "low"),) and "model_options" in EpisodeSpec.__dataclass_fields__
     import inspect
