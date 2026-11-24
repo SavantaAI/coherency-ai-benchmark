@@ -626,6 +626,21 @@ not applied under this front (round 3): scripts that rely on it run under
 Pi only. How T3 delivers a delegated child's completion to Codex was not
 measured, since delegation under Codex is untested.
 
+A scripted timeout is known by the wrapper's exit status 124 together with
+the time the program waited, at least the timeout (round 4, a limit of this
+front). A command that exits 124 by itself in the last moments before its
+timeout, late enough that the program's clock has passed the limit, reads
+as a timeout. The watchdog's own decision cannot reach the program by
+another channel: probed on 2026-11-24 (runs
+`runs/runner-integration/2026-11-24T043659-signal-probe` and
+`2026-11-24T043805-signal-probe`), Codex reports a shell killed by a signal
+as an ordinary exit status (USR2 gave 140, as `exit 140` did), and the
+result of `tools.exec_command` holds only `chunk_id`, `wall_time_seconds`,
+`exit_code`, `original_token_count` and `output`. The output is what T3
+records, a second command would be a second item in T3's record, and a
+deadline written into the command would put a number that differs per run
+into the recorded command, so none is used.
+
 ## What Pi sends and needs
 
 Read from the driver proof's stored bodies (run `2026-11-21T210951-74da66`,
