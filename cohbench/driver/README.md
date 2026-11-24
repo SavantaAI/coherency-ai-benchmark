@@ -431,33 +431,41 @@ profile.
   program (cohbench/trajectory/README.md).
 
   Codex cuts the stream of the model reply it is receiving when a steer
-  arrives. Usage settling (`usage.settled_usage`, `usage.cut_by_steer`)
-  counts a call of unknown outcome as cancelled by the driver only when the
-  gateway's record shows its connection open at a steer the driver sent and
-  then closed by the client (`closed_by: client`, `closed_at` after the
-  steer) before the response ended, and the call belongs to the steered
-  conversation (A2-B2): a steer names the main thread's harness thread ids
-  (T3's `nativeThreadId`), the gateway records the thread id Codex sends
-  (`conversation`), and they must match. Only positive evidence settles a
-  call (round 3, M3): one that names a conversation is settled only when the
-  steered conversation's ids are known and hold it, and one naming none
-  only when the gateway's start rows (`starts.jsonl`) show it was the single
-  call open at the steer, a call that had not ended yet counted. No time
-  window decides it, and a call that started after the steer is never
-  settled this way. After export, the settling reads the exported log
-  (round 3, M4), and `usage()` returns those totals. Otherwise the
+  arrives, or an interrupt. On a subscription route a call whose connection
+  the client itself closed before the response ended is final when it
+  closes (round 4, A-4): no more usage can arrive for it, so the gateway's
+  summary settles it with what it recorded (usually nothing) and counts it
+  in `calls_client_cancelled`, its tokens not known. Nothing asks which
+  steer or interrupt caused it. `usage()` on such a route is the gateway's
+  own total, the one computation over the log (A-7), so after export it is
+  the manifest's `gateway_usage`. On an API key route usage is as on `main`:
+  calls the driver cancelled by its own interrupt are settled at it
+  (`usage.settled_usage`), over the exported log once there is one (round
+  3, M4). Otherwise the
   runner would end the episode for incomplete usage with a token limit set.
 
   The login is never refreshed. `Episode.open` refuses a login whose access
   token will not outlast the episode's time budget plus 30 minutes, or
   whose expiry cannot be read (`check_credential_lifetime`; 6 hours plus 30
   minutes with no budget; a lifetime exactly equal to that is too little).
-  At every hand-back and at `export`, whatever the status of any run, the
-  driver reads the gateway's records since its last look
-  (`_check_credential`, A2-B1); one with a `credential_problem` (expired,
-  rejected or a refresh attempt) is a fatal `DriverFailure` that says to
-  run `codex` once on the host, whatever the request was and with no stored
-  body needed; every later call raises again. The flag is read from the
+  At every hand-back, whatever the status of any run, the driver reads the
+  gateway's records since its last look (`_check_credential`, A2-B1); one
+  with a `credential_problem` (expired, rejected or a refresh attempt) is a
+  fatal `DriverFailure` that says to run `codex` once on the host, whatever
+  the request was and with no stored body needed; every later call raises
+  again. One function reads a gateway's log for this
+  (`cohbench/driver/gateway_log.py`, round 4, A-6), used at hand-backs, at
+  export, for a probe copy's gateway and by the driver proof: a Docker copy
+  scanned for the key, where a copy without `requests.jsonl`, an
+  undecodable line, a failed or timed-out copy are all failures to verify,
+  retried within its own allowance (3 attempts of up to 60 s each, whatever
+  time the hand-back has left), after which the episode is not usable. The
+  last check of every gateway is on its log after it has stopped: the main
+  gateway's at export (a record there makes the export unusable, stage
+  `credential`), a probe copy's before the copy is removed (fatal for the
+  episode with the same message). A stopping gateway writes an end row for
+  every call still in flight (gateway/README.md), so the stopped log is
+  complete. The flag is read from the
   record before any body, and a body that cannot be decoded hides nothing
   (A2-B5). On an API key route a 401 stays an ordinary refusal, as before.
 

@@ -465,6 +465,26 @@ token field (null if no call reported it), `calls_not_complete`,
 server-side tool use, the worst `usage_status`, and `errors` (`4xx`, `5xx`,
 `other`). Totals undercount by whatever incomplete calls did not report.
 
+Two outcomes are final without a complete usage report (round 4). On a
+subscription route, a call whose connection the client itself closed before
+the response ended (`closed_by: client`) is `cancelled`: no more usage can
+arrive for it, so it is settled with what the gateway recorded (usually
+nothing, since this API reports usage at the end), counted in
+`calls_client_cancelled`, and leaves `calls_not_complete` and
+`usage_status` as they are; its tokens are not known. An API key route has
+no such outcome: there the call is `unknown`, as before. A call the
+gateway's own stop cut is `stopped` (below), counted in `calls_stopped` and
+as not complete. Both counts appear only when not zero, so a log with
+neither is summed as before.
+
+When the gateway is told to stop (SIGTERM, as `docker stop` sends), it stops
+accepting, gives handlers still forwarding a call 3 s to finish
+(`STOP_GRACE_S`), then writes for each call still in flight its end row,
+with `gateway_error` `gateway_stopped`, `relay_complete` false and what the
+handler held so far, the credential flag included if it had seen a
+rejection. A call is then never missing from the log; a handler that
+finishes later writes no second row.
+
 `server_tool_use` is true when Anthropic's `usage.server_tool_use` reports a
 server-side tool, or when an OpenAI Responses output item or stream event is a
 `web_search_call`, `file_search_call`, `code_interpreter_call`,

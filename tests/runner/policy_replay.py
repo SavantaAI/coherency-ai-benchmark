@@ -262,7 +262,11 @@ def replay_scripted(request, monkeypatch):
                             return value
                         def classify_awareness(self,*args):
                             return policy.classify_awareness(*args)
-                    r.policy=SerialOracle()
+                    oracle_policy=SerialOracle()
+                    # The policy's configuration goes with it: the episode record names it (round 4).
+                    if getattr(policy,'cfg',None) is not None:
+                        oracle_policy.cfg=policy.cfg
+                    r.policy=oracle_policy
                     try:
                         original(r)
                     except PrefixEnd:

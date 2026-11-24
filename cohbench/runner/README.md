@@ -1727,13 +1727,22 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   loop part unjudged (`l.why` "declared attempt log not collected"). Before,
   Pi's shell observations stood in. Every generated Steering task collects
   its log, so no current task's score changes (cohbench/scoring/README.md).
-- **Calls cut by a native steer are settled.** A model call whose
-  connection was open at a steer the driver sent, and which the client
-  closed after it before the response ended, is settled with the tokens the
-  gateway recorded, as a call overlapping a confirmed interrupt already
-  was. It must belong to the steered conversation, or be the only call open
-  at the steer when it names none (`usage.cut_by_steer`). Before, it stayed
-  an unknown-outcome call and the episode's usage incomplete.
+- **The closing output is chosen by time, then position.** The driver's
+  final message of a run and the normaliser's are one rule
+  (`cohbench/trajectory/closing.py`): the run's items ordered by start time,
+  then T3's position. `main`'s driver used position alone. A final message
+  at time 6 with position 2 and a command at time 2 with position 3: `main`'s
+  driver found no final message (the command came last by position); now
+  both find the message, as the trajectory always did.
+- **Usage after export is read from the exported log.** Once the export
+  has run, `usage()` and the manifest's `gateway_usage` come from one
+  computation over the exported gateway log (`gateway.summary.calls`), so a
+  call that ended after the driver's last live reading is counted. On Pi's
+  API key route the interrupt settlement is `main`'s, over that log.
+- **A gateway told to stop writes an end row for every call in flight.**
+  Before, a call whose handler was still running at shutdown had no row and
+  was missing from the totals; now it is there, `gateway_error`
+  `gateway_stopped`, counted in `calls_stopped` and as not complete.
 - **Model options.** `--model-option ID=VALUE` (`RunConfig.model_options`)
   sends a model option in place of the harness's default; Pi's default
   stays `thinking=off`. Before, the default could not be overridden.
@@ -1741,13 +1750,19 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   (`run_settings` in the run manifest and the episode's configuration): the
   harness's own departures from its defaults (none for Pi) and each model
   option that differs from the default. The key is new for every harness.
-- **A wider blindness name list.** The blindness gate also refuses the
-  words and shapes that give Codex away (`chatgpt`, Codex's call and
-  response ids, `~/.codex`, `CODEX_` variables, rollout file names,
-  Codex's tool names such as `request_user_input`, `exec_command`,
-  `apply_patch`, `spawn_agent`, and T3's `t3-code.` and `t3-code-direct.`
-  tool names). A Pi trajectory that happened to hold one of these is now
-  refused where it passed before.
+- **A wider blindness name list.** The blindness gate also knows the words
+  and shapes that give Codex away (`chatgpt`, Codex's call and response
+  ids, `~/.codex`, `CODEX_` variables, rollout file names, Codex's tool
+  names such as `request_user_input`, `exec_command`, `apply_patch`,
+  `spawn_agent`, and T3's `t3-code.` and `t3-code-direct.` tool names). A
+  structural tell (in a field the harness or the driver fills) fails the
+  gate; a harness name in the agent's own words is counted and passes. A
+  Pi trajectory with one of the new structural tells is now refused where
+  it passed before.
+- **The scripted server.** It reads `Content-Encoding` on the Messages route
+  as on Codex's (a zstd or gzip body is decoded; an unknown coding is a 415),
+  and its exported state holds `wire_ids`, the map of opaque call ids on the
+  wire to the engine's own (empty for Pi, whose ids are the engine's).
 
 ## Limits
 

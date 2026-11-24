@@ -79,3 +79,43 @@ def test_a_question_that_blocks_its_run_still_ends_the_turn_waiting():
     items = [mini.user(r, 0, "go"), _question(r, 1), mini.assistant(r, 8, "Keeping the newest.")]
     res = _norm([r], items, request_status="pending", capability="live")
     assert ("turn_end", 1, 1000, "waiting") in [(e["type"], e.get("turn"), e["t"], e.get("end")) for e in res.trajectory.events]
+
+
+def test_an_output_unjudged_for_its_deadline_is_valid_in_an_episode_that_finished():
+    """Round 4, R4-05 (a fault on `main`): an output whose judgement ran out
+    of time (`deadline`) is left unjudged in any episode, not only at a
+    budget cutoff; the other reasons keep their condition. Codex: a
+    non-blocking question during work; Pi: an ordinary progress message."""
+    from cohbench.trajectory import RunnerEvent
+    from cohbench.trajectory.bundle import verdict_coverage
+
+    def runner(item_id, final_id, end):
+        return [RunnerEvent("unjudged", mini.ts(1.2), {"item": item_id}, {"reason": "deadline"}),
+                RunnerEvent("verdict", mini.ts(9.5), {"item": final_id}, {"label": "no_request", "reply": None}),
+                RunnerEvent("episode_end", mini.ts(end), None, {"reason": "finished"})]
+
+    # Codex: the question is asked while a command runs, then the agent finishes.
+    th = mini.thread(instance="codex")
+    r1 = mini.run_rec(th["id"], 1, 0, 9)
+    q = _question(r1, 1)
+    final = mini.assistant(r1, 8.5, "Kept the newest.")
+    obj = mini.export([(th, [r1], [mini.user(r1, 0, "go"), q, mini.command(r1, 2, 6.5, "sleep 4", "", title=None), final])])
+    obj["threads"][0]["runtimeRequests"] = [{"id": REQ, "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"},
+                                            "createdAt": mini.ts(1), "resolvedAt": None}]
+    r1["threadId"] = th["id"]
+    codex = run([Segment(t3.from_export(obj))], CodexProfile(), Hints(runner=runner(q["id"], final["id"], 10)))
+    # Pi: an ordinary progress message through the message tool.
+    th2 = mini.thread()
+    r2 = mini.run_rec(th2["id"], 1, 0, 9)
+    note = mini.dynamic(r2, 1, 1.1, "mcp__t3-code__send_to_user", {"message": "Working on it."},
+                        {"content": [], "structuredContent": {"sentMessage": "Working on it."}})
+    final2 = mini.assistant(r2, 8.5, "Done.")
+    pi = run([Segment(t3.from_export(mini.export([(th2, [r2], [mini.user(r2, 0, "go"), note, final2])])))], hints=Hints(runner=runner(note["id"], final2["id"], 10)))
+    for res in (codex, pi):
+        v = scorer_view(res.trajectory)
+        assert [e["reason"] for e in v.events if e["type"] == "unjudged"] == ["deadline"]
+        assert verdict_coverage(v) == []
+        for e in v.events:
+            if e["type"] == "unjudged":
+                e["reason"] = "cutoff"
+        assert verdict_coverage(v) == ["unjudged outputs need a budget cutoff at the end"]
