@@ -296,10 +296,18 @@ class Site:
         return {"dir": inner if inner.is_dir() else dest, "bytes": len(data)}
 
 
+# A host directory a container user other than ours writes into: others may
+# create files and enter, not list, and the sticky bit keeps them from
+# removing or renaming what is not theirs (round neon, m4). The host never
+# reads it directly; logs are copied out of the container through Docker.
+HOST_DIR_MODE = 0o1733
+
+
 def _host_dir(path: Path) -> Path:
-    """A host directory a container user other than ours can write to."""
+    """A host directory a container user other than ours can write to, with
+    the narrowest mode that lets it (HOST_DIR_MODE)."""
     path.mkdir(parents=True, exist_ok=True)
-    os.chmod(path, 0o777)
+    os.chmod(path, HOST_DIR_MODE)
     return path.resolve()
 
 

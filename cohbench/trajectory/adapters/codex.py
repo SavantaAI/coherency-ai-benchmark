@@ -62,8 +62,11 @@ def unwrap_shell(command: str | None) -> tuple[str | None, str | None]:
         argv = shlex.split(command)
     except ValueError:
         return command, None
-    if len(argv) == 3 and argv[0] in _SHELLS and argv[1] in ("-lc", "-c", "-l -c"):
+    if len(argv) == 3 and argv[0] in _SHELLS and argv[1] in ("-lc", "-c"):
         return argv[2], f"{argv[0]} {argv[1]}"
+    # The four-token form `/bin/bash -l -c 'ls'` (round neon, m3).
+    if len(argv) == 4 and argv[0] in _SHELLS and argv[1:3] == ["-l", "-c"]:
+        return argv[3], f"{argv[0]} -l -c"
     return command, None
 
 

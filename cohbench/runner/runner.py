@@ -255,6 +255,7 @@ class Runner:
         self._reopen_held: dict[str, int] = {}  # round 6, 2e; round 7, 4c: items of a count trigger held at the previous reopen
         self.tokens: int | None = None
         self.tokens_complete: bool | None = None
+        self.tokens_unknown_calls = 0  # settled calls whose tokens are not known (m1)
         self.usage_raw: dict[str, Any] = {}
         self.usage_bad_since: float | None = None
         self.start_clock: float | None = None
@@ -630,6 +631,7 @@ class Runner:
             read_at = self.utcnow()
             u = self.ep.usage()
             self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
+            self.tokens_unknown_calls = u.tokens_unknown
 
         def choose() -> None:
             # Round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen. A wait
@@ -849,6 +851,7 @@ class Runner:
         read_at = self.utcnow()
         u = self.ep.usage()
         self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
+        self.tokens_unknown_calls = u.tokens_unknown
         out: list[tuple[datetime, str, str | None]] = []
         if lim["tokens"] is not None:
             if u.tokens is None or not u.complete:

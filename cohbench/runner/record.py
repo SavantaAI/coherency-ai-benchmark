@@ -158,7 +158,8 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "budgets": {
             "limits": dict(task.budgets),
             "consumed": {"elapsed_ms": end.get("elapsed_ms"), "user_wait_ms": r.user_wait_ms if r else 0,
-                         "tokens": r.tokens if r else None, "tokens_complete": r.tokens_complete if r else None},
+                         "tokens": r.tokens if r else None, "tokens_complete": r.tokens_complete if r else None,
+                         **({"tokens_unknown_calls": r.tokens_unknown_calls} if r and r.tokens_unknown_calls else {})},
             "usage": r.usage_raw if r else {},
         },
         # `utc` and `duration_ms`: the episode's end (an elapsed cutoff's deadline, D-035); `stopped_utc`: when the

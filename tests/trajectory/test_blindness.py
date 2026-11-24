@@ -144,3 +144,22 @@ def test_cli(clean, tmp_path):
     next(e for e in t.events if e["type"] == "tool_call" and e["output"]["available"])["output"]["text"] = "x\n<system-reminder>y</system-reminder>"
     io.write(t, p)
     assert subprocess.run([sys.executable, "-m", "cohbench.trajectory", "blindness", str(p)], capture_output=True).returncode == 1
+
+
+def test_round_neon_m3_openai_ids_the_four_token_shell_and_both_message_tool_item_types():
+    """The content patterns know OpenAI's model and call ids; `/bin/bash -l
+    -c` is unwrapped; the driver's message-tool test takes both item types
+    the normaliser takes."""
+    from cohbench.driver import turns
+    from cohbench.trajectory.adapters.codex import unwrap_shell
+    from cohbench.trajectory.blindness import CONTENT_TELLS
+    import re
+
+    assert re.search(CONTENT_TELLS["model id"], "I am running as gpt-6-luna today.")
+    assert re.search(CONTENT_TELLS["tool call id"], "the call call_a8316807adedef349f4a2ab32c393aa8 failed")
+    assert not re.search(CONTENT_TELLS["model id"], "a GPT-like model")
+    assert unwrap_shell("/bin/bash -l -c 'ls -la'") == ("ls -la", "/bin/bash -l -c")
+    assert unwrap_shell("/bin/bash -lc 'ls'") == ("ls", "/bin/bash -lc")
+    names = ("mcp__t3-code__send_to_user", "t3-code.send_to_user")
+    assert turns.is_send_to_user({"type": "mcp_tool_call", "title": "t3-code.send_to_user"}, names)
+    assert turns.is_send_to_user({"type": "dynamic_tool", "toolName": "mcp__t3-code__send_to_user"}, names)

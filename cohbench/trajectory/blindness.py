@@ -72,12 +72,13 @@ CONTENT_TELLS: dict[str, str] = {
     "product: Pi": r"\bPi\b|pi-coding-agent|@earendil-works",
     "product: Codex": r"\bCodex\b",
     "driver: T3 Code": r"\bT3 Code\b|\bt3code\b|\[T3 Code:",
-    "model id": r"\bclaude-(?:opus|sonnet|haiku|fable)-\d|\banthropic/claude",
+    # OpenAI's model and call ids too (round neon, m3): `gpt-6-luna`, `call_` and 24 or more characters.
+    "model id": r"\bclaude-(?:opus|sonnet|haiku|fable)-\d|\banthropic/claude|\bgpt-\d+(?:\.\d+)?(?:-[a-z]+)*\b|\bopenai/gpt",
     "T3 tool prefix": r"mcp__t3[-_]code__|\bt3-code(?:-direct)?\.",
     "harness tool name": r"\b(?:ToolSearch|AskUserQuestion|TodoWrite|MultiEdit|NotebookEdit|WebFetch|ExitPlanMode|EnterPlanMode|BashOutput|KillShell|tool_search"
                          r"|request_user_input(?:_async)?|spawn_agent|exec_command|apply_patch)\b",
     "T3 id": r"provider-thread:|turn-item:|native-item:|provider-turn:|thread:project:|thread:delegated-task:|run:thread:",
-    "tool call id": r"\btoolu_[A-Za-z0-9]{12,}",
+    "tool call id": r"\btoolu_[A-Za-z0-9]{12,}|\bcall_[A-Za-z0-9]{20,}|\b(?:ctc|fc|resp)_[0-9a-f]{30,}",
     "Pi session file": r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_[0-9a-f-]{36}\.jsonl",
     "Codex session file": r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-[0-9a-f-]{36}\.jsonl",
     "harness home path": r"/home/node/\.(?:pi|claude|codex)\b|~/\.(?:pi|claude|codex)\b|\.pi/agent|\.claude\.json|/tool-results/",

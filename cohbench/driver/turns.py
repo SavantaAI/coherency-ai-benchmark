@@ -203,7 +203,9 @@ def final_message(proj: dict[str, Any], run_id: str) -> str | None:
 
 
 def is_send_to_user(item: dict[str, Any], names: tuple[str, ...]) -> bool:
-    return item.get("type") == "dynamic_tool" and item.get("toolName") in names
+    """A message-tool call, of either item type the normaliser reads as a
+    tool call (round neon, m3), named as the normaliser names it."""
+    return item.get("type") in ("dynamic_tool", "mcp_tool_call") and (item.get("toolName") or item.get("title")) in names
 
 
 def sent_message(full_item: dict[str, Any]) -> str | None:

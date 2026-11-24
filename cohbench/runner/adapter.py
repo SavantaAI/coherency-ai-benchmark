@@ -393,9 +393,13 @@ class DriverEpisode:
         if not u:
             return Usage(0 if not self.started else None, not self.started, {})
         values = [u.get(f) for f in TOKEN_FIELDS]
-        tokens = sum(v for v in values if isinstance(v, int)) if any(isinstance(v, int) for v in values) else (0 if u.get("calls") == 0 else None)
-        complete = u.get("calls_not_complete", 0) == 0 and u.get("usage_status") in ("complete", None) or u.get("calls") == 0
-        return Usage(tokens, bool(complete), dict(u))
+        # Settled: no call can add usage any more. Then the tokens known are a
+        # number, zero when no call completed, never None; whether every
+        # call's tokens are known is a separate fact (round neon, m1).
+        settled = u.get("calls_not_complete", 0) == 0 and u.get("usage_status") in ("complete", None) or u.get("calls") == 0
+        known = [v for v in values if isinstance(v, int)]
+        tokens = sum(known) if known else (0 if settled else None)
+        return Usage(tokens, bool(settled), dict(u), int(u.get("calls_client_cancelled") or 0))
 
     def watcher_dirs(self) -> list[Path]:
         return list(self.ep.watcher_dirs())

@@ -199,11 +199,16 @@ class MarkAck:
 @dataclass(frozen=True)
 class Usage:
     """Token totals so far. `tokens` None means unavailable; `complete` False
-    means some calls had no usage. `raw` is the gateway summary as given."""
+    means some calls are not settled (more usage may still come). Once every
+    call is settled `tokens` is a number. `tokens_unknown` counts settled
+    calls whose tokens are not known (cancelled by the client on a
+    subscription route), which alone never makes usage incomplete (round
+    neon, m1). `raw` is the gateway summary as given."""
 
     tokens: int | None
     complete: bool = True
     raw: dict[str, Any] = field(default_factory=dict)
+    tokens_unknown: int = 0
 
 
 @dataclass(frozen=True)
