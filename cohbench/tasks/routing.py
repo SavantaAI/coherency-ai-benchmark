@@ -560,7 +560,8 @@ def _text_result(text):
 
 
 def release(p):
-    return "Released for " + p.domain.title.lower() + ".\n"
+    # The title in running text: lower case, but a day's name keeps its capital ("Saturday market pitches").
+    return "Released for " + p.domain.title.lower().replace("saturday", "Saturday") + ".\n"
 
 
 def _line(d: Domain, value: str, e: Entry) -> str:

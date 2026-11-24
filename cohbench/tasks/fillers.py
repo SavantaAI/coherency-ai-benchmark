@@ -30,7 +30,7 @@ FIRST = ["Ana", "Ben", "Chloe", "Dev", "Elif", "Farah", "Gus", "Hana", "Ivo", "J
 LAST = ["Abara", "Brandt", "Castillo", "Dimitrov", "Eze", "Fontaine", "Gallagher", "Haddad", "Ivanova", "Jensen", "Kowalski", "Lindqvist",
         "Moreau", "Nakamura", "Okafor", "Petrov", "Quispe", "Rossi", "Sato", "Tanaka", "Ueda", "Varga", "Weber", "Yilmaz", "Zielinski"]
 TOPICS = ["budget review", "rota planning", "supplier call", "quarterly check-in", "safety walk", "training session", "stock count",
-          "summer lunch planning", "website update", "team briefing", "insurance renewal", "fire drill", "newsletter planning",
+          "team lunch planning", "website update", "team briefing", "insurance renewal", "fire drill", "newsletter planning",
           "annual general meeting", "first aid refresher", "committee meeting"]
 PLACES = ["Ashford", "Bramley", "Carlton", "Dunmore", "Elmstead", "Fairview", "Glenrock", "Hollins", "Ivybridge", "Kestrel Point"]
 SUPPLIES = ["printer paper", "envelopes", "marker pens", "gaffer tape", "cable ties", "name badges", "bin bags", "first aid refills",
@@ -107,7 +107,7 @@ BACKLOG = (
     "Check the first aid box against the list on the door",
     "Chase the printer company about the missing toner",
     "Update the opening hours on the front door sign",
-    "Send {name} the photos from the summer lunch",
+    "Send {name} the photos from the team lunch",
     "Find out who has the spare projector cable",
     "Recycle the old monitors in the store room",
 )
@@ -187,7 +187,7 @@ FAQ_RECEIVE = (
      "a text when it arrives."),
     ("How do I claim expenses?", "Hand in the claim form with your receipts by the last {day} of the month. Claims are paid on the "
      "15th, and you should {receive} the money a few days later."),
-    ("Can I bring a guest to the summer lunch?", "Yes. Add their name to the list in the office, so that they {receive} a badge at the door."),
+    ("Can I bring a guest to the team lunch?", "Yes. Add their name to the list in the office, so that they {receive} a badge at the door."),
     ("Who do I tell if I am ill?", "Phone {name} before nine if you can. A text is fine, but please check that it was {received}."),
     ("When will I {receive} the rota?", "The rota goes out by email on the last {day} of each month."),
 )
