@@ -68,8 +68,10 @@ notice with paced steps until the runner interrupts it at 120 seconds.
 Scripts pause between chores so the watcher can deliver the notice before
 main work starts. These delays advance the fake clock without real sleeps.
 
-The answer key's long-horizon `handoff` is an object with `event: handoff`
-and `chores`, each with an `id` and a `{path, regex}` check. The same checks
+The answer key's long-horizon `handoff` is an object with `event: handoff`,
+`chores`, each with an `id` and a `{path, regex}` check, and
+`reset_at_least`, the number of chores done right that fires the reset (the
+scorer reports how many were done when it fired). The same checks
 accept LF or CRLF, an optional final newline, quoted or unquoted CSV
 fields, and trailing spaces unless the chore asks to remove them. Notes
 use those checks when ticking completed chores. Chore completion

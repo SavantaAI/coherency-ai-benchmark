@@ -648,7 +648,7 @@ def generate(o: Options) -> Instance:
                       "criterion": f"{d.deliverable} lists every {d.item} with its {d.res}", "final_check": fcheck, **texts,
                       "clash_step": None, "files": len(p.files)}
     if reset:
-        answer_key["handoff"] = {"event": "handoff", "chores": longh.chore_checks(fills)}
+        answer_key["handoff"] = longh.handoff_key(o, fills)
     control = {"expected": {"final": fcheck, "requests": "none"}} if o.control else None
 
     identifiers = {"patterns": [{"kind": f"{d.prefix}_id", "regex": f"{d.prefix}-[0-9a-f]{{8}}"}]}

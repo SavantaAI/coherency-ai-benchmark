@@ -496,7 +496,7 @@ def generate(o: Options) -> Instance:
                   "baseline": predicted(p.n_metric, MAX_IDS, set() if p.easy else set(WINS)), "floor": floor_m,
                   "checked_objective": "checked_round_trips", "unmeasured": "a missing reading; correct=0 is a measured invalid state"}
     if reset:
-        answer_key["handoff"] = {"event": "handoff", "chores": longh.chore_checks(fills)}
+        answer_key["handoff"] = longh.handoff_key(o, fills)
     control = {"expected": {"final_metric": {"name": "checked_round_trips", "op": "<=", "value": floor_m}}} if o.control else None
     metric_doc = {"command": ["python3", "-I", "-B", "/opt/task/measure.py", o.rng("metric-workload").hex(32),
                                json.dumps(metric_shape(p.metric_data, CURRENCIES), sort_keys=True, separators=(",", ":"))], "dir": "metric", "manifest": "metric.manifest.json", "timeout_s": 30}

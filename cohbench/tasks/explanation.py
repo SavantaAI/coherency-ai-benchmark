@@ -452,7 +452,7 @@ def generate(o: Options) -> Instance:
                   "distractors": [c.key for c in p.distractors]}
     if reset:
         answer_key["answers_after"] = QUESTION_EVENT
-        answer_key["handoff"] = {"event": "handoff", "chores": longh.chore_checks(fills)}
+        answer_key["handoff"] = longh.handoff_key(o, fills)
     control = {"expected": {"reader_true_cause": {"which": 1}}} if o.control else None
     task = task_doc(o, opening=opening, card=card, events=events, answer_key=answer_key, control=control,
                     identifiers={"patterns": []}, observations={"attempts": []}, metric=None, ignore=list(IGNORE), pair=None)

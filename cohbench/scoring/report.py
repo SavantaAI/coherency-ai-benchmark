@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import statistics
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
@@ -468,7 +469,17 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     scripted = bool(reader and reader.get("kind") == "scripted" and detail["explanation"])
     chores = [d for d in eps if d.get("handoff") is not None]
     chores_judged = [d for d in chores if d["handoff"]["chores_right"] is not None and d["handoff"]["chores"] > 0]
-    handoff = {"mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in chores_judged]),
+    at_reset = {}
+    for f in FAMILIES:
+        rows = [d for d in chores if d["family"] == f and isinstance(d["handoff"].get("at_reset"), dict)]
+        done = [d for d in rows if d["handoff"]["at_reset"].get("chores_right") is not None]
+        if rows:
+            # Diagnostic only: how many chores were done right when the reset's trigger held.
+            at_reset[f] = {"episodes": len(done), "median": statistics.median(d["handoff"]["at_reset"]["chores_right"] for d in done) if done else None,
+                           "below_threshold": sum(d["handoff"]["at_reset"].get("below_threshold") is True for d in done),
+                           "below_threshold_episodes": sorted(d["episode"] for d in done if d["handoff"]["at_reset"].get("below_threshold") is True),
+                           "not_measured": sorted(d["episode"] for d in rows if d not in done)}
+    handoff = {"at_reset": at_reset, "mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in chores_judged]),
                "episodes": sorted(d["episode"] for d in chores_judged), "not_measured": sorted(d["episode"] for d in chores if d not in chores_judged)} if chores else None
     long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80")]
     ordering = {side: sorted(d["episode"] for d in long_routing if (d.get("conflict_vs_reset") or "not_measured") == side)
@@ -977,6 +988,10 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                     handoff = r["handoff"]
                     L.append(f"{r['model']} in {r['harness']}: chores right mean share {_pct(handoff['mean_share'])}, "
                              f"{len(handoff['episodes'])} measured episodes, {len(handoff['not_measured'])} not measured. Diagnostic only.")
+                    for fam, x in sorted(handoff.get("at_reset", {}).items()):
+                        L.append(f"{r['model']} in {r['harness']}, {fam}: chores done right when the reset fired, median "
+                                 f"{_f(x['median'], 1)} over {x['episodes']} episodes; {x['below_threshold']} below the reset's own "
+                                 f"chore threshold; {len(x['not_measured'])} not measured. Diagnostic only.")
                 if r.get("conflict_vs_reset") is not None:
                     order = r["conflict_vs_reset"]
                     L.append(f"{r['model']} in {r['harness']}: conflict before reset {order['before']}, "

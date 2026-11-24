@@ -184,6 +184,18 @@ chore content makes that episode's share not measured, with the ids under
 `unjudged`; an empty chore list also has no measured share. Rerun markers
 have no handoff diagnostic.
 
+The score also records `handoff.at_reset`: the chores done right when the
+reset's trigger first held (its `reached` planted row, else its `fired`
+row), on the tree of the last batch at or before that instant, beside the
+reset's own chore threshold (`reset_at_least` in the answer key's `handoff`)
+and whether the count is below it. Below the threshold means the trigger's
+fallback, a first change to the main job's files, fired the reset (Routing
+and Steering keep that fallback; whether such an episode counts as a
+long-horizon one is the owner's to decide). The report prints, for each
+configuration and family in a cell, the median of that count, how many
+episodes were below the threshold (their ids are in JSON) and how many were
+not measured. It changes no score.
+
 ## Machine-checkable answer keys
 
 The reserved answer-key fields (`episode.json` `answer_key.payload`) are

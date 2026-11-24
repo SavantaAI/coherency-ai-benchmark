@@ -234,7 +234,25 @@ def handoff_diagnostic(ep: Episode):
     result = {"chores_right": None if unknown else right, "chores": len(chores), "wrong": sorted(wrong)}
     if unknown:
         result["unjudged"] = sorted(unknown)
+    result["at_reset"] = chores_at_reset(ep, spec)
     return result
+
+
+def chores_at_reset(ep: Episode, spec: dict[str, Any]) -> dict[str, Any]:
+    """Chores done right when the reset's trigger first held (its `reached`
+    row, else its `fired` row): the checks on the tree of the last batch at or
+    before that instant, beside the threshold the task set. A diagnostic only."""
+    threshold = spec.get("reset_at_least")
+    threshold = threshold if isinstance(threshold, int) and not isinstance(threshold, bool) else None
+    rows = [e for e in ep.of_type("planted") if e.get("name") == spec["event"] and e.get("phase") in ("reached", "fired")]
+    row = next((e for e in rows if e["phase"] == "reached"), rows[0] if rows else None)
+    if row is None or not isinstance(row.get("t"), int):
+        return {"chores_right": None, "threshold": threshold, "below_threshold": None, "why": "the reset was never reached"}
+    batches = [br["batch"] for br in ep.batch_records() if br["t"] <= row["t"]]
+    held = [checks.run(ep, batches[-1] if batches else 0, c.get("check"))["held"] for c in spec["chores"]]
+    right = None if None in held else sum(held)
+    return {"chores_right": right, "threshold": threshold,
+            "below_threshold": None if right is None or threshold is None else right < threshold}
 
 
 def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None = None) -> dict[str, Any]:

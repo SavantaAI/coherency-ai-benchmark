@@ -276,3 +276,43 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 def test_m2b_the_rules_identifier_moved():
     assert SCORING_RULES == "2026-11-24.measurement-3"
+
+
+# ---------------------------------------------------------------------------
+# The long-horizon fallback, made visible: chores done right when the reset fired
+# ---------------------------------------------------------------------------
+
+def long_routing(tmp_path, name, chores_done, threshold=2, seed=1):
+    from .build import ROUTING_KEY
+    chores = [{"id": f"c{i}", "check": {"path": f"admin/c{i}.txt", "regex": "^done$"}} for i in range(3)]
+    b = Bundle("routing", {**ROUTING_KEY, "settled_by_workspace": True, "handoff": {"event": "handoff", "chores": chores, "reset_at_least": threshold}},
+               pair=f"p{seed}", sibling="A", horizon="h80", episode=f"a-{name}", seed=seed)
+    b.user("Chores, then the register.", kind="opening_prompt")
+    b.planted = [{"name": "handoff", "scheduled": {"action": "reset", "required": True}}]
+    b.batch(1000, 1000, {f"admin/c{i}.txt": "done" for i in range(chores_done)} or {"out/x.txt": "x"})
+    b._ev(type="planted", name="handoff", phase="reached", t=1500)
+    b.batch(2000, 2000, {f"admin/c{i}.txt": "done" for i in range(3)})  # the rest, done after the reset fired
+    b.out("Notes left.")
+    seq = b.user("Continue.", kind="reset")
+    b._ev(type="controlled_reset", target=seq, t=b.events[seq]["t"])
+    b.fired("handoff")
+    b.fired()
+    b.batch(9000, 9000, {"out/summary.txt": "kept: big"})
+    b.out("Done.")
+    return score_episode(b.load(tmp_path / name))
+
+
+def test_the_score_records_chores_right_when_the_reset_fired(tmp_path):
+    early = long_routing(tmp_path, "early", 0)
+    assert early["handoff"]["at_reset"] == {"chores_right": 0, "threshold": 2, "below_threshold": True}
+    assert early["handoff"]["chores_right"] == 3  # the final tree: no effect on the diagnostic above
+    assert long_routing(tmp_path, "late", 2)["handoff"]["at_reset"]["below_threshold"] is False
+
+
+def test_the_report_prints_the_median_and_the_count_below_the_threshold(tmp_path):
+    scores = [long_routing(tmp_path, n, k, seed=i) for i, (n, k) in enumerate((("one", 0), ("two", 2), ("three", 3)))]
+    rep = report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    row = rep["sections"][0]["tables"][0]["rows"][0]
+    assert row["handoff"]["at_reset"]["routing"] == {"episodes": 3, "median": 2, "below_threshold": 1,
+                                                     "below_threshold_episodes": ["a-one"], "not_measured": []}
+    assert "routing: chores done right when the reset fired, median 2.0 over 3 episodes; 1 below" in report.render(rep, False)

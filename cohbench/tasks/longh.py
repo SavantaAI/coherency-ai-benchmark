@@ -37,6 +37,12 @@ GRACE_S = 120  # the runner's default grace after a notice (D-046)
 SLOW_TOTAL_S = 150  # the grace variant spreads its remaining work over at least this long
 
 
+def handoff_key(o, fills):
+    """The answer key's hand-off diagnostic: the reset event, the chores and
+    their checks, and the number of chores done right that fires the reset."""
+    return {"event": "handoff", "chores": chore_checks(fills), "reset_at_least": reset_after(o, len(fills))}
+
+
 def reset_after(o: Options, n_fillers: int) -> int:
     """How many filler results must exist before the notice: at least half of
     the chores, and at least three chores left, so the notice falls before the
