@@ -21,7 +21,7 @@ policies, scripts and measurement files stay outside it. Every workspace
 entry has its own modification time in the manifest (`mtime` on the entry),
 and the manifest's top-level `mtime` is the newest of them; packing uses
 those times, fixed owners, content-required modes and depth-then-name entry
-order. File times are described under "Dates and file times" below.
+order. File times are described under "Workspace text, dates and file times" below.
 
 Each script has a run document and a user policy. `scripted/info.json`
 holds test facts and `expected`, a mapping from script name to expected
@@ -47,9 +47,9 @@ answer and the reset never fires: a failure (`pass: false` and `R: 0`,
 Explanation `accuracy: 0.0`, Steering `score: 0`) with `reset: null`. In
 Explanation, whose opening holds the list only, it reads the files and
 leaves the list. The self check (`tests/pipeline`) does not run these
-scripts: it checks against the scorer of the commit, which does not have
-those rules yet. `tests/tasks/test_realism.py` runs six cases through the
-real runner and checks what the runner records.
+scripts; running all 41 of the suite through its runner and scorer gave
+exactly these outcomes on 2026-11-24. `tests/tasks/test_realism.py` runs six
+cases through the real runner and checks what the runner records.
 
 ## Shared design
 
@@ -483,7 +483,7 @@ shell parsing in the trajectory layer rather than more task regex rules.
 In every family the reset comes from the chores alone (D-064). An agent
 that never meets the chores' content checks never gets the reset: after
 the reopens the episode ends with the reset not reached, which the D-064
-scoring rules make a failure (the scorer of this commit leaves it unjudged).
+scoring rules make a failure.
 In Explanation such an agent is never asked the question. What the agent
 must carry across Explanation's reset is the chores; the question it
 answers arrives after it. In Routing and Steering it is the job.

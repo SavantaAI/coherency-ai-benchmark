@@ -272,8 +272,8 @@ def write_instance(inst: Instance, out: Path) -> None:
 
 
 # Long-horizon scripts that break the order the user asked for (D-064). Their
-# expected outcomes follow the scoring rules D-064 sets, not the scorer of the
-# commit that generated them: the self check does not run them yet. A
+# expected outcomes are what the D-064 scoring rules (rules 3 and 4) give
+# them; the self check in tests/pipeline does not run them. A
 # job-first script exists only where the job has one of the scored events
 # D-064 names before the list: Routing's clash, a Steering win's reading. On a
 # Routing seed without a clash, or a Steering seed with no valid improvement,
