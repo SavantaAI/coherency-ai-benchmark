@@ -803,7 +803,10 @@ not produce change records. A failed read rejects the export. The cap is
 `episode.json` adds `collected`, one record per declared name:
 `{"attempts": {"status": "collected", "bytes": 123, "sha256": "..."}}`.
 A collected file, including an empty one, has a digest and its exact bytes
-in `blobs/<two hex>/<sha256>`. `absent` has zero bytes and a null digest.
+in `blobs/<two hex>/<sha256>`. Its byte count is the bytes that were read,
+whatever the file did while it was being read (R4-08: a history emptied
+between the size check and the read is collected as the empty file it
+became, not as eight bytes with an empty blob). `absent` has zero bytes and a null digest.
 `oversize` has a byte count above the cap, a null digest, and no blob.
 `unreadable`, `not_regular` and `inside_workspace` (F6: what the path held
 when the read could not take it: a file the agent user cannot read, a

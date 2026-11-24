@@ -76,3 +76,39 @@ def test_the_classifier_kind_registers_when_present() -> None:
     assert "scripted" in POLICY_KINDS
     if importlib.util.find_spec("cohbench.user") is not None and importlib.util.find_spec("cohbench.user.kind") is not None:
         assert "classifier" in POLICY_KINDS
+
+
+def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instance_is_not_run_again(capsys, tmp_path: Path) -> None:
+    # The reviewer's case: a failure with no bundle to score (here, a close that failed) left no marker,
+    # and nothing stopped a launcher rerunning the instance.
+    from cohbench.scoring.score import FORMAT
+
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
+    clock = FakeClock()
+    out_dir = tmp_path / "out"
+
+    def run(episode, **kw):
+        args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
+                "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode]
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
+        return code, json.loads(capsys.readouterr().out)
+
+    code, first = run("cli-a", close_error=True)
+    assert code == 1 and first["status"] == "failed"
+    failed = Path(first["path"])
+    marker = json.loads((failed / "rerun.score.json").read_text())
+    launch = json.loads((failed / "launch.json").read_text())
+    assert marker["format"] == FORMAT and marker["rerun_required"] and marker["rerun_reason"] == first["failure"]
+    assert marker["configuration"] == {"harness": "pi", "model": "m"} and marker["grouping"]["mode"] == "default"
+    assert marker["task"]["sha256"] == launch["task_sha256"] and launch["status"] == "failed"
+    assert json.loads((failed / "run.json").read_text())["scorer_episode"] == marker["episode"]
+    assert run("cli-b", close_error=True)[0] == 1
+    code, third = run("cli-c")
+    assert code == 3 and third["status"] == "not_run" and third["unjudged"] == f"rerun twice for {first['failure']}: unjudged"
+    assert not (out_dir / "cli-c").exists()
+    # Another mode is another configuration: it runs.
+    args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "coached",
+            "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", "cli-d"]
+    assert main(args, factory=lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / "drv-d", clock), sleep=clock.sleep, utcnow=clock.utcnow) == 0

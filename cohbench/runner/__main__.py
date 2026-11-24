@@ -7,8 +7,14 @@
 
 `run` exits 0 when the episode is usable (its export was accepted: it goes
 to the scorer, whatever its end reason and its reach), 1 when it was
-published as failed (the benchmark failed it; rerun), and 2 on a usage
-error.
+published as failed (the benchmark failed it; rerun), 2 on a usage
+error, and 3 when it does not run at all because the instance is no longer
+rerun in this configuration (R4-09): `--out` already holds two or more
+failed episodes of it for one reason and no usable one. Every published
+episode gets `launch.json` (the configuration this command ran it in, its
+status and failure), and a failed one also `rerun.score.json`, its rerun
+marker for the report, carrying the instance, the configuration and the
+reason; copy it beside the score files.
 The key file is passed to the driver by path and never opened here. The
 policy file and a scripted run's model script are host-only documents: the
 task check refuses a workspace that holds either (D-031).
@@ -118,6 +124,11 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         print(f"error: {exc}", file=sys.stderr)
         return 2
     cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s)
+    launch = {"task_sha256": task.digest, "configuration": {"harness": a.harness, "model": a.model}, "mode": a.mode}
+    why = _exhausted(a.out, launch)
+    if why is not None:
+        print(json.dumps({"episode": None, "status": "not_run", "unjudged": f"rerun twice for {why}: unjudged"}, indent=1))
+        return 3
     kw: dict[str, Any] = {"sleep": sleep} if sleep else {}
     if utcnow:
         kw["utcnow"] = utcnow
@@ -126,9 +137,54 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     except FileExistsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    _record_launch(out, cfg, task, launch)
     print(json.dumps({"episode": cfg.episode_id, "path": str(out.path), "status": out.status, "end": out.end_reason, "failure": out.failure,
                       "detail": out.detail}, indent=1))
     return 0 if out.status == "usable" else 1
+
+
+def _launches(out_dir: Path) -> list[dict[str, Any]]:
+    rows = []
+    if out_dir.is_dir():
+        for d in sorted(out_dir.iterdir()):
+            f = d / "launch.json"
+            if d.is_dir() and not d.name.startswith(".") and f.is_file():
+                try:
+                    rows.append(json.loads(f.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+    return rows
+
+
+def _exhausted(out_dir: Path, launch: dict[str, Any]) -> str | None:
+    """R4-09: the reason this instance is no longer rerun in this configuration, or None: no usable
+    episode of it in `out_dir`, and two or more failed ones for one reason (counted per reason, the
+    same rule the report applies)."""
+    from cohbench.scoring.measures import exhausted
+
+    same = [r for r in _launches(out_dir) if all(r.get(k) == v for k, v in launch.items())]
+    if any(r.get("status") == "usable" for r in same):
+        return None
+    return exhausted([r.get("failure") for r in same if r.get("status") == "failed"])
+
+
+def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any]) -> None:
+    from cohbench.scoring.score import dumps, rerun_marker
+
+    path = Path(out.path)
+    (path / "launch.json").write_text(json.dumps({**launch, "episode": cfg.episode_id, "status": out.status, "failure": out.failure},
+                                                 indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if out.status != "usable":
+        g = task.grouping
+        grouping = {"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling, "control": g.control, "horizon": g.horizon}
+        # The marker names the episode as a bundle would: its opaque scorer id from the run manifest.
+        try:
+            scorer = json.loads((path / "run.json").read_text(encoding="utf-8")).get("scorer_episode")
+        except (OSError, ValueError):
+            scorer = None
+        marker = rerun_marker(episode=scorer or "e" + secrets.token_hex(8), grouping=grouping, mode=cfg.mode, task_sha256=task.digest,
+                              reason=out.failure, configuration=launch["configuration"], detail=out.detail)
+        (path / "rerun.score.json").write_text(dumps(marker), encoding="utf-8")
 
 
 if __name__ == "__main__":

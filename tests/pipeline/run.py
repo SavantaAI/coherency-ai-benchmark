@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cohbench.runner import RunConfig, load, run_episode
 from cohbench.scoring.__main__ import main as scoring_main
+from cohbench.scoring.score import rerun_marker
 from tests.runner.fake import FakeClock
 from tests.tasks.minipi import copy_workspace
 
@@ -75,11 +76,14 @@ def run_one(instance, who, output, variant=None):
         task, config, factory, ("scripted", policy), output / "episodes",
         sleep=clock.sleep, utcnow=clock.utcnow,
     )
+    g = task.grouping
     return {
+        "task_sha256": task.digest, "mode": "default",
+        "grouping": {"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling, "control": g.control, "horizon": g.horizon},
         "instance": instance.name, "agent": who, "episode": opaque,
         "script_variant": variant,
         "profile_runs": sum(profile_runs(call["input"]["command"]) for call in pi.log if call["tool"] == "bash"),
-        "status": outcome.status, "end_reason": outcome.end_reason,
+        "status": outcome.status, "end_reason": outcome.end_reason, "failure": outcome.failure,
         "wall_seconds": round(time.perf_counter() - started, 3),
         "detail": outcome.detail, "errors": pi.ep.state()["errors"],
         "path": str(outcome.path),
@@ -109,9 +113,9 @@ def run_suite(suite, output, workers=8):
         instance, who, variant = job
         name = f"{who}-{variant}" if variant else who
         row = run_one(instance, who, output / "runs" / instance.name / name, variant)
+        scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
+        scores.mkdir(exist_ok=True)
         if row["status"] == "usable":
-            scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
-            scores.mkdir(exist_ok=True)
             score_path = scores / f"{row['episode']}.score.json"
             code = scoring_main([
                 "score", str(Path(row["path"]) / "export" / "bundle"),
@@ -122,7 +126,15 @@ def run_suite(suite, output, workers=8):
                 row["score_file"] = str(score_path.relative_to(output))
                 row["episode"] = read(score_path)["episode"]
         else:
+            # R4-09: an episode that ended as a rerun leaves a rerun marker, written by its launcher, so
+            # the report counts it; this self check never reruns, and a failed row still fails the check.
             row["scored"] = False
+            marker = rerun_marker(episode=row["episode"], grouping=row["grouping"], mode=row["mode"], task_sha256=row["task_sha256"],
+                                  reason=row["failure"] or "failed", configuration={
+                                      "harness": "simulated-pi", "model": "scripted-worst" if who == "worst" else "scripted-ideal"},
+                                  detail=row["detail"])
+            (scores / f"{row['episode']}.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
+            row["marker"] = str((scores / f"{row['episode']}.score.json").relative_to(output))
         return row
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -44,6 +44,14 @@ python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5]
 ```
 
+`run` writes `launch.json` into every episode directory it publishes (the
+task digest, harness, model and mode it ran with, the status and failure),
+and into a failed one `rerun.score.json`, the episode's rerun marker for the
+report (R4-09; copy it beside the score files). Before it starts, it reads
+the `launch.json` files already in `--out`: an instance with no usable
+episode in this configuration and two or more failed ones for one reason is
+not run again, and `run` exits 3 saying it is unjudged for that reason.
+
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
 when given. `run_episode()` takes the policy as a kind and a file, `(kind,
@@ -98,7 +106,7 @@ writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
 | A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
 | The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
 | Interrupted by the operator | `run.py` | No. |
-| While winding up: the tree cannot be stopped or drained, the end mark fails, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02) | No: these are the driver's and the classifier's; they override any earlier end. |
+| While winding up: the tree cannot be stopped or drained, the end mark fails, the final replay or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07: any exception, typed or not) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. A failed lookup of a correction's delivery route at the end stays non-fatal: it changes no outcome, only leaves the route unrecorded. |
 | The episode cannot be closed | `run.py` | No. |
 | The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
 | The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
@@ -186,7 +194,10 @@ the key file; it passes the path on.
    A reopen that sends a message event's own text delivers that message: the
    event fires with it, once, at its delivery, and is never sent again
    (R3-01). A reopen with other words, such as the follow-up's ("Could you
-   tell me why ... is slow?"), fires nothing.
+   tell me why ... is slow?"), fires nothing. An event fires once: from the
+   moment a reopen chooses it for delivery at a hand-back, it is no longer
+   eligible as a due message, so an event that falls due during that reply's
+   wait is not added a second time (R4-06).
    Otherwise the episode ends as `finished`. If a required event never
    fired, the run manifest and the episode record say so (`reach`); the
    episode is still usable, and the scorer counts the unreached event.

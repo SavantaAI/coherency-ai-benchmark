@@ -5,7 +5,9 @@ all 88 instances with the ideal and worst scripts, plus the 44 long horizon
 grace scripts, 48 Steering variants, and the 46 long-horizon scripts that break
 the order the opening asks for (20 `job-first`, 26 `no-list`; D-064). Their
 scores go to `order/`, are checked against `info.json` like the rest, and stay
-out of the two-model report. Each run uses the real runner, scripted engine, generated
+out of the two-model report. A row that ends as a rerun leaves a rerun
+marker beside the score files (R4-09); the self check never reruns, and such a
+row still fails it. Each run uses the real runner, scripted engine, generated
 tools and metric. `episode.py` records the simulated harness's messages and
 tool results, then calls the production trajectory normalizer, bundle maker,
 writer, readback validator and scoring CLI entry. Validation is never skipped.

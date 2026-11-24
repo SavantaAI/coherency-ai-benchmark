@@ -59,7 +59,7 @@ def episode(tmp_path, family, early=None, *, job_paths=True, control=False, end=
 
 
 def test_the_rules_identifier_moved_with_the_widened_rule():
-    assert SCORING_RULES == "2026-11-24.measurement-6"
+    assert SCORING_RULES == "2026-11-24.measurement-7"
 
 
 @pytest.mark.parametrize("family, early", [

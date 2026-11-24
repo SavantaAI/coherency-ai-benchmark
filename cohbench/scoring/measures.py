@@ -16,14 +16,27 @@ def identity(instance):
 RERUN_LIMIT = 2  # F6: an instance rerun this many times for one reason is not rerun again
 
 
+def exhausted(reruns):
+    """The reason an instance is no longer rerun for, from its rerun markers' reasons (R4-09):
+    the alphabetically first reason with `RERUN_LIMIT` or more markers, or None. A launcher asks the
+    same question before it reruns an instance that has no usable episode."""
+    counts = {}
+    for why in reruns:
+        if why is not None:
+            counts[why] = counts.get(why, 0) + 1
+    over = sorted(why for why, n in counts.items() if n >= RERUN_LIMIT)
+    return over[0] if over else None
+
+
 def reason(d, control=False, reruns=()):
     if d is None:
         return "missing"
     if d.get("rerun_required"):
-        why = d.get("rerun_reason")
-        if why is not None and sum(r == why for r in reruns) >= RERUN_LIMIT:
-            return f"rerun twice for {why}: unjudged"
-        return "rerun required"
+        # R4-09: decided by counts per reason, whichever marker happens to come last: with no usable
+        # episode, two markers for any one reason make the instance unjudged for that reason (the
+        # alphabetically first, when several reasons reach the limit).
+        why = exhausted(reruns)
+        return f"rerun twice for {why}: unjudged" if why is not None else "rerun required"
     if d.get("unjudged_reason"):
         return d["unjudged_reason"]
     score = (d.get("control") if control else d.get("score")) or {}

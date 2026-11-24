@@ -53,7 +53,7 @@ RELEASE_PYTHON = "3.12"
 # N6: an index entry may separate the harness's own settings (how that
 # harness was run) from the settings shared across harnesses (`settings`).
 OBJECT_FIELDS = ("settings", "harness_settings")
-HARNESS_FIELDS = ("harness", "harness_version", "harness_settings")
+HARNESS_FIELDS = ("harness", "harness_version", "harness_settings", "correction_delivery")  # R4-05: how corrections went is the harness's
 NOT_SEPARATED = ("the index does not separate harness settings (harness_settings) from shared settings, and these configurations "
                  "differ in their remaining settings")
 RANGE_NOTE = "the range over three or more harnesses is a point value with no interval; each pair has its own paired interval"

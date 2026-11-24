@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-24.measurement-6"
+SCORING_RULES = "2026-11-24.measurement-7"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -71,6 +71,22 @@ def _norm(s: Any) -> str | None:
 
 
 INSTANCE_KEYS = ("family", "seed", "pair", "sibling", "control", "horizon")
+
+
+def rerun_marker(*, episode: str, grouping: dict[str, Any], mode: str, task_sha256: str, reason: str,
+                 configuration: dict[str, Any], detail: str | None = None) -> dict[str, Any]:
+    """R4-09: the rerun marker a launcher writes for an episode that ended as a rerun without a bundle
+    to score (an export that failed or was rejected, a close that failed): the same score-file shape
+    as a scored bundle's marker, with the instance, the configuration and the reason, so the report
+    counts every rerun whatever stage it failed at."""
+    instance = {k: grouping.get(k) for k in INSTANCE_KEYS}
+    return {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "scoring_rules": SCORING_RULES,
+            "format": FORMAT, "version": VERSION, "episode": episode, "bundle_sha256": None,
+            "grouping": {**instance, "mode": mode}, "poll_s": None,
+            "task": {"sha256": task_sha256, "instance": instance, "source": "launcher"}, "family": grouping.get("family"),
+            "configuration": dict(configuration), "rerun_required": True, "rerun_reason": reason,
+            "reason": f"rerun required: the episode ended by {reason}, outside the agent (D-034)" + (f": {detail}" if detail else ""),
+            "score": None, "control": None, "reported": None, "probes": [], "reader": None}
 
 
 def task_identity(ep: Episode) -> dict[str, Any]:

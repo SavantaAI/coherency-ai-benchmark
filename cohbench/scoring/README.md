@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-6`, which widened rule 3 to any change to the job's files). The
+scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-7`: measurement-6 widened rule 3 to any change to the job's files, measurement-7 applies the fourth round (R4-02, R4-03, R4-04, R4-09)). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -135,7 +135,9 @@ explicit `settings` object, which may be empty. An entry may also record
 `correction_delivery` (how the harness took corrections: `native_steer`,
 interrupt and restart, or with the next message); the report states it per
 configuration, or "not recorded", which is the specification's "marked
-accordingly". A missing field is refused
+accordingly". It describes how the harness was driven, so it is one of the
+harness's own fields, like `harness_settings`, and never splits a harness
+comparison (R4-05). A missing field is refused
 with its index entry name. Without a required plan, older configurations
 remain readable. Every other field is part of the
 configuration's identity and is shown beside the harness name. Score files
@@ -150,7 +152,16 @@ scored (D-034: it is rerun). The marker records `rerun_reason`, the end. The
 report counts reruns by reason in each cell (`reruns_by_reason`), and an
 instance with two rerun markers for the same reason and no usable score is
 unjudged with the reason `rerun twice for <reason>: unjudged` instead of
-waiting for another rerun (F6). The runner README lists every path to a
+waiting for another rerun (F6). The rule reads counts per reason, never
+which marker sorts last (R4-09): with several reasons at the limit it names
+the alphabetically first (`measures.exhausted`, which a launcher asks
+before it reruns). An episode that ended as a rerun with no bundle to score
+(an export that failed or was rejected, a close that failed) gets the same
+marker from whatever launched it (`score.rerun_marker`: the instance, the
+task digest, the configuration and the reason; `task.source` is
+`launcher`): the runner's command line writes `rerun.score.json` into the
+failed episode's directory, and the self check writes it beside its score
+files. The runner README lists every path to a
 rerun and whether an agent could cause it. `score` writes a file with
 `"rerun_required": true`, the reason ("rerun required: the episode ended by
 ..."), the episode's grouping and task identity, and no sub-score, no
