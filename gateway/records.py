@@ -100,34 +100,22 @@ def _escaped_secret(data: bytes, secrets: list[str]) -> bool:
 
 
 class RequestLog:
-    """Appends one JSON object per line to <log_dir>/requests.jsonl (mode
-    0600), one per request when it ends; and to <log_dir>/starts.jsonl one
-    per forwarded call when it starts (`id`, `time`, `conversation`), so
-    which calls were open at an instant is read from the log, a call not
-    yet ended included (round 3, M3)."""
+    """Appends one JSON object per line to <log_dir>/requests.jsonl (mode 0600)."""
 
     def __init__(self, log_dir: str, redactor: Redactor):
         self.dir = Path(log_dir)
         _private_dir(self.dir)
         self.path = self.dir / "requests.jsonl"
-        self.starts = self.dir / "starts.jsonl"
         self._redactor = redactor
         self._lock = threading.Lock()
         with self._lock:
             _open_private(self.path, "ab").close()
-            _open_private(self.starts, "ab").close()
 
     def write(self, record: dict) -> None:
-        self._append(self.path, record)
-
-    def write_start(self, record: dict) -> None:
-        self._append(self.starts, record)
-
-    def _append(self, path: Path, record: dict) -> None:
         clean = self._redactor.walk(record)
         line = self._redactor.text(json.dumps(clean, separators=(",", ":"), ensure_ascii=False))
         with self._lock:
-            with _open_private(path, "ab") as fh:
+            with _open_private(self.path, "ab") as fh:
                 # A lone surrogate (from an escaped one in a request field)
                 # cannot be encoded; write it as its JSON escape instead of
                 # losing the row.

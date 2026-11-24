@@ -364,31 +364,3 @@ def test_on_an_api_key_route_a_client_leaving_after_message_stop_is_as_on_main(g
     release.set()
     assert line["client_disconnected"] is True and "client_closed_after_terminal" not in line
     assert line["usage_status"] != "complete" and outcome(line) == "unknown"
-
-
-def test_the_gateway_writes_a_start_row_when_a_call_starts(gateway, upstream):
-    """Round 3, M3: a start row (`id`, `time`, `conversation`) is written
-    when the request goes upstream, before the call's own line."""
-    import threading
-
-    release, started = threading.Event(), threading.Event()
-
-    def held(handler, seen):
-        started.set()
-        release.wait(5)
-        handler.send_response(200)
-        handler.send_header("Content-Type", "application/json")
-        handler.send_header("Content-Length", "2")
-        handler.end_headers()
-        handler.wfile.write(b"{}")
-
-    upstream.behavior = held
-    t = threading.Thread(target=lambda: gateway.request("POST", "/anthropic/v1/messages", body=b"{}", headers={"Content-Type": "application/json", "thread-id": "01a2-main"}))
-    t.start()
-    assert started.wait(5)
-    starts = [json.loads(x) for x in (gateway.log_dir / "starts.jsonl").read_text().splitlines()]
-    assert len(starts) == 1 and starts[0]["conversation"] == "01a2-main" and not (gateway.log_dir / "requests.jsonl").read_text().strip()
-    release.set()
-    t.join(5)
-    (line,) = gateway.log_lines(1)
-    assert (line["id"], line["time"]) == (starts[0]["id"], starts[0]["time"])

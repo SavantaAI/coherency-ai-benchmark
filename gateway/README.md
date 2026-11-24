@@ -477,13 +477,6 @@ API reference and is untested against the live API.
 written when the request ends. Headers are not in it; with `store_bodies` on
 they go to the meta files.
 
-`<log_dir>/starts.jsonl` (mode 0600) gets one object per forwarded call when
-its request goes upstream: `time` and `id` as its request line will have
-them, and `conversation` when the request names one. Which calls were open
-at an instant is read from these rows, a call that has not ended yet
-included; the driver settles a call cut by a steer from them when the call
-names no conversation (round 3, M3; cohbench/driver/README.md).
-
 | Field | Meaning |
 |---|---|
 | `time`, `id` | When the request's first byte arrived (UTC), request id |

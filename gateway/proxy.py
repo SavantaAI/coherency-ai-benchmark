@@ -268,6 +268,39 @@ class SharedState:
         self.budget = Budget(config.max_buffered_bytes)
         self.reaper = Reaper()
         self.users = 0
+        # Forwarded calls whose end row is not written yet, by request id, and
+        # those whose end row the stop wrote (round 4, A-5).
+        self.open_calls: dict[str, tuple["GatewayHandler", dict]] = {}
+        self.stopped_ids: set[str] = set()
+
+    def end_open_calls(self, grace_s: float) -> int:
+        """At shutdown, once no listener accepts: give handlers `grace_s` to
+        finish, then write for every call still in flight its end row with
+        `gateway_error` `gateway_stopped` and what it holds so far (the
+        credential flag included, if the handler had seen a rejection). A call
+        is then never missing from the log (round 4, A-5). Returns how many."""
+        deadline = time.monotonic() + grace_s
+        while time.monotonic() < deadline:
+            with self.lock:
+                if not self.open_calls:
+                    return 0
+            time.sleep(0.05)
+        with self.lock:
+            left = list(self.open_calls.values())
+            self.open_calls.clear()
+            self.stopped_ids.update(h._request_id for h, _ in left)
+        for handler, record in left:
+            for _ in range(5):
+                try:
+                    row = dict(record)  # the handler may still be writing to it
+                    break
+                except RuntimeError:
+                    time.sleep(0.01)
+            else:
+                row = {}
+            row.update(gateway_error="gateway_stopped", relay_complete=False, stopped_at=utc_now())
+            handler._log(row, stopping=True)
+        return len(left)
 
     def acquire(self) -> None:
         with self.lock:
@@ -860,19 +893,17 @@ class GatewayHandler(BaseHTTPRequestHandler):
         """Kept for anything in the base class that still calls it."""
         self._refuse(code, "malformed_request")
 
-    def _log_start(self, conv: str | None) -> None:
-        """The call's start row (starts.jsonl), at the time its request line has."""
-        try:
-            self.server.request_log.write_start({"time": self._start_wall, "id": self._request_id, **({"conversation": conv} if conv is not None else {})})
-        except Exception as exc:  # noqa: BLE001
-            print(f"gateway: cannot write start log: {exc.__class__.__name__}", file=sys.stderr)
-
-    def _log(self, fields: dict) -> None:
-        if self._deferred is not None:
+    def _log(self, fields: dict, *, stopping: bool = False) -> None:
+        if self._deferred is not None and not stopping:
             # Inside _forward: written after the meta file, so a reader that
             # sees the log line also finds the stored files complete.
             self._deferred.append(fields)
             return
+        state = self.server.state
+        with state.lock:
+            state.open_calls.pop(self._request_id, None)
+            if not stopping and self._request_id in state.stopped_ids:
+                return  # the stop already wrote this call's end row (A-5)
         route = self._route
         end = self._done_at if self._done_at is not None else time.monotonic()
         record = {
@@ -1220,6 +1251,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         relay = Relay(self, route, record, held)
         resp = None
         self._deferred = []
+        with self.server.state.lock:
+            self.server.state.open_calls[self._request_id] = (self, record)
         try:
             try:
                 upstream.connect()
@@ -1230,7 +1263,6 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 # From here the upstream may generate output, so a lost
                 # response has an unknown outcome rather than none.
                 record["upstream_sent"] = True
-                self._log_start(conv)
                 conn.endheaders(body if framing != "none" else None)
                 del body
                 held.set(0)  # the request buffer is gone; the budget goes to the response

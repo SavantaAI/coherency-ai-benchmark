@@ -24,6 +24,9 @@ from .proxy import GatewayServer
 MAX_STDIN_CREDENTIAL = 1 << 20
 
 
+# How long handlers still in flight get to finish once the gateway is told to stop.
+STOP_GRACE_S = 3.0
+
 def read_stdin_credential() -> bytes | None:
     """The credential on stdin when GATEWAY_CREDENTIAL_STDIN=1: read to its
     end once at start and held in memory; stdin is closed after."""
@@ -105,6 +108,11 @@ def serve(config_path: str | None) -> int:
     finally:
         for thread in threads:
             thread.join(timeout=5)
+        # No listener accepts now. Calls still in flight get a short time to
+        # finish, then their end rows (round 4, A-5).
+        cut = servers[0].state.end_open_calls(STOP_GRACE_S)
+        if cut:
+            print(f"gateway: {cut} call(s) still in flight at the stop, logged as gateway_stopped", file=sys.stderr)
         for server in servers:
             server.server_close()
     print("gateway: stopped", file=sys.stderr)

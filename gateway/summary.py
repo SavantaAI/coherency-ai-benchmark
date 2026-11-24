@@ -57,7 +57,20 @@ def _class(status: int) -> str:
 
 
 def outcome(record: dict) -> str:
-    """ok, 4xx, 5xx, other, unknown, or not_sent (never reached the upstream)."""
+    """ok, 4xx, 5xx, other, unknown, not_sent (never reached the upstream),
+    cancelled, or stopped.
+
+    `cancelled`: on a subscription route, a call whose connection the client
+    itself closed before the response ended. It is final when it closes: no
+    more usage can arrive for it, so it is settled with what the gateway
+    recorded, its tokens not known (round 4, A-4). An API key route has no
+    such outcome; its calls are decided as on `main`. `stopped`: a call the
+    gateway's own stop cut, written at shutdown (A-5)."""
+    if record.get("gateway_error") == "gateway_stopped":
+        return "stopped"
+    if (record.get("credential_kind") and record.get("closed_by") == "client" and record.get("upstream_sent") is not False
+            and not record.get("client_closed_after_terminal")):
+        return "cancelled"
     upstream_status = _int(record.get("upstream_status"))
     if upstream_status is not None:
         # The gateway replaced the upstream's response. A 2xx it did not relay
@@ -98,7 +111,7 @@ def summarize(records: Iterable[dict], include_all: bool = False) -> list[dict]:
     for record in _forwarded(records):
         kind = _kind(record)
         result = outcome(record)
-        is_call = kind is not None and result in ("ok", "unknown")
+        is_call = kind is not None and result in ("ok", "unknown", "cancelled", "stopped")
         if not is_call and not include_all:
             continue
         tokens = _tokens(record, kind)
@@ -127,14 +140,22 @@ def aggregate(rows: list[dict]) -> dict:
     for field in TOKEN_FIELDS:
         values = [v for v in (_int(r.get(field)) for r in rows) if v is not None]
         out[field] = sum(values) if values else None
-    # Totals undercount by whatever these calls did not report.
-    out["calls_not_complete"] = sum(1 for r in rows if r.get("usage_status") != "complete")
+    # Totals undercount by whatever these calls did not report. A call the
+    # client cancelled is settled: final, its tokens not known (A-4).
+    settled = [r for r in rows if r.get("outcome") != "cancelled"]
+    out["calls_not_complete"] = sum(1 for r in settled if r.get("usage_status") != "complete")
     out["calls_outcome_unknown"] = sum(1 for r in rows if r.get("outcome") == "unknown")
+    # Present only when not zero, so a log with neither is summed as on `main`.
+    for key, kind in (("calls_client_cancelled", "cancelled"), ("calls_stopped", "stopped")):
+        n = sum(1 for r in rows if r.get("outcome") == kind)
+        if n:
+            out[key] = n
     durations = [r["duration_ms"] for r in rows if isinstance(r.get("duration_ms"), (int, float)) and not isinstance(r.get("duration_ms"), bool)]
     out["duration_ms"] = round(sum(durations), 1)
     out["server_tool_use"] = any(r.get("server_tool_use") is True for r in rows)
-    statuses = [r.get("usage_status", "unavailable") for r in rows]
-    out["usage_status"] = max(statuses, key=lambda s: STATUS_RANK.get(s, 2)) if statuses else "unavailable"
+    statuses = [r.get("usage_status", "unavailable") for r in settled]
+    out["usage_status"] = (max(statuses, key=lambda s: STATUS_RANK.get(s, 2)) if statuses
+                           else "complete" if rows else "unavailable")
     return out
 
 
@@ -151,21 +172,17 @@ def episode(records: Iterable[dict]) -> dict:
     return out
 
 
-def calls(records: Iterable[dict], starts: Iterable[dict] | None = None) -> dict:
-    """The episode totals and one row per call, with what settling a call
-    the client cut needs (`closed_by`, `closed_at`, `conversation`), and the
-    log's start rows (`starts`: `id`, `time`, `conversation`), None for a log
-    written before they existed. The driver reads this from the running
-    gateway and, after export, from the exported log, so both readings agree."""
+def calls(records: Iterable[dict]) -> dict:
+    """The episode totals and one row per call with its request id: the one
+    computation of usage from a log, read from the running gateway and,
+    after export, from the exported log (cohbench/driver/usage.py)."""
     records = list(records)
     rows = []
     for record in records:
         one = summarize([record])
         if one:
-            rows.append({"id": record.get("id"), "closed_by": record.get("closed_by"), "closed_at": record.get("closed_at"),
-                         "conversation": record.get("conversation"), **one[0]})
-    out = [{k: s.get(k) for k in ("id", "time", "conversation")} for s in starts if isinstance(s, dict)] if starts is not None else None
-    return {"summary": episode(records), "calls": rows, "starts": out}
+            rows.append({"id": record.get("id"), **one[0]})
+    return {"summary": episode(records), "calls": rows}
 
 
 def read_log(path: str | Path) -> list[dict]:

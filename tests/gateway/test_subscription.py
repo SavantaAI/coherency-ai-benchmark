@@ -702,3 +702,55 @@ def test_a_dropped_body_takes_its_encoding_from_the_store_and_meta_holds_the_rel
         for s in started:
             s.shutdown()
             s.server_close()
+
+
+def test_a_gateway_told_to_stop_writes_an_end_row_for_every_call_in_flight(chatgpt_factory, upstream):
+    """Round 4, A-5: a handler that recognized a 401 and is still reading its
+    body, and one still waiting for its upstream, both get their end rows
+    at the stop, the first with the credential flag. The handler's own row,
+    if it comes later, is not written twice."""
+    from gateway.summary import calls
+
+    gw, _ = chatgpt_factory()
+    release, holding = threading.Event(), threading.Semaphore(0)
+
+    def held(handler, seen):
+        if seen.path.endswith("/responses"):
+            handler.send_response_only(401)
+            handler.send_header("Content-Type", "application/json")
+            handler.send_header("Content-Length", "100")
+            handler.end_headers()
+            handler.wfile.write(b'{"error": {"code": "token')  # the rest of the body never comes while the gateway runs
+        holding.release()
+        release.wait(5)
+
+    upstream.behavior = held
+    threads = [threading.Thread(target=lambda p=p: _swallow(lambda: gw.request("POST", p, body=b'{"model":"m1","stream":true}', headers=CLIENT, timeout=3)))
+               for p in ("/chatgpt/backend-api/codex/responses", "/chatgpt/backend-api/codex/other")]
+    for t in threads:
+        t.start()
+    assert holding.acquire(timeout=5) and holding.acquire(timeout=5)
+    time.sleep(0.3)
+    assert gw.server.state.end_open_calls(0.2) == 2
+    rows = gw.log_lines(2)
+    assert {r["gateway_error"] for r in rows} == {"gateway_stopped"} and all(r["relay_complete"] is False for r in rows)
+    assert [r.get("credential_problem") for r in rows if r["path"].endswith("/responses")] == ["rejected"]
+    release.set()
+    for t in threads:
+        t.join(5)
+    time.sleep(0.3)
+    assert len(gw.log_lines(2)) == 2  # the handlers' own late rows were not written
+    assert calls(gw.log_lines(2))["summary"].get("calls_stopped") == 1
+    import inspect
+
+    import gateway.__main__ as gmain
+
+    src = inspect.getsource(gmain)
+    assert src.index("serve_forever(poll_interval=0.5)") < src.index("end_open_calls(STOP_GRACE_S)") < src.index("server.server_close()")
+
+
+def _swallow(fn):
+    try:
+        fn()
+    except Exception:  # noqa: BLE001
+        pass

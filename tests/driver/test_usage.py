@@ -15,11 +15,9 @@ def call(name="cancelled", *, start="2026-11-22T12:00:30Z", duration_ms=6000, st
             **{k: tokens for k in TOKEN_FIELDS}}
 
 
-def snapshot(*calls, starts=None):
-    """A gateway reading; its start rows are the calls' own unless given."""
+def snapshot(*calls):
     bad = sum(c["usage_status"] != "complete" for c in calls)
-    starts = [{"id": c["id"], "time": c["start"], "conversation": c.get("conversation")} for c in calls] if starts is None else starts
-    return {"calls": list(calls), "starts": starts, "summary": {"calls": len(calls), "calls_not_complete": bad,
+    return {"calls": list(calls), "summary": {"calls": len(calls), "calls_not_complete": bad,
             "usage_status": "unavailable" if bad else "complete",
             **{k: sum(c[k] or 0 for c in calls) if any(c[k] is not None for c in calls) else None for k in TOKEN_FIELDS}}}
 
@@ -63,75 +61,6 @@ def test_unknown_outcome_without_an_interrupt_is_not_settled():
     assert effective["runner_cancelled_calls"] == []
 
 
-# ----- A-B3: a call the client cut after a steer -----------------------------
-
-STEER = "2026-11-22T12:00:33Z"
-
-
-def cut(name, *, start="2026-11-22T12:00:30Z", closed_at="2026-11-22T12:00:33.400Z", closed_by="client", duration_ms=1000):
-    # The gateway's logged duration can end before the steer even though the
-    # connection stayed open until the client cut it.
-    return {**call(name, start=start, duration_ms=duration_ms), "closed_by": closed_by, "closed_at": closed_at}
-
-
-def test_a_call_open_at_the_steer_and_closed_by_the_client_after_it_is_settled():
-    effective = settled_usage(snapshot(cut("cut")), [], [STEER])
-    assert effective["usage_status"] == "complete" and [c["id"] for c in effective["runner_cancelled_calls"]] == ["cut"]
-    assert effective["runner_cancelled_calls"][0]["interrupt"] == {"steer": STEER}
-
-
-@pytest.mark.parametrize("other", [
-    cut("started after the steer", start="2026-11-22T12:00:34Z", closed_at="2026-11-22T12:00:35Z"),
-    cut("closed before the steer", closed_at="2026-11-22T12:00:32Z"),
-    cut("closed by the gateway", closed_by=None),
-    {**call("no close record", duration_ms=600000)},
-])
-def test_no_time_window_settles_an_unrelated_call(other):
-    effective = settled_usage(snapshot(other), [], [STEER])
-    assert effective["runner_cancelled_calls"] == [] and effective["calls_not_complete"] == 1
-
-
-# ----- A2-B2: only a call of the steered conversation ------------------------
-
-STEER_MAIN = {"at": STEER, "conversations": ["01a2-main"]}
-
-
-def test_a_steer_settles_only_a_call_of_its_own_conversation():
-    """A main-thread steer does not settle a child thread's call cut at the
-    same time: the gateway records each call's conversation (Codex's
-    thread-id header) and the steer names the main thread's."""
-    main, child = {**cut("main"), "conversation": "01a2-main"}, {**cut("child"), "conversation": "01a2-child"}
-    effective = settled_usage(snapshot(main, child), [], [STEER_MAIN])
-    assert [c["id"] for c in effective["runner_cancelled_calls"]] == ["main"] and effective["calls_not_complete"] == 1
-
-
-def test_without_conversation_ids_only_a_single_open_call_is_settled():
-    alone = settled_usage(snapshot(cut("one")), [], [STEER_MAIN])
-    assert [c["id"] for c in alone["runner_cancelled_calls"]] == ["one"]
-    two = settled_usage(snapshot(cut("a"), cut("b")), [], [STEER_MAIN])
-    assert two["runner_cancelled_calls"] == [] and two["calls_not_complete"] == 2
-
-
-def test_a_call_naming_a_conversation_is_settled_only_when_the_steered_ids_are_known_and_equal():
-    """Round 3, M3: the steer's conversations unknown (no native root id in
-    the driver's sample) settle no call that names one, even a single one."""
-    child = {**cut("child"), "conversation": "01a2-child"}
-    assert settled_usage(snapshot(child), [], [STEER])["runner_cancelled_calls"] == []
-    assert settled_usage(snapshot(child), [], [{"at": STEER, "conversations": []}])["runner_cancelled_calls"] == []
-
-
-def test_the_single_call_fallback_reads_open_calls_from_the_gateways_start_rows():
-    """Round 3, M3: a call naming no conversation is settled only when the
-    log shows exactly one call open at the steer. A call still running at
-    the reading (a start row and no end row) counts; with no start rows, an
-    older log, nothing is settled."""
-    one = cut("one")
-    running = {"id": "running", "time": "2026-11-22T12:00:31Z", "conversation": None}
-    assert settled_usage(snapshot(one), [], [STEER])["runner_cancelled_calls"][0]["id"] == "one"
-    assert settled_usage(snapshot(one, starts=[{"id": "one", "time": one["start"]}, running]), [], [STEER])["runner_cancelled_calls"] == []
-    assert settled_usage({**snapshot(one), "starts": None}, [], [STEER])["runner_cancelled_calls"] == []
-
-
 def test_the_gateway_records_the_conversation_a_request_names():
     from gateway.proxy import _conversation
 
@@ -166,7 +95,57 @@ def test_after_export_usage_is_the_exported_logs(tmp_path):
     ep = Episode.__new__(Episode)
     stale = {"summary": {**final["summary"], "calls": 1}, "calls": final["calls"][:1]}
     ep.env = SimpleNamespace(final_usage=final["summary"], final_calls=final, usage=lambda: final["summary"])
-    ep._usage_interrupts, ep._usage_steers, ep._usage_snapshot = [WINDOW], [], stale
+    ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
+    ep._usage_interrupts, ep._usage_snapshot = [WINDOW], stale
     got = ep.usage()
     assert [c["id"] for c in got["runner_cancelled_calls"]] == ["r2"] and got["usage_status"] == "complete"
     assert got["recorded"] == final["summary"]
+
+
+# ----- round 4, A-4 and A-7: a call the client itself closed -----------------
+
+
+def _record(rid, *, sub, closed=True, usage=None):
+    r = {"id": rid, "time": "2026-11-22T12:00:30Z", "route": "chatgpt" if sub else "openai", "method": "POST",
+         "upstream_path": "/backend-api/codex/responses" if sub else "/v1/responses", "status": 200, "stream": True,
+         "inference": "openai_responses", "upstream_sent": True, "relay_complete": not closed, "duration_ms": 900.0,
+         "usage": usage, "usage_status": "complete" if usage else "unavailable"}
+    if sub:
+        r["credential_kind"] = "chatgpt_auth"
+    if closed:
+        r.update(client_disconnected=True, closed_by="client", closed_at="2026-11-22T12:00:31Z")
+    return r
+
+
+def test_on_a_subscription_route_a_call_the_client_closed_is_final():
+    """A-4: no steer or interrupt is asked about. The call is settled with
+    what the gateway recorded (nothing), counted as cancelled by the client,
+    and the usage is complete. On an API key route the same record is an
+    unknown outcome and incomplete usage, as on `main`."""
+    from gateway.summary import calls, outcome
+
+    full = {"input_tokens": 9, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 2}
+    sub = calls([_record("done", sub=True, closed=False, usage=full), _record("cut", sub=True)])
+    assert outcome(_record("cut", sub=True)) == "cancelled"
+    s = sub["summary"]
+    assert (s["calls"], s["calls_client_cancelled"], s["calls_not_complete"], s["calls_outcome_unknown"], s["usage_status"]) == (2, 1, 0, 0, "complete")
+    assert [c["outcome"] for c in sub["calls"]] == ["ok", "cancelled"] and sub["calls"][1]["input_tokens"] is None
+    api = calls([_record("cut", sub=False)])["summary"]
+    assert outcome(_record("cut", sub=False)) == "unknown"
+    assert ("calls_client_cancelled" not in api, api["calls_not_complete"], api["usage_status"]) == (True, 1, "unavailable")
+
+
+def test_on_a_subscription_route_usage_is_the_gateways_one_total():
+    """A-7: one computation; after export `usage()` is the manifest's total,
+    with no separate effective count, whatever interrupts the driver made."""
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import Episode
+    from gateway.summary import calls
+
+    final = calls([_record("cut", sub=True)])
+    ep = Episode.__new__(Episode)
+    ep.env = SimpleNamespace(final_usage=final["summary"], final_calls=final, usage=lambda: final["summary"])
+    ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
+    ep._usage_interrupts, ep._usage_snapshot = [WINDOW], None
+    assert ep.usage() is final["summary"] and ep.usage()["usage_status"] == "complete"

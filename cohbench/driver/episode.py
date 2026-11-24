@@ -607,7 +607,6 @@ class Episode:
         from cohbench.trajectory.collection import Collector
         self.collector = Collector(collect)
         self._usage_interrupts: list[dict[str, str]] = []
-        self._usage_steers: list[str] = []  # when each steer was sent (UTC)
         self._usage_snapshot: dict[str, Any] | None = None
         # The placeholder login is the episode's, made here once, so two
         # episodes on one Upstream never share it and every container this
@@ -652,22 +651,20 @@ class Episode:
         return self.env.wall_elapsed() if self.env else 0.0
 
     def usage(self) -> dict[str, Any]:
-        """Gateway tokens, with calls canceled by this driver settled at their interrupt."""
+        """Gateway tokens. On a subscription route they are the gateway's own
+        totals, in which a call whose connection the client closed is final
+        (round 4, A-4): the one usage computation, so after export this is
+        the manifest's `gateway_usage` (A-7). On an API key route, as on
+        `main`: calls canceled by this driver settled at their interrupt,
+        over the exported log once there is one (round 3, M4)."""
         if self.env is None:
             return {}
-        steers = getattr(self, "_usage_steers", [])
-        if not self._usage_interrupts and not steers:
+        if self._subscription() or not self._usage_interrupts:
             return self.env.usage()
-        # After export this is the exported log's (round 3, M4), never the
-        # last live reading.
         self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
             return self.env.usage()
-        settled = settled_usage(self._usage_snapshot, self._usage_interrupts, steers)
-        if not self._usage_interrupts and not settled["runner_cancelled_calls"]:
-            # Steers that cut nothing leave the gateway's own totals.
-            return self.env.usage()
-        return settled
+        return settled_usage(self._usage_snapshot, self._usage_interrupts)
 
     def collect(self):
         from .collection import read
@@ -975,21 +972,8 @@ class Episode:
 
     def _dispatch_message(self, s: Sent, at: float, *, mode: str = "queue", target_run: str | None = None) -> None:
         assert self.t3 is not None
-        started = utc_now()
         self._send(s, at, lambda left: self.t3.dispatch_message(s.thread_id, s.text or "", mode=mode, target_run=target_run, ids=(s.command_id, s.message_id), timeout_s=left),
                    self._message_check(s), "the message")
-        if mode == "steer":
-            # A harness may cancel the model call it is receiving when a steer
-            # arrives (Codex does, and asks again with the steer). The
-            # gateway's close record decides which call (usage.cut_by_steer).
-            self._usage_steers.append({"at": started, "conversations": sorted(self._native_thread_ids())})
-
-    def _native_thread_ids(self) -> set[str]:
-        """The harness's own ids for the main thread's conversation (T3's
-        attempts' `nativeThreadId`), from the latest read of the tree: the
-        conversation a steer goes to (A2-B2)."""
-        proj = (getattr(self, "_last_tree", None) or {}).get(self.thread_id) if self.thread_id else None
-        return {a["nativeThreadId"] for a in (proj or {}).get("attempts", []) if isinstance(a, dict) and a.get("nativeThreadId")}
 
     def _launch(self, s: Sent, at: float) -> dict[str, Any] | None:
         assert self.t3 is not None
@@ -1693,7 +1677,6 @@ class Episode:
                         self._unreadable_reason = str(seen["unreadable"][:2])
                 else:
                     tree, st = seen_tree, seen
-                    self._last_tree = seen_tree
                     self._unreadable_reads = 0
                     if st["requests"]:
                         self._idle_seen = None
