@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-2`). The
+scored under (`score.SCORING_RULES`, now `2026-11-24.measurement-3`). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -361,7 +361,10 @@ that is not a request by its verdict (`answerable`, `already_given`,
 answer and does not bring the follow-up; a silent hand-back is not one; an
 output with no verdict is one. This holds at both horizons and for controls
 (`cohbench.trajectory.episode.answer_handbacks`; the runner's `answers`
-trigger counts the same hand-backs). An episode that never gives an answer
+trigger counts the same hand-backs). The two edge cases are read this way
+on purpose: an output with no verdict counts as an answer, since only a
+verdict can make it a request, and a silent hand-back does not, since no
+output was handed back. An episode that never gives an answer
 has its answers missing, scored as 0.
 
 For both answers, new bundles use the generator-authored `question` in the
@@ -650,10 +653,17 @@ batch list with its reading, and its id is listed in `ignored_batches`; its
 changes stay in the log, so every later tree is the real tree. A batch whose
 changes all lie under `ignore_paths` but whose reading differs is an
 ordinary batch, listed in `measured_ignored_batches`. Ignored paths never
-remove a file from a tree or a change from a kept batch: transient runs,
-joins, moves, unknown-content exclusions and attempt states all work on the
-real changes of the kept batches. An absent or empty `ignore_paths` drops
-nothing. The original bundle and the final workspace used by chore checks
+remove a file from a tree or a change from a kept batch: the tree, every
+kept batch and the final state hold them. They only change what counts as
+the agent working on the job (the driver's second M2 ruling): a change
+under them takes no part in which writes form a group, which batches form
+a transient run, or whether a move's content is known. In a batch that
+holds one, the batch's first and last write are those of its other records
+(`job_writes`); tree equality for transient runs leaves those paths out; a
+path of unknown content under them excludes no move. A batch with only such
+changes keeps its recorded times, and one kept for its changed reading is
+in no transient run. Older attempt states (step 7) use the real tree. An
+absent or empty `ignore_paths` drops nothing. The original bundle and the final workspace used by chore checks
 stay intact.
 
 1. **Groups.** First drop transient runs, scanning left to right and taking
@@ -843,9 +853,9 @@ log never recorded, lying between two lasting changes, can decide whether
 they form one run. Apart from these limits, scores are invariant to how
 writes under a second apart fall into batches. An attempt made while a
 short-lived write was in place is treated as made in the tree without it.
-A batch that holds a chore write under `ignore_paths` beside job edits
-keeps the chore write's time in its span (M2), so a job edit less than a
-second after the chore joins the batch's group.
+A chore write under `ignore_paths` in or beside a job batch takes no part
+in that batch's span, so it neither joins two job edits nor splits them
+(`test_m2b_a_chore_write_does_not_join_two_job_edits`).
 
 ## Controls
 
@@ -1237,7 +1247,9 @@ now that it did not before:
 - **M2.** A change under `ignore_paths` that breaks the result is no longer
   lost by removing the file from the trees: ignored paths only decide
   whether a whole batch is dropped, and the episode's last reading is its
-  final state.
+  final state. With the second ruling, a chore write also no longer joins
+  two job edits (which hid a regression) or excludes a move by its unknown
+  content.
 - **M3.** A wrong result the user saw at a hand-back counts away even when
   the writes around it came within a second.
 - **M4.** A repair made after the correction counts after it, and with
@@ -1294,10 +1306,10 @@ now that it did not before:
   already gave (the deadline, say) is judged `answerable` on the decision
   alone, so the repeated request fails nothing. It is on the classifier's
   list for its next prompt round.
-- Steering (M2): a chore file of unknown content under `ignore_paths` that a
-  kept batch wrote excludes the move it is in (D-032), since ignored paths
-  no longer leave the trees. A chore write in the same batch as a job edit,
-  or less than a second from one, joins it into one group.
+- Steering: a batch whose only changes lie under `ignore_paths` and whose
+  reading changed keeps its own recorded times for grouping, so it can join
+  or split job edits near it. Such a batch is rare: a chore alone changing
+  the reading.
 - Steering's work-in-progress rule places a hand-back against batches by
   episode-clock times. A hand-back in the same millisecond as a wrong
   result's last write counts as showing it to the user.

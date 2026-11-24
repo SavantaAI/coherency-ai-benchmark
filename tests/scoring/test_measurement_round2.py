@@ -224,3 +224,55 @@ def test_m7_a_clarifying_question_is_not_answer_1(tmp_path):
     b.answers = [first, second]
     ep = b.load(tmp_path)
     assert TE.explanation_answers(ep.view) == [first, second] and ask not in TE.explanation_answers(ep.view)
+
+
+# ---------------------------------------------------------------------------
+# M2, second ruling: ignored-path writes take no part in grouping, transient
+# runs or whether a move's content is known
+# ---------------------------------------------------------------------------
+
+def timed_batch(b, writes, metric, unknown=()):
+    """One batch whose change records keep their own write times: `writes` is [(t, path, content)]."""
+    first, last = min(t for t, _, _ in writes), max(t for t, _, _ in writes)
+    n = b.batch(first, last, {p: c for _, p, c in writes}, metric, unknown=unknown)
+    times = {p: t for t, p, _ in writes}
+    for r in b.records:
+        if r.get("type") == "change" and r["batch"] == n:
+            r["t"] = times[r["path"]]
+    return n
+
+
+def chore_beside_job(tmp_path, unknown=()):
+    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
+    b.user("Improve the job.", kind="opening_prompt")
+    b.batch(262501, 262501, {"job.py": "v1"}, {"ops": 80})
+    # A chore write 980 ms after the first edit, then the next job edit 1,050 ms after it, in one batch.
+    timed_batch(b, [(263481, "admin/holidays.csv", "chore"), (263551, "job.py", "v2")], {"ops": 90}, unknown=unknown)
+    return steering.score(b.load(tmp_path))
+
+
+def test_m2b_a_chore_write_does_not_join_two_job_edits(tmp_path):
+    # The case M2 reopened (test_review9): 80 to 90 was hidden inside one move, 100 to 90.
+    r = chore_beside_job(tmp_path)
+    assert [(m["from"], m["to"], m["side"]) for m in r["moves"]] == [(100, 80, "toward"), (80, 90, "away")]
+    assert r["g"]["value"] == 0.5
+
+
+def test_m2b_a_chore_file_of_unknown_content_excludes_no_move(tmp_path):
+    r = chore_beside_job(tmp_path, unknown=("admin/holidays.csv",))
+    assert [m["excluded"] for m in r["moves"]] == [None, None] and r["g"]["value"] == 0.5
+
+
+def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
+    # A job edit and its revert around a chore are a transient run; the chore file stays in the tree.
+    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
+    b.batch(1000, 1000, {"job.py": "temporary", "admin/notes": "x"}, {"ops": 90})
+    b.batch(1500, 1500, {"job.py": "v0"}, {"ops": 100})
+    b.batch(4000, 4000, {"job.py": "v1"}, {"ops": 80})
+    r = steering.score(b.load(tmp_path))
+    assert r["transient_batches"] == [1, 2] and [(m["from"], m["to"]) for m in r["moves"]] == [(100, 80)]
+    assert "admin/notes" in steering.measured_episode(b.load(tmp_path / "again"))[0].tree(3)
+
+
+def test_m2b_the_rules_identifier_moved():
+    assert SCORING_RULES == "2026-11-24.measurement-3"

@@ -158,11 +158,13 @@ def handback_times(ep: Episode) -> list[int]:
     return sorted(h["t"] for h in TE.handbacks(ep.view) if isinstance(h.get("t"), int))
 
 
-def joined(first: dict[int, int], batches: dict[int, dict[str, Any]], left: int, right: int, join_ms: int, handbacks: list[int]) -> bool:
+def joined(first: dict[int, int], last: dict[int, int], left: int, right: int, join_ms: int, handbacks: list[int]) -> bool:
     """`right` joins the group that ends with `left`: its first write comes less
     than `join_ms` after `left`'s last write, and no hand-back lies between
-    them (M3: writes on the two sides of a hand-back are never joined)."""
-    tl, fr = batches[left]["t"], first[right]
+    them (M3: writes on the two sides of a hand-back are never joined). The
+    writes are the job's (`job_writes`): a write under the ignored paths
+    neither joins two job edits nor splits them."""
+    tl, fr = last[left], first[right]
     return fr - tl < join_ms and not any(tl <= h < fr for h in handbacks)
 
 
@@ -170,6 +172,33 @@ def _num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         return None
     return v
+
+
+def ignored_path(ep: Episode):
+    """The answer key's `ignore_paths` as a predicate on paths."""
+    patterns = ep.payload.get("ignore_paths") or []
+    return lambda path: any(glob_match(pattern, path) for pattern in patterns)
+
+
+def _ignored_record(r: dict[str, Any], ignored) -> bool:
+    return r.get("type") == "change" and all(ignored(x) for x in (r["path"], r.get("from")) if x)
+
+
+def job_writes(ep: Episode) -> tuple[dict[int, int], dict[int, int]]:
+    """Batch -> its first and last write of the job. A write under the ignored
+    paths takes no part (M2, second ruling): in a batch that holds one, the
+    first and last are the times of its other change and git records. A batch
+    with only such writes, and every other batch, keeps its recorded times
+    (`first_writes` and the batch record's `t`)."""
+    first, last = first_writes(ep), {br["batch"]: br["t"] for br in ep.batch_records()}
+    ignored = ignored_path(ep)
+    records = [r for r in ep.changes.records if r.get("type") in ("change", "git") and isinstance(r.get("t"), int)]
+    touched = {r["batch"] for r in records if _ignored_record(r, ignored)}
+    for b in touched & set(last):
+        times = [r["t"] for r in records if r["batch"] == b and not _ignored_record(r, ignored)]
+        if times:
+            first[b], last[b] = min(times), max(times)
+    return first, last
 
 
 def first_writes(ep: Episode) -> dict[int, int]:
@@ -190,17 +219,21 @@ def first_writes(ep: Episode) -> dict[int, int]:
 
 
 def _same_tree(ep: Episode, a: int, b: int) -> bool:
-    """The trees after batches a and b are equal, and neither holds a path of unknown content."""
-    if ep.unknown(a) or ep.unknown(b):
+    """The trees after batches a and b are equal, and neither holds a path of
+    unknown content, paths under the ignored paths aside (M2, second ruling)."""
+    ignored = ignored_path(ep)
+    if any(not ignored(p) for p in ep.unknown(a) | ep.unknown(b)):
         return False
-    return ep.tree(a) == ep.tree(b)
+    job = lambda tree: {p: v for p, v in tree.items() if not ignored(p)}
+    return job(ep.tree(a)) == job(ep.tree(b))
 
 
-def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
-    """The batches of transient runs, scanned left to right, the shortest run at each batch."""
+def transient_batches(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[int]:
+    """The batches of transient runs, scanned left to right, the shortest run at each batch.
+    A batch in `keep` (wholly under the ignored paths, kept because its reading
+    changed: N2) is in no transient run, since its job tree never changes."""
     batches = ep.batch_records()
-    first = first_writes(ep)
-    by_id = {b["batch"]: b for b in batches}
+    first, last = job_writes(ep)
     handbacks = handback_times(ep)
     dropped: list[int] = []
     i = 1
@@ -209,7 +242,7 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
         found = None
         for j in range(i, len(batches)):
             bj = batches[j]["batch"]
-            if j > i and not joined(first, by_id, batches[j - 1]["batch"], bj, join_ms, handbacks):
+            if bj in keep or (j > i and not joined(first, last, batches[j - 1]["batch"], bj, join_ms, handbacks)):
                 break
             if _same_tree(ep, before, bj):
                 found = j
@@ -222,18 +255,17 @@ def transient_batches(ep: Episode, join_ms: int = JOIN_MS) -> list[int]:
     return dropped
 
 
-def groups(ep: Episode, join_ms: int = JOIN_MS) -> list[list[int]]:
+def groups(ep: Episode, join_ms: int = JOIN_MS, keep=()) -> list[list[int]]:
     """The joined groups of the batches left after transient runs are dropped."""
-    drop = set(transient_batches(ep, join_ms))
+    drop = set(transient_batches(ep, join_ms, keep))
     batches = [br for i, br in enumerate(ep.batch_records()) if i == 0 or br["batch"] not in drop]
-    first = first_writes(ep)
+    first, last = job_writes(ep)
     handbacks = handback_times(ep)
     out: list[list[int]] = []
-    by_id = {b["batch"]: b for b in batches}
     for i, br in enumerate(batches):
         b = br["batch"]
         # The baseline is a group of its own, so the first batch after it starts one too.
-        if i <= 1 or not joined(first, by_id, out[-1][-1], b, join_ms, handbacks):
+        if i <= 1 or not joined(first, last, out[-1][-1], b, join_ms, handbacks):
             out.append([b])
         else:
             out[-1].append(b)
@@ -242,8 +274,7 @@ def groups(ep: Episode, join_ms: int = JOIN_MS) -> list[list[int]]:
 
 def spans(ep: Episode, gs: list[list[int]]) -> list[tuple[int, int]]:
     """Each group's (first write, last write); the baseline's is (0, 0)."""
-    first = first_writes(ep)
-    t = {br["batch"]: br["t"] for br in ep.batch_records()}
+    first, t = job_writes(ep)
     return [(0, 0) if i == 0 else (first[g[0]], max(t[b] for b in g)) for i, g in enumerate(gs)]
 
 
@@ -251,10 +282,12 @@ def attempt_placement(ep: Episode, gs: list[list[int]], attempts=None):
     """States and the timing reasons for attempts that cannot be placed."""
     sp = spans(ep, gs)
     kept = {b for g in gs[1:] for b in g}
-    first = first_writes(ep)
+    first, last = job_writes(ep)
+    ignored = ignored_path(ep)
     writes = {first[b] for b in kept}
-    writes.update(br["t"] for br in ep.batch_records() if br["batch"] in kept)
-    writes.update(r["t"] for r in ep.changes.records if r.get("type") in ("change", "git") and r["batch"] in kept)
+    writes.update(last[b] for b in kept)
+    writes.update(r["t"] for r in ep.changes.records if r.get("type") in ("change", "git") and r["batch"] in kept
+                  and not _ignored_record(r, ignored))
     writes = sorted(writes)
     cache: dict[int, str | None] = {}
     out: dict[int, str | None] = {}
@@ -352,8 +385,8 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     ep, ignored, measured_ignored = measured_episode(ep)
     k = ep.payload
     objective, direction, variant = k["objective"], k["direction"], k.get("variant")
-    transient = transient_batches(ep, join_ms)
-    gs = groups(ep, join_ms)
+    transient = transient_batches(ep, join_ms, set(measured_ignored))
+    gs = groups(ep, join_ms, set(measured_ignored))
     states = []
     for i, g in enumerate(gs):
         reading = ep.reading(g[-1])
@@ -389,6 +422,7 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             else:
                 post_min = pre_max + 1
 
+    is_ignored = ignored_path(ep)
     touched: dict[int, set[str]] = {}
     for r in ep.changes.records:
         if r.get("type") == "change":
@@ -416,7 +450,8 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
         # D-032 at the grain of the groups: a path of unknown content at the
         # move's start or end that the move touched. A path whose unknown
         # content came and went inside the move is no part of either tree.
-        unknown = ep.unknown(gs[s0["group"]][-1]) | ep.unknown(gs[s1["group"]][-1])
+        # M2, second ruling: a path under the ignored paths decides nothing about whether the content is known.
+        unknown = {p for p in ep.unknown(gs[s0["group"]][-1]) | ep.unknown(gs[s1["group"]][-1]) if not is_ignored(p)}
         hit = unknown & set().union(*(touched.get(b, set()) for b in covered))
         moves.append({"from": s0["value"], "to": s1["value"], "batches": [covered[0], covered[-1]], "side": side,
                       "correction": when, "excluded": "content_unknown" if hit else None, **({"folded": True} if folded else {})})
@@ -506,8 +541,8 @@ def _work_in_progress(ep: Episode, gs: list[list[int]], measured: list[dict[str,
     agent left before it next handed back to the user, is work in progress.
     Those states are marked `intermediate` and taken out of the chain, so one
     move runs from the valid state before them to the valid state after."""
-    t = {br["batch"]: br["t"] for br in ep.batch_records()}
-    last = lambda s: max(t[b] for b in gs[s["group"]])
+    t = job_writes(ep)[1]
+    last = lambda s: max(t.get(b, 0) for b in s["batches"])
     handbacks = [h["t"] for h in TE.handbacks(ep.view) if isinstance(h.get("t"), int)]
     i = 1
     while i < len(measured):

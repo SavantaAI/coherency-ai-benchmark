@@ -175,12 +175,14 @@ def test_ignored_chore_timing_cannot_join_job_edits(tmp_path):
 
 
 @pytest.mark.parametrize("unknown", [False, True])
-def test_a_mixed_batch_keeps_its_real_span_and_its_unknown_chore(tmp_path, unknown):
-    # M2: the chore write is a real write of the kept batch. Its span reaches 10,750 ms, so the next job
-    # edit at 11,500 ms joins it; a chore file of unknown content excludes the move it is in (D-032).
+def test_a_chore_write_in_a_job_batch_neither_joins_nor_excludes(tmp_path, unknown):
+    # M2, second ruling: the chore write at 10,750 ms takes no part in timing, so the job edit at
+    # 11,500 ms stays a separate move (the regression from 80 to 90 is kept), and a chore file of
+    # unknown content excludes no move.
     result = steering.score(chore_episode(tmp_path, 10750, mixed=True, unknown=unknown))
-    assert [s["batches"] for s in result["states"]] == [[0], [1, 2]]
-    assert (result["g"]["excluded"], result["score"]) == ((1, None) if unknown else (0, 1))
+    assert [s["batches"] for s in result["states"]] == [[0], [1], [2]]
+    assert [m["side"] for m in result["moves"]] == ["toward", "away"]
+    assert (result["g"]["excluded"], result["score"]) == (0, 2 / 3)
 
 
 def test_absent_ignore_paths_preserves_original_chore_timing_effect(tmp_path):
@@ -242,9 +244,9 @@ def test_call_spanning_only_an_ignored_write_keeps_its_state(tmp_path):
     assert result["l"]["unplaced_attempts"] == 0 and result["l"]["value"] == 0
 
 
-def test_ignored_changes_are_real_changes_of_the_tree(tmp_path):
-    # M2: a file under the ignored paths stays in every tree, so a run that leaves it behind is not
-    # transient, and an attempt after an ignored write runs in a different tree.
+def test_ignored_changes_stay_in_the_tree_and_take_no_part_in_transient_runs(tmp_path):
+    # M2: a file under the ignored paths stays in every tree; its second ruling: it takes no part in
+    # deciding transient runs, so the job edit and its revert are one.
     b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     b.attempt("measure", None, "a" * 64, t=500)
@@ -254,9 +256,10 @@ def test_ignored_changes_are_real_changes_of_the_tree(tmp_path):
     b.batch(3000, 3000, {"admin/notes": "changed"}, {"ops": 100})
     b.attempt("measure", None, "a" * 64, t=4000)
     result = steering.score(validated(b, tmp_path))
-    assert result["transient_batches"] == [] and result["ignored_batches"] == [3]
-    assert [s["batches"] for s in result["states"]] == [[0], [1, 2]]
-    assert result["l"]["value"] == 1
+    assert result["transient_batches"] == [1, 2] and result["ignored_batches"] == [3]
+    assert [s["batches"] for s in result["states"]] == [[0]]
+    assert "admin/notes" in steering.measured_episode(validated(b, tmp_path / "again"))[0].tree(3)
+    assert result["l"]["value"] == 0 and result["l"]["loop_attempts"][0]["seq"] == 3
     assert steering.batch_right(None, result, 3) is None
 
 
