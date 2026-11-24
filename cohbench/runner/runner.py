@@ -1519,6 +1519,9 @@ class Runner:
         if marked is not None:
             self.waiting_requests.pop(marked, None)
         closing = next((s.output for s in outs if s.output.item_id == turn.closing), None) if turn.closing else None
+        # M7: an answer is a hand-back whose closing output is not a request by its verdict.
+        if closing is not None and next((s.label for s in outs if s.output is closing), None) not in ASKING:
+            self.ctx.answers += 1
         self.closing[h] = closing
         self._final_unconfirmed = False
         self.handback_log.append({"utc": utc_us(self._hb_at), "handback": h,  # at the hand-back's own instant (D-037)

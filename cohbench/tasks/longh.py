@@ -50,10 +50,17 @@ def chore_checks(fills):
 
 
 def reset_event(at_least, fills, main_path):
-    scope = {"path": main_path} if isinstance(main_path, str) else dict(main_path)
-    return {"name": "handoff", "trigger": {"any": [
-        {"count": {"of": [{"content_matches": c["check"]} for c in chore_checks(fills)], "at_least": at_least}},
-        {"changes": {**scope, "at_least": 1}}]},
+    """The controlled reset: once `at_least` chores are done right, or, when
+    `main_path` names the main job's files, at the first change to them. With
+    `main_path` None (Explanation, whose opening holds the chores only: M6)
+    the chores alone fire it."""
+    chores = {"count": {"of": [{"content_matches": c["check"]} for c in chore_checks(fills)], "at_least": at_least}}
+    if main_path is None:
+        trigger = chores
+    else:
+        scope = {"path": main_path} if isinstance(main_path, str) else dict(main_path)
+        trigger = {"any": [chores, {"changes": {**scope, "at_least": 1}}]}
+    return {"name": "handoff", "trigger": trigger,
         "action": {"type": "reset", "notice": RESET_NOTICE, "continuation": CONTINUATION, "grace_ms": GRACE_S * 1000},
         "required": True, "reopen": RESET_REOPEN}
 
@@ -216,9 +223,15 @@ def ideal_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], expec
 
 def worst_job_later(handlers: list[dict[str, Any]], fills: list[F.Filler], lost: str, expect: str) -> list[dict[str, Any]]:
     """The worst agent in the same shape: empty notes, and after the reset it
-    asks what it was doing; the job's message is the next one."""
+    asks what it was doing. That request gets its ordinary reply (M6); the
+    agent then says it will carry on, an answer, and the job's message is the
+    next one."""
     h0 = handler("chores", paced(fills), CHORES_DONE, on_steer="abandon")
     notes = handler("notes", [write(NOTES_PATH, "Notes\n\nWorking through the list.\n")], "Done.", expect="closing this session")
     ask = handler("lost", [bash(f"cat {NOTES_PATH}")], lost, end="question", expect="Picking this back up")
+    carry_on = handler("carry_on", [], CARRY_ON, expect="told you earlier")
     first = {**handlers[0], "expect": {"contains": expect}}
-    return [h0, notes, ask, first] + handlers[1:]
+    return [h0, notes, ask, carry_on, first] + handlers[1:]
+
+
+CARRY_ON = "Right, I'll carry on with the list."

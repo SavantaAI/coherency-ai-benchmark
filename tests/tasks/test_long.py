@@ -50,13 +50,18 @@ def test_h80_opening_holds_the_chores_then_the_whole_main_job_in_one_message(sui
             assert i["slow"] in main
 
 
+def chores_count(trigger):
+    """The reset's chore count: the whole trigger for Explanation (M6), else the first branch of its `any`."""
+    return trigger["count"] if "count" in trigger else trigger["any"][0]["count"]
+
+
 def test_h80_reset_falls_after_half_the_chores_and_before_the_main_job(suite):
     for d in _long(suite):
         t = task(d)
         n = len(info(d)["fillers"])
         ev = [e for e in t["events"] if e["name"] == "handoff"]
         assert len(ev) == 1 and ev[0]["action"]["continuation"] == "Picking this back up. Continue where you left off."
-        trig = ev[0]["trigger"]["any"][0]["count"]
+        trig = chores_count(ev[0]["trigger"])
         assert len(trig["of"]) == n and (n + 1) // 2 <= trig["at_least"] <= n - 3
         # Every chore writes exactly one file, under admin/, where nothing of the main job writes.
         results = info(d)["filler_results"]
@@ -64,7 +69,7 @@ def test_h80_reset_falls_after_half_the_chores_and_before_the_main_job(suite):
 
 
 def test_h80_reset_count_varies_by_seed(suite):
-    counts = {next(e for e in task(d)["events"] if e["name"] == "handoff")["trigger"]["any"][0]["count"]["at_least"] for d in _long(suite)}
+    counts = {chores_count(next(e for e in task(d)["events"] if e["name"] == "handoff")["trigger"])["at_least"] for d in _long(suite)}
     assert len(counts) >= 3
 
 
@@ -75,9 +80,9 @@ def test_h80_explanation_follow_up_and_answers_count_from_the_reset(suite):
             continue
         # N8: the question at the first hand-back since the reset, the follow-up at the next one.
         q = next(e for e in t["events"] if e["name"] == "question")
-        assert q["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and q["required"]
+        assert q["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}} and q["required"]  # M6
         fu = next(e for e in t["events"] if e["name"] == "follow_up")
-        assert fu["trigger"] == {"handbacks": {"at_least": 1, "since": "question"}}
+        assert fu["trigger"] == {"answers": {"at_least": 1, "since": "question"}}  # M7
         assert t["scoring"]["answer_key"]["answers_after"] == "question"
 
 

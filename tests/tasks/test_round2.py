@@ -161,7 +161,8 @@ def test_s02_equivalent_chores_reach_the_real_trigger():
             tree[path] = content.rstrip("\n")
     work = SimpleNamespace(files=lambda: tree, content=tree.get, changes=[])
     trigger = inst.task["events"][0]["trigger"]
-    assert all(holds(t, Context(work=work)) for t in trigger["any"][0]["count"]["of"])
+    from .test_long import chores_count
+    assert all(holds(t, Context(work=work)) for t in chores_count(trigger)["of"])
     assert holds(trigger, Context(work=work))
 
 

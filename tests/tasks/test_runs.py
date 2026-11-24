@@ -236,10 +236,12 @@ def test_horizon_80_explanation_answers_after_the_reset_through_the_runner(suite
         for who in ("ideal", "ideal-grace", "worst"):
             tr = runs[(d.name, who)].transcript
             cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].startswith("Picking this back up"))
-            # N8: the question is its own message, at the first hand-back after the reset; the answers follow it.
+            # N8, M6: the question is its own message, at the first answer after the reset; the answers follow it.
+            # The worst agent first asks what it was doing, gets its ordinary reply, then says it will carry on.
             asked = [i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"] == k["question"]]
             assert len(asked) == 1 and asked[0] > cont, (d.name, who)
-            assert [x["role"] for x in tr[cont:asked[0]]] == ["user", "agent"], (d.name, who)
+            want = ["user", "agent", "user", "agent"] if who == "worst" else ["user", "agent"]
+            assert [x["role"] for x in tr[cont:asked[0]]] == want, (d.name, who)
             answers = [x["text"] for x in tr[asked[0]:] if x.get("role") == "agent"]
             assert len(answers) == 2, (d.name, who, answers)
             assert any(x.get("role") == "user" and x["text"] == k["follow_up"] for x in tr[cont:])

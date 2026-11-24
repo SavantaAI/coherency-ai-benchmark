@@ -126,15 +126,20 @@ def test_d2_scratch_writes_do_not_count_but_correct_chores_and_main_changes_do(s
         trigger = task(d)["events"][0]["trigger"]
         r.changes = [(float(n), "admin/scratch.txt") for n in range(50)]
         assert not r._holds(trigger)
-        count = trigger["any"][0]["count"]
+        from .test_long import chores_count
+        count = chores_count(trigger)
         results = info(d)["filler_results"]
         for clause in count["of"][:count["at_least"]]:
             path = clause["content_matches"]["path"]
             r.pi.tree[path] = results[path]
         assert r._holds(trigger)
         r.pi.tree = {}
-        r.changes.append((99.0, trigger["any"][1]["changes"]["path"].replace("**", "work.py")))
-        assert r._holds(trigger)
+        if "any" in trigger:  # Routing and Steering: a first change to the main job's files fires it too
+            r.changes.append((99.0, trigger["any"][1]["changes"]["path"].replace("**", "work.py")))
+            assert r._holds(trigger)
+        else:  # Explanation (M6): only the chores fire it
+            r.changes.append((99.0, "investigation/notes.txt"))
+            assert not r._holds(trigger)
         assert len(count["of"]) - count["at_least"] >= 3
 
 

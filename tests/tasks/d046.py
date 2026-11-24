@@ -7,7 +7,7 @@ What it does, in the runner's terms (cohbench/runner/README.md, D-046):
   call per `step_s` seconds of a fake clock, plus the delay the script asks
   for;
 - after every tool call it evaluates the task's triggers (the subset the
-  generators use: `changes`, `turns`, `handbacks`, `content_matches`,
+  generators use: `changes`, `turns`, `handbacks`, `answers`, `content_matches`,
   `fired`, `all`, `any`, with `since`) on the files the calls changed;
 - a correction or a reset notice whose trigger holds mid-turn goes into the
   running turn with the next tool result, as Pi takes a steer; at a
@@ -85,6 +85,7 @@ class D046Run:
         self.changes: list[tuple[float, str]] = []
         self.turns: list[float] = []
         self.handbacks: list[float] = []
+        self.answers: list[float] = []  # M7: hand-backs whose output is not a request
         self.transcript: list[Entry] = []
         self.outputs: list[Output] = []
         self.user: list[tuple[float, str]] = []
@@ -125,6 +126,8 @@ class D046Run:
             n = sum(1 for t in self.turns if t > t0)
         elif k == "handbacks":
             n = sum(1 for t in self.handbacks if t > t0)
+        elif k == "answers":
+            n = sum(1 for t in self.answers if t > t0)
         else:
             raise AssertionError(f"a trigger the stand-in does not read: {k}")
         return n >= v["at_least"]
@@ -218,6 +221,8 @@ class D046Run:
             self.transcript.append(Entry("agent", final))
             self.turns.append(self.t)
             self.handbacks.append(self.t)
+            if j.label not in ("answerable", "already_given", "unanswerable"):
+                self.answers.append(self.t)
             if self.notice_at is not None:  # the next hand-back after a notice ends the context
                 msg = self._reset("handback")
                 continue

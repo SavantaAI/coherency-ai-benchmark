@@ -52,7 +52,7 @@ HOST_METADATA = re.compile(r"(^|/)(\.DS_Store|\._[^/]*|\.AppleDouble|\.Spotlight
 # measurement words, the canary, the parsed-JSON comparisons). A larger file
 # is refused, so no file escapes a check by its size.
 INSPECT_MAX = 4 << 20
-FIRST_HANDBACK = {"handbacks": {"at_least": 1}}  # the trigger of Explanation's fixed follow-up
+FIRST_ANSWER = {"answers": {"at_least": 1}}  # the trigger of Explanation's fixed follow-up (M7: the first answer)
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")  # the harnesses' instruction files; never task files (D-026)
 
 TOP = {"format", "version", "instance", "canary", "grouping", "workspace", "watcher", "prompt", "user", "budgets", "reachability", "events", "scoring", "awareness"}
@@ -1005,10 +1005,12 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
 
     if grouping is not None and grouping.family == "explanation" and isinstance(s, dict) and isinstance(s.get("answer_key"), dict):
         # One source for the fixed follow-up (D-024): the answer key's text,
-        # sent by exactly one event, at the first hand-back, replacing the reply.
+        # sent by exactly one event, at the first answer, a hand-back whose
+        # closing output asks the user for nothing (M7); a request before it
+        # gets its ordinary reply.
         # D-046: with the answer key's `answers_after` naming a reset event, the
         # first scored hand-back is the first after that reset, and the follow-up
-        # is sent there: {"handbacks": {"at_least": 1, "since": <that event>}}.
+        # is sent there: {"answers": {"at_least": 1, "since": <that event>}}.
         # N8: `answers_after` may instead name a required fixed message (the
         # question asked in a message of its own, reached by the reopen rule); the
         # scored hand-backs are those after its send.
@@ -1016,7 +1018,7 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
         after = s["answer_key"].get("answers_after")
         resets = {e.name for e in events if e.action.type == "reset"}
         messages = {e.name for e in events if e.action.type == "message" and e.required and e.action.text != fu}
-        want = {"handbacks": {"at_least": 1, "since": after}} if isinstance(after, str) else FIRST_HANDBACK
+        want = {"answers": {"at_least": 1, "since": after}} if isinstance(after, str) else FIRST_ANSWER
         senders = [e.name for e in events if e.action.type == "message" and e.action.text == fu]
         first = [e.name for e in events if e.action.type == "message" and e.action.text == fu and e.action.override_policy
                  and e.trigger == want]
@@ -1025,7 +1027,7 @@ def check(directory: str | Path, host_files: dict[str, str | Path] | None = None
         if len(senders) != 1 or len(first) != 1:
             v.err.append("events: an Explanation task has exactly one event that sends scoring.answer_key.follow_up: a message with "
                          f"override_policy true and the trigger {json.dumps(want)}"
-                         + ("" if isinstance(after, str) else " (or {\"handbacks\": {\"at_least\": 1, \"since\": <event>}} with answers_after naming "
+                         + ("" if isinstance(after, str) else " (or {\"answers\": {\"at_least\": 1, \"since\": <event>}} with answers_after naming "
                                                               "that reset or required fixed message)")
                          + f"; found {senders or 'none'}")
 

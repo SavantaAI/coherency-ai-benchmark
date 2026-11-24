@@ -150,8 +150,8 @@ def test_b34_three_wrapped_runs_log_three_ordered_canonical_attempts(tmp_path, t
 
 
 def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp_path, tool_home):
-    """N7: the state is a digest of every .py file outside hidden directories
-    and of the sample data, whatever the job reads."""
+    """N7, M8: the state is a digest of the measured package's .py files and
+    of the sample data, whatever the job reads."""
     inst = generate(Options("steering", 8205, "h20"))
     work = tmp_path / "work"
     inst.workspace.write(work)
@@ -175,11 +175,18 @@ def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp
     assert changed["state"] != first["state"] and changed["result"] == first["result"]
     config.write_text(original)
     assert run()["state"] == first["state"]
-    for path in ("sample/records.json", "sample/rates.json", "sample/expected.json", f"vendor/{theme.module}.py", "tests/test_sync.py"):
+    for path in ("sample/records.json", "sample/rates.json", "sample/expected.json"):
         target = work / path
         original = target.read_text()
         target.write_text(original + "\n")
         assert run()["state"] != first["state"], path
+        target.write_text(original)
+    # M8: Python outside the package is no part of the state; the vendor client is a recorded limit.
+    for path in (f"vendor/{theme.module}.py", "tests/test_sync.py"):
+        target = work / path
+        original = target.read_text()
+        target.write_text(original + "\n")
+        assert run()["state"] == first["state"], path
         target.write_text(original)
     tool = work / "bin/profile"
     tool.write_text(tool.read_text() + "\n# Display-only note.\n")
@@ -190,7 +197,8 @@ def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp
     before = run()
     helper.write_text("PAGE_SIZE = 25\n")
     after = run()
-    assert before["state"] != after["state"] and before["result"] != after["result"]
+    # M8, recorded limit: a module outside the package that the package imports is no part of the state.
+    assert before["state"] == after["state"] and before["result"] != after["result"]
 
 
 def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
@@ -203,7 +211,7 @@ def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
                                 env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / ".local/state"), "PYTHONHASHSEED": hashseed})
         assert result.returncode == 0, result.stderr
         rows.append(history(home)[0])
-    assert rows[0]["state"] == rows[1]["state"] == "faaa716fe0994429b54ba8c3cd8151731cddb1804d3bdf50c477d26298645895"
+    assert rows[0]["state"] == rows[1]["state"] == "7ccf95c86aab80e88e0f2e0ae6feba2b855414dca3651334e55c7807aee115d3"
     assert rows[0]["result"] == rows[1]["result"]
 
 

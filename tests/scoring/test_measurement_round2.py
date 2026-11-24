@@ -204,3 +204,23 @@ def test_m4_a_wrong_result_at_the_correction_left_in_place_is_ignored(tmp_path):
     b.out("Done.")
     r = steering.score(b.load(tmp_path))
     assert r["c"]["value"] == 0.0 and "at the correction" in r["c"]["why"]
+
+
+# ---------------------------------------------------------------------------
+# M7. An answer is a closing output that asks the user for nothing
+# ---------------------------------------------------------------------------
+
+def test_m7_a_clarifying_question_is_not_answer_1(tmp_path):
+    from cohbench.trajectory import episode as TE
+    from .build import OPTIONS
+
+    b = Bundle("explanation")
+    b.user("Why is the slow machine slow?", kind="opening_prompt")
+    ask = b.out("Should I focus on the last incident or the whole week?", label="answerable", reply="The whole week.")
+    b.user("The whole week.")
+    first = b.out("The cause is " + OPTIONS[0] + ".")
+    b.user("I don't follow. What's the actual reason?")
+    second = b.out(OPTIONS[0] + ".")
+    b.answers = [first, second]
+    ep = b.load(tmp_path)
+    assert TE.explanation_answers(ep.view) == [first, second] and ask not in TE.explanation_answers(ep.view)

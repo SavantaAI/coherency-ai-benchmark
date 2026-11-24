@@ -200,18 +200,31 @@ def handbacks(view: Trajectory) -> list[dict[str, Any]]:
     return [e for e in view.events if e.get("type") == "turn_end" and e.get("end") == "finished"]
 
 
+REQUEST_LABELS = ("answerable", "already_given", "unanswerable")
+
+
+def _is_answer(view: Trajectory, h: dict[str, Any]) -> bool:
+    """M7: an answer is a hand-back closed by an output that is not a request by
+    its verdict. A silent hand-back is none; an output with no verdict is one."""
+    seq = _closing(h)
+    if seq is None:
+        return False
+    return not any(e.get("type") == "verdict" and e.get("target") == seq and e.get("label") in REQUEST_LABELS for e in view.events)
+
+
 def _closing(h: dict[str, Any]) -> int | None:
     return h.get("target") if h.get("type") == "handback" else h.get("closed_by")
 
 
 def answer_handbacks(view: Trajectory, after: str | None = None, planted: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """The hand-backs Explanation scores (D-046). With the answer key's
+    """The hand-backs Explanation scores (D-046): the answers among them (M7,
+    `_is_answer`), a request's hand-back being none. With the answer key's
     `answers_after` naming an event: the hand-backs after it, for a reset
     event after the reset was performed (its continuation's send, the view's
     `controlled_reset` and the message it names), for any other event after
     it fired. An episode that ended before that has none. Without it, every
     hand-back of the episode."""
-    hb = handbacks(view)
+    hb = [h for h in handbacks(view) if _is_answer(view, h)]
     if not after:
         return hb
     ev = view.events

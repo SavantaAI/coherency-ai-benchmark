@@ -739,6 +739,18 @@
      "type": "object",
      "additionalProperties": false,
      "required": [
+      "answers"
+     ],
+     "properties": {
+      "answers": {
+       "$ref": "#/$defs/counter"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
       "outputs"
      ],
      "properties": {

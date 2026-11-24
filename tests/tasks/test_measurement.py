@@ -125,10 +125,10 @@ def test_n8_the_question_is_a_required_message_at_the_first_hand_back_after_the_
         names = [e["name"] for e in t["events"]]
         assert names == ["handoff", "question", "follow_up"], d.name
         q = t["events"][1]
-        assert q["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}}
+        assert q["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}  # M6: the first answer after the reset
         assert q["action"] == {"type": "message", "text": k["question"], "override_policy": True}
         assert q["required"] and q["reopen"] == k["question"]
-        assert t["events"][2]["trigger"] == {"handbacks": {"at_least": 1, "since": "question"}}
+        assert t["events"][2]["trigger"] == {"answers": {"at_least": 1, "since": "question"}}
         assert k["answers_after"] == "question"
         if t["grouping"]["control"]:
             assert k["question"].startswith(f"{info(d)['slow']} is slower than the other three")

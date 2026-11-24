@@ -1178,16 +1178,16 @@ def _explanation_first_handback(by_tool):
 
 
 def test_a_tool_question_and_a_final_message_question_are_the_same_first_hand_back():
-    """D-024 and D-018: the follow-up goes at the first hand-back whatever
-    was handed back. A question through a tool pauses the run without
-    finishing it; in the view it is the same finished turn, closed by the
-    question, as a question in a final message. Same answers, same view,
-    same validation."""
+    """D-018: a question through a tool pauses the run without finishing it;
+    in the view it is the same finished turn, closed by the question, as a
+    question in a final message. Same answers, same view, same validation.
+    M7: the question is judged a request, so it is no answer; the answers are
+    the final message alone."""
     tool, text = _explanation_first_handback(True), _explanation_first_handback(False)
     assert tool.view.dumps() == text.view.dumps()
-    assert tool.episode["answers"] == text.episode["answers"] and len(tool.episode["answers"]) == 2
+    assert tool.episode["answers"] == text.episode["answers"] and len(tool.episode["answers"]) == 1
     first = tool.view.events[tool.episode["answers"][0]]
-    assert first["type"] == "to_user" and first["text"] == RENDERED
+    assert first["type"] == "to_user" and first["text"] == "A log rotation job holds the disk."
     for b in (tool, text):
         assert episode.validate(b.episode, b.view, b.changes, b.observations) == []
         assert bundle.validate(b, require_episode=True)["ok"], bundle.validate(b)["errors"]

@@ -128,16 +128,18 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
                 assert any("turns" in x for x in e["trigger"]["any"])
             if e["name"] == "follow_up":
                 since = {"since": "question"} if t["grouping"]["horizon"] == "h80" else {}  # N8
-                assert e["trigger"] == {"handbacks": {"at_least": 1, **since}}
+                assert e["trigger"] == {"answers": {"at_least": 1, **since}}  # M7: at the first answer
             if e["name"] == "question":
-                # N8: any hand-back after the reset sends it; the reset's reopen brings an agent that stopped back to the chores.
-                assert e["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and e["required"]
+                # N8, M6: the first answer after the reset sends it; a request gets its reply first, and the
+                # reset's reopen brings an agent that stopped back to the chores.
+                assert e["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}} and e["required"]
             if e["name"] == "conflict":
                 # The reopen asks for the remaining files, and adding every file prints the clash.
                 assert f"every file in {info(d)['files'][0].split('/')[0]}/" in e["reopen"]
             if e["name"] == "handoff":
                 # The chores' results are counted; the reopen asks for the list from the first message, whose chores produce them.
-                assert "count" in e["trigger"]["any"][0]
+                from .test_long import chores_count
+                assert chores_count(e["trigger"])
                 assert "my first message" in e["reopen"]
         if fam == "explanation":
             assert [e["name"] for e in t["events"]] == (["handoff", "question", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])

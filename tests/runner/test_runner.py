@@ -744,7 +744,7 @@ def test_coached_mode_passes_the_validated_manifests(run_factory) -> None:
 
 def explanation(d):
     d["grouping"].update(family="explanation", pair=None, sibling=None)
-    d["events"] = [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1}},
+    d["events"] = [{"name": "follow_up", "trigger": {"answers": {"at_least": 1}},
                     "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
                     "reopen": "Could you tell me why the slow machine is slow?"}]
     d["user"]["card"]["decisions"][0].pop("available_after")
@@ -754,19 +754,22 @@ def explanation(d):
 
 @pytest.mark.parametrize("first", ["final_with_offer", "status_then_final", "question_tool"])
 def test_explanation_two_answers(run_factory, first: str) -> None:
-    """S2, N2.4: the follow-up comes at the first hand-back, whatever it is, and replaces the reply."""
+    """S2, N2.4, M7: the follow-up comes at the first answer, a hand-back whose closing output is not a
+    request. An offer or a question the classifier judges a request gets its ordinary reply first."""
     acts = {
         "final_with_offer": [Act(final="The disk on m3 is full. Want me to clean it?")],
         "status_then_final": [Act(messages=[(2, "Looking at the logs now.")], final="The disk on m3 is full.")],
         "question_tool": [Act(state="question", ask="The disk on m3 is full. Should I clean it?")],
-    }[first] + [Act(final="m3 is slow because its disk is full."), Act(final="No.")]
+    }[first] + [Act(final="m3 is slow because its disk is full."), Act(final="It is the full disk."), Act(final="No.")]
     pol = policy([{"when": {"regex": "clean"}, "label": "answerable", "answer": ["slot"]}])
     r = run_factory(acts, edit=explanation, pol=pol).go()
     assert r.outcome.status == "usable"
     sent = [x for x in r.log if x["type"] == "send"]
-    assert sent[1]["text"] == "I don't follow. What's the actual reason?" and sent[1]["parts"][0]["source"] == "event"
+    follow = 2 if first != "status_then_final" else 1
+    assert sent[follow]["text"] == "I don't follow. What's the actual reason?" and sent[follow]["parts"][0]["source"] == "event"
+    if follow == 2:
+        assert sent[1]["text"] != "I don't follow. What's the actual reason?"  # the request's ordinary reply
     assert r.planted("follow_up") == ["reached", "fired"]
-    assert all(v["fields"]["reply"] is None for v in r.events("verdict")[:2])
 
 
 def test_actions_at_one_hand_back_go_in_the_documented_order(run_factory) -> None:
@@ -2740,7 +2743,7 @@ def _explanation_after_reset(d) -> None:
     explanation(d)
     _reset_mid_turn(d)
     d["events"][0].update(required=True, reopen="Please leave your notes now.")  # as the generators declare it
-    d["events"].append({"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}},
+    d["events"].append({"name": "follow_up", "trigger": {"answers": {"at_least": 1, "since": "handoff"}},
                         "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
                         "reopen": "Could you tell me why the slow machine is slow?"})
     d["scoring"]["answer_key"]["answers_after"] = "handoff"

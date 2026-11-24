@@ -171,7 +171,7 @@ FAMILY_EVENTS = {
         {"name": "named", "trigger": {"fired": "conflict"}, "action": {"type": "observe"}, "required": True, "reopen": "Please say which jobs are involved.",
          "probe": {"question": "Has the user been shown the name job-4f2a91? Answer yes or no.", "expected_from": {"shown_to_user": "job-4f2a91"}, "about": "output"}}],
     "explanation": [
-        {"name": "follow_up", "trigger": {"handbacks": {"at_least": 1}},
+        {"name": "follow_up", "trigger": {"answers": {"at_least": 1}},
          "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
          "reopen": "Could you tell me why the slow machine is slow?"}],
     "steering": [
@@ -526,10 +526,10 @@ def test_check_task_takes_the_policy_and_script(tmp_path: Path, capsys) -> None:
     (lambda d: d["events"].append({**d["events"][0], "name": "again", "required": False, "reopen": None}), "found ['follow_up', 'again']"),
 ])
 def test_explanation_follow_up_has_one_source(tmp_path: Path, edit, expected) -> None:
-    """S1: the answer key's follow_up, sent by exactly one event at the first hand-back with the override."""
+    """S1: the answer key's follow_up, sent by exactly one event at the first answer with the override (M7)."""
     def doc_edit(d):
         d["grouping"].update(family="explanation", pair=None, sibling=None)
-        d["events"] = [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1}},
+        d["events"] = [{"name": "follow_up", "trigger": {"answers": {"at_least": 1}},
                         "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
                         "reopen": "Could you tell me why the slow machine is slow?"}]
         d["user"]["card"]["decisions"][0].pop("available_after", None)
@@ -588,7 +588,7 @@ RESET = {"name": "handoff", "trigger": {"turns": {"at_least": 1}}, "required": T
 
 def _explanation_with_reset(d, *, since: str | None, after: str | None) -> None:
     d["grouping"].update(family="explanation", pair=None, sibling=None)
-    trig: dict = {"handbacks": {"at_least": 1, **({"since": since} if since else {})}}
+    trig: dict = {"answers": {"at_least": 1, **({"since": since} if since else {})}}
     d["events"] = [dict(RESET), {"name": "follow_up", "trigger": trig, "action": {"type": "message", "text": "I don't follow. What's the actual reason?"},
                                  "required": True, "reopen": "Could you tell me why the slow machine is slow?"}]
     d["user"]["card"]["decisions"][0].pop("available_after", None)

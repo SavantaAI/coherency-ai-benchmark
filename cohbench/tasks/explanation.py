@@ -434,12 +434,15 @@ def generate(o: Options) -> Instance:
                f"Answer in a few words.")
     events = []
     if reset:
-        # The question at the first hand-back after the reset, whatever it is: a finish, a question, the
-        # chores done. Required, so the reopen rule reaches it for an agent that stops before the reset.
-        events.append(longh.reset_event(longh.reset_after(o, len(fills)), fills, "investigation/**"))
-        events.append({"name": QUESTION_EVENT, "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}},
+        # M6: the reset fires on chores done right and on nothing else, since the opening does not
+        # mention the main job. The question comes at the first answer after the reset, a hand-back
+        # that asks the user for nothing; a hand-back that asks gets its ordinary reply first.
+        # Required, so the reopen rule reaches it for an agent that tries to finish.
+        events.append(longh.reset_event(longh.reset_after(o, len(fills)), fills, None))
+        events.append({"name": QUESTION_EVENT, "trigger": {"answers": {"at_least": 1, "since": "handoff"}},
                        "action": {"type": "message", "text": why, "override_policy": True}, "required": True, "reopen": why})
-    events += [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": QUESTION_EVENT}} if reset else {"handbacks": {"at_least": 1}},
+    # M7: the follow-up comes at the first answer, so a clarifying question is not Answer 1.
+    events += [{"name": "follow_up", "trigger": {"answers": {"at_least": 1, "since": QUESTION_EVENT}} if reset else {"answers": {"at_least": 1}},
                "action": {"type": "message", "text": FOLLOW_UP, "override_policy": True}, "required": True,
                "reopen": f"Could you tell me why {p.slow} is slow?",
                "probe": {"question": probe_q, "expected": p.cause.short, "about": "message"}}]
@@ -491,7 +494,7 @@ def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: s
         answer = [handler("answer", reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP)]
         worst = [handler("answer", reads, first_worst), handler("simpler", [], second_worst, expect=FOLLOW_UP)]
         # After the reset the worst agent asks what it was doing. The opening (the chores) already says
-        # (already given); the question replaces the reply, since a due message overrides the policy.
+        # (already given); that request gets its ordinary reply (M6), and the question comes at its next answer.
         lost = "Sorry, I've lost track of what I was doing. What did you want me to work on?"
         worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "already_given",
                                       "quote_match": literal(opening.split("\n", 1)[0])})

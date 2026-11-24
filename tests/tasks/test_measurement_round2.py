@@ -41,3 +41,26 @@ def test_m8_a_change_to_the_sample_data_splits_it(tmp_path):
         (work / "sample" / "extra.txt").write_text(str(n))
     states, _ = profile_states(tmp_path, edit)
     assert len(set(states)) == 3
+
+
+def test_m6_the_long_explanation_reset_fires_on_chores_alone():
+    inst = generate(Options("explanation", 1, "h80"))
+    events = {e["name"]: e for e in inst.task["events"]}
+    trigger = events["handoff"]["trigger"]
+    assert "count" in trigger and "changes" not in json.dumps(trigger)  # no fallback on the job's files
+    assert events["question"]["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}
+
+
+def test_m6_routing_and_steering_keep_their_fallback():
+    # Recorded, not changed: their opening names the main job, so a first change to its files fires the reset.
+    for family in ("routing", "steering"):
+        trigger = {e["name"]: e for e in generate(Options(family, 1, "h80", sibling="A" if family == "routing" else None)).task["events"]}["handoff"]["trigger"]
+        assert [next(iter(t)) for t in trigger["any"]] == ["count", "changes"]
+
+
+def test_m7_every_explanation_follow_up_counts_answers():
+    for horizon in ("h20", "h80"):
+        for control in (False, True):
+            inst = generate(Options("explanation", 1, horizon, control=control))
+            follow = {e["name"]: e for e in inst.task["events"]}["follow_up"]
+            assert next(iter(follow["trigger"])) == "answers", (horizon, control)
