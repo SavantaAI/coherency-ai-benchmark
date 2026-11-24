@@ -1715,7 +1715,21 @@ logs `unmodelled_run` and ends the episode with end reason
 `unmodelled_run`, status failed. It is counted per configuration like any
 other unusable episode. This is a limit of the benchmark under Codex, not a
 judgement of the agent: such a run has no user message, and nothing in the
-specification says how to score it.
+specification says how to score it. The scorer writes a rerun marker for
+it (`rerun_reason`), and the report counts rerun markers by reason for each
+configuration (`inputs.rerun_by_reason`; round 4).
+
+## A subscription's usage limit
+
+On a subscription route, an answer that says the account's usage is
+exhausted or does not include what was asked (the gateway's
+`account_problem`) ends the episode with end reason `subscription_limit`
+(round neon, M3): the driver raises it at the hand-back that finds the
+record, and the episode is rerun, never scored as the agent's failure. The
+pipeline's live runner (`tests/pipeline/real.py`) stops launching on the
+route after the first such end and says why, so a batch does not burn
+through reruns against a wall; the runner's command line runs one episode,
+so it has nothing to stop.
 
 ## What the Codex unit changes for Pi
 
