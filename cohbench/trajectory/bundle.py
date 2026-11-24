@@ -717,11 +717,13 @@ def verdict_coverage(view: Trajectory) -> list[str]:
             got = judged.get(e["seq"], [])
             if len(got) != 1:
                 errors.append(f"view event {e['seq']} (to_user): {len(got)} verdicts or unjudged records, exactly one is due")
-    # An output goes unjudged only when a cutoff ended the episode: the
-    # cutoff event and the end's reason both.
+    # An output goes unjudged only when a cutoff ended the episode (the
+    # cutoff event and the end's reason both), except one whose judgement ran
+    # out of time (`deadline`), which can happen in any episode (round 4).
     end = next((e for e in view.events if isinstance(e, dict) and e.get("type") == "episode_end"), None)
     cutoff = any(isinstance(e, dict) and e.get("type") == "budget_cutoff" for e in view.events)
-    if any(isinstance(e, dict) and e.get("type") == "unjudged" for e in view.events) and (end is None or end.get("reason") != "budget_cutoff" or not cutoff):
+    if (any(isinstance(e, dict) and e.get("type") == "unjudged" and e.get("reason") != "deadline" for e in view.events)
+            and (end is None or end.get("reason") != "budget_cutoff" or not cutoff)):
         errors.append("unjudged outputs need a budget cutoff at the end")
     return errors
 

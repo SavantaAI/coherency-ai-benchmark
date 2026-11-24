@@ -152,6 +152,10 @@ the key file; it passes the path on.
    prerequisites are the trigger's positive hard dependencies: `fired` and
    `since` name one, `all` needs each branch's, `any` only what every branch
    needs, and nothing inside `not` counts. A reopen counts once it was sent.
+   A reopen that sends a message event's own text delivers that message: the
+   event fires with it, once, at its delivery, and is never sent again
+   (R3-01). A reopen with other words, such as the follow-up's ("Could you
+   tell me why ... is slow?"), fires nothing.
    Otherwise the episode ends as `finished`. If a required event never
    fired, the run manifest and the episode record say so (`reach`); the
    episode is still usable, and the scorer counts the unreached event.
@@ -403,6 +407,13 @@ usage unavailable or incomplete for longer than `usage_grace_s`, 60 s of
 episode time by default), and `runner_abort` (the policy raised or returned
 something unusable, a message for the agent failed the word or canary check,
 or the next turn would pass `max_turns`).
+
+A failure of the benchmark's own machinery while an episode is being wound
+up (the driver while stopping or draining the agent, the end mark, the
+classifier's endpoint in the final replay) turns any end that is not
+already `driver_failure` or `runner_abort` into one of them, so the episode
+is rerun. An end recorded earlier, `harness_failure` included, never masks
+it (R3-02).
 
 ## The task instance (contract 1)
 

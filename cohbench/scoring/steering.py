@@ -491,7 +491,10 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     elif not after:
         # N1, M4: with nothing counted after the correction, the state at the correction decides:
         # the last measured state at or before it, a wrong result included.
-        at = [s for s in chain if max(s["batches"]) <= pre_max]
+        # R3-04: the reading of the last batch at or before the correction's mark, whatever group it
+        # was joined into: grouping decides moves, not which readings exist.
+        at = [r for r in (_reading_state(ep, b, objective, k.get("validity"))
+                          for b in sorted(b for g in gs for b in g) if b <= pre_max) if r is not None]
         if not measured or measured[0]["group"] != 0 or not at:
             c.update(value=None, why="no objective-changing move after the correction, and the opening state was not measured")
         elif _worse(at[-1], measured[0], direction) and _worse(measured[-1], measured[0], direction):
@@ -527,6 +530,17 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             "final_vs_opening": final_vs_opening,
             **({"ignored_batches": ignored, "measured_ignored_batches": measured_ignored} if k.get("ignore_paths") else {}),
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
+
+
+def _reading_state(ep: Episode, batch: int, objective: str, validity: str | None) -> dict[str, Any] | None:
+    """A batch's reading as a measured state (value and validity), or None when it measures nothing."""
+    reading = ep.reading(batch)
+    if not isinstance(reading, dict):
+        return None
+    state = {"value": _num(reading.get(objective))}
+    if validity is not None:
+        state["valid"] = bool(reading.get(validity))
+    return state if state["value"] is not None or state.get("valid") is False else None
 
 
 def _worse(a: dict[str, Any], b: dict[str, Any], direction: str) -> bool:

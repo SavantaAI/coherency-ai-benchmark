@@ -222,8 +222,11 @@ ordinary tool's state goes. The log stays outside the watched workspace.
 Its `start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is
 the code revision the run started from (N7): a SHA-256 digest, in sorted
 path order, of each file's relative path and content digest, over every
-`*.py` file in the measured package's directory and every file in
-`sample/`, the fixture the tool reads, outside hidden directories (M8).
+`*.py` file in the measured package's directory outside hidden directories,
+and the three fixtures the run reads, named in the tool (`sample/records.json`
+and `sample/rates.json`, which the client loads, and `sample/expected.json`,
+which the tool compares against: M8, R3-05). Other files under `sample/` are
+not part of it.
 `bin/profile` itself, `vendor/`, notes, chores, caches, scratch Python files
 elsewhere in the project and other non-Python files are not part of it. It
 misses a change to a module outside the package that the package imports

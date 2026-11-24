@@ -36,11 +36,18 @@ def test_m8_a_change_inside_the_package_does_split_it(tmp_path):
     assert len(set(states)) == 3
 
 
-def test_m8_a_change_to_the_sample_data_splits_it(tmp_path):
+def test_m8_a_change_to_a_fixture_the_job_reads_splits_it(tmp_path):
     def edit(work, n, pkg):
-        (work / "sample" / "extra.txt").write_text(str(n))
-    states, _ = profile_states(tmp_path, edit)
-    assert len(set(states)) == 3
+        path = work / "sample" / "records.json"
+        path.write_text(path.read_text().rstrip("\n") + "\n" * (n + 1))
+    states, results = profile_states(tmp_path, edit)
+    assert len(set(states)) == 3 and len(set(results)) == 1
+
+
+def test_r3_05_an_unread_file_inside_sample_does_not_split_it(tmp_path):
+    # The reviewer's case: identical package, fixtures and result; two versions of sample/notes.txt between runs.
+    states, results = profile_states(tmp_path, lambda work, n, pkg: (work / "sample" / "notes.txt").write_text(f"version {n}\n"))
+    assert len(set(results)) == 1 and len(set(states)) == 1
 
 
 def test_m6_the_long_explanation_reset_fires_on_chores_alone():

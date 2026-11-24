@@ -26,6 +26,11 @@ from .port import Delivery, EpisodeFailure, EpisodePort, MarkAck, Output, Pendin
 from .task import Event, Task
 from .words import message_words
 
+# The ends that are the benchmark's own failure (rerun). A failure of the driver, the
+# classifier's endpoint or the end mark while an episode is wound up turns any other end
+# into one of these, whatever was recorded before it (R3-02).
+BENCHMARK_ENDS = ("driver_failure", "runner_abort")
+
 
 @dataclass(frozen=True)
 class RunConfig:
@@ -533,7 +538,7 @@ class Runner:
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"interrupt failed: {exc!r}")
                 self.log.write("error", where="interrupt at the end", error=repr(exc))
-                if isinstance(exc, EpisodeFailure) and reason in ("finished", "budget_cutoff"):
+                if isinstance(exc, EpisodeFailure) and reason not in BENCHMARK_ENDS:
                     detail, reason, budget = f"{reason} ({detail}), then the tree could not be stopped", "driver_failure", None
             self.agent, self.pending = "finished", None
             stopped_utc = utc_us(self.utcnow())
@@ -554,11 +559,11 @@ class Runner:
         except EpisodeFailure as exc:
             notes.append(f"end mark failed: {exc!r}")
             self.log.write("error", where="end mark", error=repr(exc))
-            if reason in ("finished", "budget_cutoff"):
+            if reason not in BENCHMARK_ENDS:
                 detail, reason, budget = f"{reason} ({detail}), then the watcher did not confirm the file log up to the end", "driver_failure", None
         except PolicyError as exc:
             notes.append(f"user policy at the end: {exc}")
-            if reason in ("finished", "budget_cutoff"):
+            if reason not in BENCHMARK_ENDS:
                 detail, reason, budget = f"{reason} ({detail}), then the user policy failed on an output inside the episode", "runner_abort", None
         except Exception as exc:  # noqa: BLE001
             notes.append(f"replay at the end failed: {exc!r}")
@@ -1651,6 +1656,10 @@ class Runner:
                 d.parts.append(d.reopen.reopen)
                 d.meta.append({"source": "reopen", "name": d.reopen.name})
                 d.causes.append("reopen")
+                # R3-01: a reopen that sends a message event's own text delivers that message, so the
+                # event fires with it, once, and is never sent again.
+                if d.reopen.action.type == "message" and d.reopen.reopen == d.reopen.action.text:
+                    d.delivered.append(d.reopen)
             d.replies_to = [s.output for s, _r in d.used if not (hb.secret and s.output.kind == "secret")]
             if not override:
                 d.replies_to += [s.output for s in hb.held_now if s.reply is not None and s.output.kind != "secret"]

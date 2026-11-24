@@ -275,7 +275,7 @@ class FakeEpisode:
                  commit_delay_s: float = 0.0, metric: bool = False, usage: str = "ok", usage_lag_s: float = 0.0,
                  close_error: bool = False, no_item_ids: bool = False, delivery_mark: bool = True, usage_seq: list[int] | None = None,
                  delivery_skew_us: int = 0, mark_settled: bool | None = None, delivery_at_s: float | None = None,
-                 fail_marks: tuple[str, ...] = (), unaccepted_marks: int = 0, finish_s: float = 0.0, drain_never_stops: bool = False,
+                 fail_marks: tuple[str, ...] = (), unaccepted_marks: int = 0, finish_s: float = 0.0, drain_never_stops: bool = False, drain_raises: bool = False,
                  slow_usage: tuple[float, float] | None = None, dispatch_s: float = 0.0, hand_back_lag_s: float = 0.0, metric_delay_s: float = 0.0, collect=(), collected_files=None):
         from cohbench.trajectory.collection import Collector
         self.collector = Collector(collect)
@@ -313,6 +313,7 @@ class FakeEpisode:
         self.lag: tuple[str | None, str, float] | None = None
         self.hand_back_lag_s = hand_back_lag_s  # the driver confirms a finished turn this long after its final output
         self.drain_never_stops = drain_never_stops
+        self.drain_raises = drain_raises  # R3-02: the first read after an interrupt raises a driver failure
         self.delivery_calls: dict[str, int] = {}
         self.mechanism_after_calls = 0  # the route is known only after this many delivery reads
         self.settled_mechanism: str | None = None  # the route the driver reports at a delayed delivery
@@ -657,6 +658,8 @@ class FakeEpisode:
             run, late = self.drain
             if self.drain_never_stops:
                 return Turn("time_limit", run, ())  # the tree never reads stopped
+            if self.drain_raises:
+                raise EpisodeFailure("fake failure in the drain read")
             self.drain = None
             when = iso(T0 + timedelta(seconds=self.late_at)) if self.late_at is not None else iso(self.c.wall)
             outs = tuple(Output("message", t, self._item(f"item-{run}-late{i}"), run, when) for i, t in enumerate(late))
