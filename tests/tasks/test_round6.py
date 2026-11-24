@@ -112,7 +112,7 @@ def test_b52_source_edits_fire_at_the_same_edit_after_refactors(tmp_path, layout
     reset = events['handoff']['trigger'] if horizon == 'h80' else None
     correction = events['correction']['trigger']
     if reset:
-        assert 'changes' not in json.dumps(reset)  # D-064: the chores alone fire it
+        assert list(reset) == ['count'] and all(list(c) == ['content_matches'] for c in reset['count']['of'])  # D-064: the chores alone fire it
     assert correction['any'][0]['changes'] == {**steering.SOURCE_SCOPE, 'at_least': inst.info['k'], 'unit': 'batch', **({'since': 'handoff'} if reset else {})}
     tree = inst.workspace.texts()
     flat = '\n'.join(tree[steering.module_path(theme, name)] for name in ('config', 'fetch', 'totals', 'sync'))

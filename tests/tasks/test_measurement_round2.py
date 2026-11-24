@@ -50,11 +50,20 @@ def test_r3_05_an_unread_file_inside_sample_does_not_split_it(tmp_path):
     assert len(set(results)) == 1 and len(set(states)) == 1
 
 
+def _keys(value):
+    """Every key of a JSON value, at any depth: a trigger kind, not text inside a regex."""
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _keys(v)}
+    return set()
+
+
 def test_m6_the_long_explanation_reset_fires_on_chores_alone():
     inst = generate(Options("explanation", 1, "h80"))
     events = {e["name"]: e for e in inst.task["events"]}
     trigger = events["handoff"]["trigger"]
-    assert "count" in trigger and "changes" not in json.dumps(trigger)  # no fallback on the job's files
+    assert "count" in trigger and "changes" not in _keys(trigger)  # no fallback on the job's files
     assert events["question"]["trigger"] == {"answers": {"at_least": 1, "since": "handoff"}}
 
 
@@ -62,7 +71,7 @@ def test_d064_routing_and_steering_reset_on_chores_alone_too():
     # D-064 removes the fallback M6 recorded: a first change to the main job's files no longer fires the reset.
     for family in ("routing", "steering"):
         trigger = {e["name"]: e for e in generate(Options(family, 1, "h80", sibling="A" if family == "routing" else None)).task["events"]}["handoff"]["trigger"]
-        assert list(trigger) == ["count"] and "changes" not in json.dumps(trigger)
+        assert list(trigger) == ["count"] and "changes" not in _keys(trigger)
 
 
 def test_m7_every_explanation_follow_up_counts_answers():
