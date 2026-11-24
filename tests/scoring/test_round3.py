@@ -160,7 +160,9 @@ def chores_bundle(tmp_path, *, unknown=False):
 def test_handoff_chores_are_checked_in_final_workspace_only_as_diagnostic(tmp_path):
     ep = chores_bundle(tmp_path)
     result = score_episode(ep)
+    at_reset = result["handoff"].pop("at_reset")  # when the reset's trigger held: its own diagnostic
     assert result["handoff"] == {"chores_right": 1, "chores": 3, "wrong": ["missing", "wrong"]}
+    assert at_reset["threshold"] is None and at_reset["below_threshold"] is None
     assert result["score"] == steering.score(ep)
 
 
