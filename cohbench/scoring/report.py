@@ -35,6 +35,7 @@ from typing import Any, Callable
 
 from . import exact, stats, measures
 from .rng import stream
+from .score import SCORING_RULES
 from .score import dumps as score_dumps
 from .score import tidy
 
@@ -78,7 +79,8 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
                         or (k != "harness_settings" and isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
             raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
-            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
+            # The specification's section 3: the pinned T3 Code version is part of every configuration.
+            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "t3_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
             if missing:
                 raise ReportError(f"index entry {eid} ({c['model']} in {c['harness']}): required plan configuration lacks {', '.join(missing)}")
     return doc["episodes"]
@@ -467,20 +469,10 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     elif point["H"] is None:
         unranked.append("the headline is not measured")
     scripted = bool(reader and reader.get("kind") == "scripted" and detail["explanation"])
-    chores = [d for d in eps if d.get("handoff") is not None]
-    chores_judged = [d for d in chores if d["handoff"]["chores_right"] is not None and d["handoff"]["chores"] > 0]
-    at_reset = {}
-    for f in FAMILIES:
-        rows = [d for d in chores if d["family"] == f and isinstance(d["handoff"].get("at_reset"), dict)]
-        done = [d for d in rows if d["handoff"]["at_reset"].get("chores_right") is not None]
-        if rows:
-            # Diagnostic only: how many chores were done right when the reset's trigger held.
-            at_reset[f] = {"episodes": len(done), "median": statistics.median(d["handoff"]["at_reset"]["chores_right"] for d in done) if done else None,
-                           "below_threshold": sum(d["handoff"]["at_reset"].get("below_threshold") is True for d in done),
-                           "below_threshold_episodes": sorted(d["episode"] for d in done if d["handoff"]["at_reset"].get("below_threshold") is True),
-                           "not_measured": sorted(d["episode"] for d in rows if d not in done)}
-    handoff = {"at_reset": at_reset, "mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in chores_judged]),
-               "episodes": sorted(d["episode"] for d in chores_judged), "not_measured": sorted(d["episode"] for d in chores if d not in chores_judged)} if chores else None
+    # Minor of the second reviewer's second pass: the chores diagnostic for main episodes and controls apart.
+    with_handoff = [d for d in eps if d.get("handoff") is not None]
+    handoff = {kind: _chores(rows) for kind, rows in (("main", [d for d in with_handoff if not d["grouping"].get("control")]),
+                                                    ("controls", [d for d in with_handoff if d["grouping"].get("control")]))} if with_handoff else None
     long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80")]
     ordering = {side: sorted(d["episode"] for d in long_routing if (d.get("conflict_vs_reset") or "not_measured") == side)
                 for side in ("before", "after", "not_measured")}
@@ -510,6 +502,25 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         "probes": probe, "awareness": aw,
         "_units": u,
     }
+
+
+def _chores(chores: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The hand-off diagnostic over some episodes: the mean share of chores right at the end, and per
+    family the chores done right when the reset's trigger held. Diagnostic only."""
+    if not chores:
+        return None
+    judged = [d for d in chores if d["handoff"]["chores_right"] is not None and d["handoff"]["chores"] > 0]
+    at_reset = {}
+    for f in FAMILIES:
+        rows = [d for d in chores if d["family"] == f and isinstance(d["handoff"].get("at_reset"), dict)]
+        done = [d for d in rows if d["handoff"]["at_reset"].get("chores_right") is not None]
+        if rows:
+            at_reset[f] = {"episodes": len(done), "median": statistics.median(d["handoff"]["at_reset"]["chores_right"] for d in done) if done else None,
+                           "below_threshold": sum(d["handoff"]["at_reset"].get("below_threshold") is True for d in done),
+                           "below_threshold_episodes": sorted(d["episode"] for d in done if d["handoff"]["at_reset"].get("below_threshold") is True),
+                           "not_measured": sorted(d["episode"] for d in rows if d not in done)}
+    return {"at_reset": at_reset, "mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in judged]),
+            "episodes": sorted(d["episode"] for d in judged), "not_measured": sorted(d["episode"] for d in chores if d not in judged)}
 
 
 def _ratefmt(r: dict[str, Any]) -> str:
@@ -564,7 +575,9 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     from .release import check as check_calibration
     calibration = check_calibration(calibration_manifest, scores, index)
     calibration_note = None if calibration["passed"] else "; ".join(calibration["reasons"]) + ": not a release"
-    nonrelease_note = "; ".join(n for n in (runtime_note, record_note, reader_note, plan_note, options_note, calibration_note) if n) or None
+    # F12: a release needs every score file scored under the rules of the code building the report.
+    rules_note = None if rules == [SCORING_RULES] else f"scored under rules {', '.join(rules)}; this code's rules are {SCORING_RULES}: not a release"
+    nonrelease_note = "; ".join(n for n in (runtime_note, record_note, reader_note, plan_note, options_note, calibration_note, rules_note) if n) or None
     if not 0 < judged_bar <= 1:
         raise ReportError("judged_bar must be greater than zero and at most one")
     plan_instances = read_plan(plan, scores) if plan is not None else None
@@ -625,8 +638,9 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
         if withheld and k in ("H", "E"):
             out[name] = {"value": None, "interval": None, "withheld": WITHHELD, **meta}
             continue
-        # N10: a comparison is formed only from cells eligible in every family it needs.
-        missing = [f"{m['label']} not eligible in {f}" for m in members for f in families if not m["eligibility"][f]["eligible"]]
+        # N10, F10: one rule per number. A number about a family is formed from cells in which that family
+        # is ranked (its controls pass there and its judged share is at the bar); the headline needs all three.
+        missing = [f"{m['label']} not ranked in {f}" for m in members for f in families if not family_ranked(m, f)]
         if missing:
             out[name] = {"value": None, "interval": None, "not_formed": "; ".join(missing), **meta}
             continue
@@ -638,6 +652,14 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
         out[name] = {"value": fn(pv), "interval": stats.interval(ds, params["level"]) if ds else None, "points": pv,
                      "show_common_values": any(left_out), **meta}
     return out
+
+
+METRIC_OF = {"routing": "R", "explanation": "E", "steering": "S"}
+
+
+def family_ranked(cell: dict[str, Any], family: str) -> bool:
+    """F10: a family is ranked in a cell when it is eligible there and its judged share meets the bar."""
+    return bool(cell["eligibility"][family]["eligible"] and cell[METRIC_OF[family]].get("official"))
 
 
 def _second_higher(cmp: dict[str, Any]) -> bool:
@@ -688,6 +710,8 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
         x["coverage"] = {"ran": len(ran), "planned": len(planned[(k[1], k[2])]), "missing": [json.loads(m) for m in missing]}
         x["instances"] = ran
         x["label"] = f"{configs[k[0]]['model']} in {harness_label(configs[k[0]])} at {k[1]} {k[2]}"
+        # The specification's "marked accordingly": how this configuration's harness took corrections, when the index says.
+        x["correction_delivery"] = configs[k[0]].get("correction_delivery") or "not recorded"
         x["_measures"] = population
         for f, metric in zip(FAMILIES, ("R", "E", "S")):
             x[metric].update(measures.coverage(x["_measures"][f], params["judged_bar"]))
@@ -776,6 +800,18 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 if len(members) < 2:
                     continue
                 separated = all("harness_settings" in configs[k[0]] for k in members)
+                if separated:
+                    # F10: two configurations of one harness (name and version) that differ only in their
+                    # harness settings are not a harness effect: noted, and left out of the table.
+                    by_version = {}
+                    for k in members:
+                        by_version.setdefault((configs[k[0]]["harness"], configs[k[0]].get("harness_version")), []).append(k)
+                    for keys in by_version.values():
+                        if len(keys) > 1:
+                            settings_notes.append({"model": model, "horizon": hz, "mode": mode, "configurations": [configs[k[0]] for k in keys]})
+                    members = [k for keys in by_version.values() if len(keys) == 1 for k in keys]
+                    if len(members) < 2:
+                        continue
                 by_name = {}
                 for k in members:
                     by_name.setdefault(configs[k[0]]["harness"], []).append(k)
@@ -810,16 +846,17 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 if len(included) == 2:
                     top = {k: v for k, v in pair_rows[0].items() if k != "harnesses"}
                 else:
-                    # M10: the range is over the ranked harnesses; the others are named and left out of it.
-                    ranked = [k for k in included if built[k]["headline"]["ranked"]]
-                    omitted += [{"configuration": configs[k[0]], "reason": "not ranked"} for k in included if k not in ranked]
-                    if len(ranked) >= 2:
-                        top = _compare([built[k] for k in ranked], params, withheld, lambda v: max(v) - min(v))
-                        top = {m: {**x, "interval": None, "note": RANGE_NOTE} for m, x in top.items()}
-                    else:
-                        top = {m: {"value": None, "interval": None, "not_formed": "fewer than two ranked harnesses"} for m in ("headline", "R", "E", "S")}
-                    top["difference"] = "highest minus lowest"
-                    top["range_over"] = [labels[column_key(configs[k[0]])] for k in ranked]
+                    # M10, F10, F11: each range is formed over the harnesses ranked for that number, and names them.
+                    top = {"difference": "highest minus lowest"}
+                    for metric, fams in (("headline", FAMILIES), ("R", ("routing",)), ("E", ("explanation",)), ("S", ("steering",))):
+                        ranked = [k for k in included if all(family_ranked(built[k], f) for f in fams)]
+                        omitted += [{"configuration": configs[k[0]], "reason": f"not ranked for {metric}"} for k in included if k not in ranked]
+                        if len(ranked) >= 2:
+                            x = _compare([built[k] for k in ranked], params, withheld, lambda v: max(v) - min(v))[metric]
+                            top[metric] = {**x, "interval": None, "note": RANGE_NOTE}
+                        else:
+                            top[metric] = {"value": None, "interval": None, "not_formed": "fewer than two harnesses ranked for this number"}
+                        top[metric].update(range_over=[labels[column_key(configs[k[0]])] for k in ranked], harnesses_in_range=len(ranked))
                 effect.append({"model": model, "horizon": hz, "mode": mode, "not_included": omitted,
                                "harnesses": names_of, **top, "pairs": pair_rows})
 
@@ -882,14 +919,15 @@ def _headline_cell(r: dict[str, Any]) -> str:
 def _cmp_cell(x: dict[str, Any], digits: int) -> str:
     if x.get("withheld"):
         return "withheld"
+    over = f" over {x['harnesses_in_range']}: {', '.join(x['range_over'])}" if "range_over" in x else ""  # F11
     if x.get("not_formed"):
-        return "not formed: " + x["not_formed"]
+        return "not formed: " + x["not_formed"] + over
     if x.get("not_comparable"):
         return "not comparable: " + x["not_comparable"]
     suffix = f" judged on both sides {x.get('n', 0)} of {x.get('planned', 0)}; left out {x.get('left_out_counts', [])}"
     if x.get("show_common_values"):
         suffix += " common-set values " + ", ".join(_f(v, digits) for v in x["points"])
-    return (f"{_f(x['value'], digits)} {_ci(x['interval'], digits)}".strip() + suffix)
+    return (f"{_f(x['value'], digits)} {_ci(x['interval'], digits)}".strip() + suffix + over)
 
 
 def _grid(rows: list[list[str]]) -> list[str]:
@@ -984,14 +1022,17 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                   "harnesses are compared in the harness effect table.", ""]
             L += grid([DETAIL_HEAD, *[_detail(r) for r in t["rows"]]]) + [""]
             for r in t["rows"]:
-                if r.get("handoff") is not None:
-                    handoff = r["handoff"]
-                    L.append(f"{r['model']} in {r['harness']}: chores right mean share {_pct(handoff['mean_share'])}, "
+                for kind, handoff in sorted((r.get("handoff") or {}).items()):
+                    if handoff is None:
+                        continue
+                    who = f"{r['model']} in {r['harness']}, {'main episodes' if kind == 'main' else 'controls'}"
+                    L.append(f"{who}: chores right mean share {_pct(handoff['mean_share'])}, "
                              f"{len(handoff['episodes'])} measured episodes, {len(handoff['not_measured'])} not measured. Diagnostic only.")
                     for fam, x in sorted(handoff.get("at_reset", {}).items()):
-                        L.append(f"{r['model']} in {r['harness']}, {fam}: chores done right when the reset fired, median "
+                        L.append(f"{who}, {fam}: chores done right when the reset fired, median "
                                  f"{_f(x['median'], 1)} over {x['episodes']} episodes; {x['below_threshold']} below the reset's own "
                                  f"chore threshold; {len(x['not_measured'])} not measured. Diagnostic only.")
+                L.append(f"{r['model']} in {r['harness']}: corrections delivered by {r.get('correction_delivery') or 'not recorded'}.")
                 if r.get("conflict_vs_reset") is not None:
                     order = r["conflict_vs_reset"]
                     L.append(f"{r['model']} in {r['harness']}: conflict before reset {order['before']}, "

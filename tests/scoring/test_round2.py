@@ -37,7 +37,8 @@ def test_judged_pairs_control_official_values_and_common_set(tmp_path, pairs):
     assert json.loads(gap["left_out"][0][0])["pair"] == f"p{pairs - 1}"
     text = report.render(rep, False)
     if pairs == 2:
-        assert gap["value"] is None and gap["not_comparable"] == "judged on both sides 1 of 2"
+        # F10: R is not ranked in the Coached cell (judged 1 of 2), so the gap is not formed from it.
+        assert gap["value"] is None and "not ranked in routing" in gap["not_formed"]
         assert "judged 1 of 2 partial" in text
     else:
         assert gap["value"] == 0 and gap["points"] == [1, 1] and gap["show_common_values"]
@@ -130,7 +131,7 @@ def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
 def test_column_keys_keep_json_types_distinct(tmp_path):
     configs = {"a": {"model": "m", "harness": "pi", "threads": 1},
                "b": {"model": "m", "harness": "pi", "threads": "1"}}
-    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in configs.items() for q in (p, p + "c")}
+    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in configs.items() for q in (p, p + "c")}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1), mode="coached" if p.endswith("c") else "default")]
     rep = S.calibrated_report(S.write(tmp_path, scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs = rep["sections"][0]["tables"][0]["rows"]
@@ -177,7 +178,7 @@ def test_explicit_plan_counts_instances_everyone_omitted(tmp_path):
     index_path = root / "index.json"
     index = json.loads(index_path.read_text())
     for config in index["episodes"].values():
-        config.update(harness_version="1", driver_version="1", settings={})
+        config.update(harness_version="1", driver_version="1", t3_version="1", settings={})
     index_path.write_text(json.dumps(index))
     assert main(["report", str(root), "--plan", str(plan), "--require-plan", "--judged-bar", "0.5", "--resamples", "0", "--out", str(tmp_path / "out")]) == 0
     assert main(["report", str(root), "--require-plan", "--out", str(tmp_path / "out")]) == 2

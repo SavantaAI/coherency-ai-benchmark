@@ -70,9 +70,10 @@ def test_m10_an_unranked_harness_does_not_suppress_the_range(tmp_path):
     rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=100)
     e = rep["sections"][0]["harness_effect"][0]
     assert e["S"]["value"] == 0.5 and e["S"]["interval"] is None
-    assert e["range_over"] == [report.harness_label(configs["a"]), report.harness_label(configs["b"])]
-    assert [x["reason"] for x in e["not_included"]] == ["not ranked"]
-    assert e["not_included"][0]["configuration"] == configs["c"]
+    # F10, F11: each range names the harnesses it was formed over.
+    assert e["S"]["range_over"] == [report.harness_label(configs["a"]), report.harness_label(configs["b"])] and e["S"]["harnesses_in_range"] == 2
+    assert {x["reason"] for x in e["not_included"]} == {"not ranked for headline", "not ranked for R", "not ranked for E", "not ranked for S"}
+    assert all(x["configuration"] == configs["c"] for x in e["not_included"])
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +315,6 @@ def test_the_report_prints_the_median_and_the_count_below_the_threshold(tmp_path
     scores = [long_routing(tmp_path, n, k, seed=i) for i, (n, k) in enumerate((("one", 0), ("two", 2), ("three", 3)))]
     rep = report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
     row = rep["sections"][0]["tables"][0]["rows"][0]
-    assert row["handoff"]["at_reset"]["routing"] == {"episodes": 3, "median": 2, "below_threshold": 1,
+    assert row["handoff"]["main"]["at_reset"]["routing"] == {"episodes": 3, "median": 2, "below_threshold": 1,
                                                      "below_threshold_episodes": ["a-one"], "not_measured": []}
-    assert "routing: chores done right when the reset fired, median 2.0 over 3 episodes; 1 below" in report.render(rep, False)
+    assert "main episodes, routing: chores done right when the reset fired, median 2.0 over 3 episodes; 1 below" in report.render(rep, False)

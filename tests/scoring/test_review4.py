@@ -15,7 +15,7 @@ from .test_round4 import validated, full_scores
 
 
 def full_config(harness="h", model="m"):
-    return {"model": model, "harness": harness, "harness_version": "1", "driver_version": "1", "settings": {}}
+    return {"model": model, "harness": harness, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}}
 
 
 def test_unmeasured_final_changed_state_leaves_episode_and_coverage_unjudged(tmp_path):
@@ -78,7 +78,7 @@ def test_uniform_runtime_must_match_release_pin_to_publish_bands(tmp_path, versi
     assert "Release runtime: Python 3.12" in report.render(cli, False)
 
 
-@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "settings"])
+@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "t3_version", "settings"])
 def test_required_plan_refuses_incomplete_configuration_by_name(tmp_path, field):
     scores = full_scores()
     c = full_config()

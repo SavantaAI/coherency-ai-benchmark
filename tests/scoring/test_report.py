@@ -190,7 +190,7 @@ def test_a_rerun_required_episode_is_listed_and_its_instance_missing(tmp_path):
     assert cell["rerun_required"] == ["a-e1"] and "a-e1" not in cell["episodes"]
     assert cell["coverage"]["ran"] == cell["coverage"]["planned"] - 1 and not cell["headline"]["ranked"]
     assert rep["inputs"]["rerun_required"] == ["a-e1"]
-    assert rep["sections"][0]["harness_effect"][0]["headline"]["not_comparable"]== "judged on both sides 5 of 6"
+    assert "not ranked in" in rep["sections"][0]["harness_effect"][0]["headline"]["not_formed"]  # F10: a cell below the judged bar
     assert "Rerun required" in report.render(rep, False)
 
 
@@ -201,7 +201,7 @@ def test_bands_never_cross_harnesses(tmp_path):
     scores = [s for prefix in ("a", "b") for mode in ("default", "coached")
               for s in S.config_set(prefix + ("c" if mode == "coached" else ""), mode=mode,
                                     r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4)]
-    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in CONFIGS.items()}
+    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in CONFIGS.items()}
     rep = S.calibrated_report(S.write(tmp_path / "results", scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs, _ = rows(rep)
     for config in (configs["a"], configs["b"]):
@@ -219,7 +219,7 @@ def test_cells_on_different_task_instances_are_not_compared(tmp_path):
     assert gap["E"]["value"] is None and gap["E"]["not_comparable"] == "judged on both sides 2 of 3"
     assert all(sec["harness_effect"][0][k]["value"] is None for k in ("headline", "R"))
     assert sec["harness_effect"][0]["S"]["value"] == 0
-    assert "judged on both sides 1 of 2" == sec["harness_effect"][0]["R"]["not_comparable"]
+    assert "not ranked in routing" in sec["harness_effect"][0]["R"]["not_formed"]  # F10
     drop = next(x for x in sec["horizon_drop"] if x["harness"] == "pi" and x["mode"] == "default")
     assert drop["headline"]["not_comparable"] == "judged on both sides 6 of 7"
     text = report.render(build(tmp_path / "again", scores), False)
@@ -311,7 +311,7 @@ def test_zero_resamples_text_and_json_agree(tmp_path):
     from .test_round2 import plan_file
 
     scores = S.config_set("a", r_pass=1, pairs=1, e=[1.0], s=[1.0]) + S.config_set("ac", r_pass=1, pairs=1, e=[1.0], s=[1.0], mode="coached")
-    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in CONFIGS.items()}
+    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in CONFIGS.items()}
     rep = S.calibrated_report(S.write(tmp_path / "results", scores, configs), plan=plan_file(tmp_path, scores), require_plan=True, resamples=0)
     cell = rows(rep)[0][("m1", report.harness_label(configs["a"]))]
     assert cell["headline"]["ranked"] is True and cell["headline"]["interval"] is None and cell["headline"]["band"] is None

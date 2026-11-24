@@ -102,7 +102,7 @@ def test_release_plan_includes_missing_mode_and_indexed_configuration(tmp_path, 
     index = json.loads(index_path.read_text())
     index["episodes"].update({"a-pending": {"model": "m1", "harness": "h"}, "b-pending": {"model": "m2", "harness": "h"}})
     for config in index["episodes"].values():
-        config.update(harness_version="1", driver_version="1", settings={})
+        config.update(harness_version="1", driver_version="1", t3_version="1", settings={})
     index_path.write_text(json.dumps(index))
     rep = report.build(root, plan=plan, require_plan=True, resamples=10)
     tables = rep["sections"][0]["tables"]

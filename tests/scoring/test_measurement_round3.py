@@ -257,3 +257,91 @@ def test_rule4_a_finished_episode_without_the_reset_is_a_failure(tmp_path, famil
     r = long_episode(tmp_path, family, reset=False)
     assert "unjudged_reason" not in r and r["reset_not_performed"] == "finished"
     assert (r["score"]["passed"] is False) if family == "routing" else (r["score"]["score"] == 0.0)
+
+
+# ---------------------------------------------------------------------------
+# F10, F11, F12 and the report minors
+# ---------------------------------------------------------------------------
+
+def three_harnesses(tmp_path, weak_routing=True):
+    from cohbench.scoring import report
+    from . import synth as S
+    configs = {p: {"model": "m1", "harness": h, "settings": {}, "harness_settings": {}} for p, h in (("a", "h1"), ("b", "h2"), ("c", "h3"))}
+    scores = (S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4)
+              + S.config_set("b", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.5] * 4)
+              + S.config_set("c", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.0] * 4))
+    if weak_routing:
+        for d in scores:
+            if d["episode"].startswith("c-cr") and d["episode"] in ("c-cr0", "c-cr1"):
+                d["control"]["passed"] = False
+    rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=50)
+    return rep, {h: report.harness_label(configs[p]) for p, h in (("a", "h1"), ("b", "h2"), ("c", "h3"))}
+
+
+def test_f10_each_number_is_formed_from_cells_ranked_in_its_families(tmp_path):
+    # h3 fails its Routing controls: R and the headline are not formed with it, S is.
+    rep, label = three_harnesses(tmp_path)
+    e = rep["sections"][0]["harness_effect"][0]
+    pair = next(p for p in e["pairs"] if set(p["harnesses"]) == {label["h1"], label["h3"]})
+    assert pair["R"]["value"] is None and pair["headline"]["value"] is None and pair["S"]["value"] == 1.0
+    # F11: the range row names the harnesses each range was formed over, and how many.
+    assert e["S"]["range_over"] == sorted(label.values()) and e["S"]["harnesses_in_range"] == 3 and e["S"]["value"] == 1.0
+    assert e["R"]["range_over"] == sorted([label["h1"], label["h2"]]) and e["R"]["harnesses_in_range"] == 2
+
+
+def test_f10_two_settings_of_one_harness_are_not_a_harness_effect(tmp_path):
+    from . import synth as S
+    configs = {"a": {"model": "m1", "harness": "pi", "settings": {}, "harness_settings": {"thinking": "off"}},
+               "b": {"model": "m1", "harness": "pi", "settings": {}, "harness_settings": {"thinking": "on"}}}
+    scores = S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4) + S.config_set("b", r_pass=2, pairs=4, e=[1.0] * 4, s=[0.0] * 4)
+    sec = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=0)["sections"][0]
+    assert sec["harness_effect"] == [] and len(sec["same_harness_different_settings"]) == 1
+
+
+def test_f12_a_release_needs_scores_under_the_codes_rules(tmp_path):
+    from cohbench.scoring import report
+    from . import synth as S
+    scores = [S.sibling("a-1", 1, "A", True), S.sibling("a-2", 1, "B", True)]
+    for d in scores:
+        d["scoring_rules"] = "2026-11-23.older"
+    rep = report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    assert rep["not_release"] and "2026-11-23.older" in " ".join(rep["notes"]) and SCORING_RULES in " ".join(rep["notes"])
+
+
+def test_minor_a_release_configuration_names_its_t3_code_version(tmp_path):
+    from cohbench.scoring import report
+    from . import synth as S
+    from .test_round2 import plan_file
+    scores = [S.sibling("a-1", 1, "A", True), S.sibling("a-2", 1, "B", True)]
+    config = {"model": "m", "harness": "h", "harness_version": "1", "driver_version": "1", "settings": {}}
+    with pytest.raises(report.ReportError, match="t3_version"):
+        report.build(S.write(tmp_path / "r", scores, {"a": config}), plan=plan_file(tmp_path, scores), require_plan=True, resamples=0)
+
+
+def test_minor_the_report_states_how_corrections_were_delivered(tmp_path):
+    from cohbench.scoring import report
+    from . import synth as S
+    scores = [S.steer("a-1", 1, 1.0), S.steer("b-1", 1, 1.0)]
+    configs = {"a": {"model": "m", "harness": "pi", "correction_delivery": "native_steer"}, "b": {"model": "m", "harness": "cc"}}
+    rep = report.build(S.write(tmp_path / "r", scores, configs), resamples=0)
+    rows = {r["harness"]: r for r in rep["sections"][0]["tables"][0]["rows"]}
+    assert [r["correction_delivery"] for r in sorted(rows.values(), key=lambda r: r["model"] + r["harness"])].count("not recorded") == 1
+    assert "corrections delivered by native_steer" in report.render(rep, False)
+
+
+def test_minor_the_chores_diagnostic_separates_controls_from_main_episodes(tmp_path):
+    from cohbench.scoring import report
+    from . import synth as S
+    main, ctl = S.steer("a-1", 1, 1.0, horizon="h80"), S.control("a-c1", "steering", 100, True, horizon="h80")
+    main["handoff"] = {"chores_right": 2, "chores": 4, "wrong": ["x", "y"]}
+    ctl["handoff"] = {"chores_right": 4, "chores": 4, "wrong": []}
+    rep = report.build(S.write(tmp_path / "r", [main, ctl], {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    h = rep["sections"][0]["tables"][0]["rows"][0]["handoff"]
+    assert h["main"]["mean_share"] == 0.5 and h["controls"]["mean_share"] == 1.0
+
+
+def test_f11_the_printed_range_row_names_its_harnesses(tmp_path):
+    from cohbench.scoring import report
+    rep, label = three_harnesses(tmp_path)
+    text = report.render(rep, False)
+    assert f"over 3: {', '.join(sorted(label.values()))}" in text and f"over 2: {label['h1']}, {label['h2']}" in text

@@ -182,7 +182,7 @@ def test_report_chores_mean_is_per_episode_and_does_not_change_ranking(tmp_path)
     next(d for d in scores if d["episode"] == "a-s1")["handoff"] = {"chores_right": 0, "chores": 4, "wrong": ["a", "b", "c", "d"]}
     after = report.build(S.write(tmp_path / "after", scores, configs), resamples=10)
     a, b = [rep["sections"][0]["tables"][0]["rows"][0] for rep in (before, after)]
-    assert b["handoff"]["mean_share"] == 0.25
+    assert b["handoff"]["main"]["mean_share"] == 0.25
     assert all(a[k] == b[k] for k in ("R", "E", "S", "headline", "eligibility", "capability"))
     assert "chores right mean share 25.0%" in report.render(after, False)
 
