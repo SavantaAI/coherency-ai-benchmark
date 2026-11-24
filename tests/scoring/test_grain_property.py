@@ -1,6 +1,6 @@
 """Grain invariance within the log's stated limits, and the three exceptions."""
 from cohbench.scoring import steering
-from .timeline import generate, render, no_mixed_unchanged_writes, no_mixed_transient_runs
+from .timeline import generate, render, no_correction_inside_a_merged_batch, no_mixed_unchanged_writes, no_mixed_transient_runs
 from .test_round4 import validated
 
 
@@ -8,7 +8,7 @@ def test_seeded_grain_property_200_timelines(tmp_path):
     checked = []
     for seed in range(2000):
         timeline = generate(seed)
-        if not no_mixed_unchanged_writes(timeline) or not no_mixed_transient_runs(timeline):
+        if not (no_mixed_unchanged_writes(timeline) and no_mixed_transient_runs(timeline) and no_correction_inside_a_merged_batch(timeline)):
             continue
         results = [steering.score(render(timeline, merge).load(tmp_path / f"{seed}-{merge}")) for merge in (False, True)]
         assert all(results[0][part] == results[1][part] for part in ("g", "c", "l", "score")), (seed, timeline, results)
@@ -76,3 +76,12 @@ def test_omitted_empty_batch_breaks_the_link_between_lasting_changes(tmp_path):
     split, merged = [steering.score(validated(render(timeline, merge), tmp_path / str(merge))) for merge in (False, True)]
     assert split["transient_batches"] == [1, 2, 3, 4] and split["score"] == 1 / 2
     assert merged["transient_batches"] == [] and merged["score"] == 3 / 4
+
+
+def test_seed110_a_correction_inside_a_merged_batch_reads_a_different_state(tmp_path):
+    """Recorded limit (R3-04 against D-042): split, the batch at 6,909 ms (110) lies before the correction
+    at 7,087 ms; merged, one batch runs across it and the mark falls on the batch before (100)."""
+    timeline = generate(110)
+    assert not no_correction_inside_a_merged_batch(timeline)
+    split, merged = [steering.score(render(timeline, merge).load(tmp_path / str(merge))) for merge in (False, True)]
+    assert (split["c"]["value"], merged["c"]["value"]) == (0.0, None)

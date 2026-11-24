@@ -104,6 +104,14 @@ def no_mixed_unchanged_writes(timeline):
     return True
 
 
+def no_correction_inside_a_merged_batch(timeline):
+    """R3-04 reads the state at the correction from the last batch at or before
+    its mark; a merged batch whose writes run across the correction has no such
+    reading, so the two renderings can differ there (a recorded grain limit)."""
+    at = [e["t"] for e in timeline if e["kind"] == "correction"]
+    return not any(b[0]["t"] < t < b[-1]["t"] for b in batches(timeline, True) for t in at)
+
+
 def no_mixed_transient_runs(timeline):
     """No transient run partially shares a batch with a lasting change."""
     writes = [e for e in timeline if e["kind"] == "write"]

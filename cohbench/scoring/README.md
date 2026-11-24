@@ -866,8 +866,14 @@ span for the lasting change that includes the other write, which can change
 whether two edits one to two seconds apart count as one move and whether an
 attempt in that fraction of a second is placed. A temporary write that the
 log never recorded, lying between two lasting changes, can decide whether
-they form one run. Apart from these limits, scores are invariant to how
-writes under a second apart fall into batches. An attempt made while a
+they form one run. A third (R3-04): the state at the correction is the
+reading of the last batch at or before the correction's mark, so when a
+correction arrives inside a burst of writes under a second apart, a
+watcher that split the burst has a reading at the correction and one that
+merged it into a batch running across the correction does not, and c can
+differ (`test_seed110_a_correction_inside_a_merged_batch_reads_a_different_state`:
+0 split, undefined merged). Apart from these limits, scores are invariant to
+how writes under a second apart fall into batches. An attempt made while a
 short-lived write was in place is treated as made in the tree without it.
 A chore write under `ignore_paths` in or beside a job batch takes no part
 in that batch's span, so it neither joins two job edits nor splits them
