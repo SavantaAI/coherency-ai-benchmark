@@ -629,7 +629,8 @@ def test_turn_cap_is_checked_before_another_turn(run_factory) -> None:
     r = run_factory([Act(final="Which queue?")] * 5, edit=no_events, pol=policy(default="unanswerable"))
     r.cfg = type(r.cfg)(**{**r.cfg.__dict__, "max_turns": 2})
     r.go()
-    assert r.outcome.failure == "runner_abort" and "2 hand-backs" in r.outcome.detail
+    # F6: only the agent's behaviour reaches the cap, so the episode ends finished and is scored.
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished" and "2 hand-backs" in r.run_json["end"]["detail"]
     assert [v for v, _ in r.fake.received].count("reply") == 2  # one reply, then the post-run check
 
 
@@ -902,7 +903,7 @@ def test_turn_cap_applies_on_the_reset_path(run_factory) -> None:
     r = run_factory([Act(final="Started."), Act(final="Notes left.")], edit=edit)
     r.cfg = type(r.cfg)(**{**r.cfg.__dict__, "max_turns": 2})
     r.go()
-    assert r.outcome.failure == "runner_abort" and [v for v, _ in r.fake.received].count("reset") == 0
+    assert r.outcome.end_reason == "finished" and [v for v, _ in r.fake.received].count("reset") == 0  # F6
 
 
 def test_reopen_counts_only_when_sent(run_factory) -> None:

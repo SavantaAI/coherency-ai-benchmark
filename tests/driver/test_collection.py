@@ -34,13 +34,13 @@ def test_reader_collects_as_agent_user_with_a_byte_cap(tmp_path, data, status):
 
 
 def test_reader_failure_is_not_absence(tmp_path):
-    with pytest.raises(ValueError, match='collection read failed'):
-        read(Container(), str(tmp_path))
+    # F6: a directory is recorded for what it is, never as absence and never as a failed export.
+    assert read(Container(), str(tmp_path)) == ({'status': 'not_regular', 'bytes': 0}, None)
 
 
 def test_reader_rejects_workspace_path_before_opening():
-    with pytest.raises(ValueError, match='collection read failed'):
-        read(Container(), '/work/project/missing.jsonl')
+    # F6: recorded as inside the workspace, never read and never a failed export.
+    assert read(Container(), '/work/project/missing.jsonl') == ({'status': 'inside_workspace', 'bytes': 0}, None)
 
 
 def test_tilde_uses_account_home_even_with_a_different_environment_home(tmp_path, monkeypatch):

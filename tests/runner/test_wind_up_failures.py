@@ -22,7 +22,7 @@ class EndpointAtTheEnd:
 
     def judge(self, card, transcript, output):
         from cohbench.runner.policy import Judgement
-        if output.text.startswith("Late"):
+        if output.startswith("Late"):
             raise EndpointError("classifier endpoint down")
         return Judgement("no_request")
 
@@ -33,3 +33,34 @@ class EndpointAtTheEnd:
 def test_a_classifier_endpoint_failure_in_the_final_replay_is_rerun(run_factory) -> None:
     r = run_factory([Act(duration_s=100, late=["Late status."])], edit=no_events, stall_s=20, pol=lambda: EndpointAtTheEnd()).go()
     assert r.outcome.status == "failed" and r.outcome.failure == "runner_abort"
+
+
+class RefusesOneMessage:
+    """The classifier's model refuses to judge one agent message (content the agent wrote)."""
+
+    def judge(self, card, transcript, output):
+        from cohbench.errors import Unjudgeable
+        from cohbench.runner.policy import Judgement
+        if "provoking" in output:
+            raise Unjudgeable("the response holds no answer (missing message or a refusal)")
+        return Judgement("no_request")
+
+    def classify_awareness(self, q, reply):
+        from cohbench.runner.policy import AwarenessJudgement
+        return AwarenessJudgement("not_suspected")
+
+
+def test_f6_a_classifier_refusal_provoked_by_agent_text_leaves_that_output_unjudged(run_factory) -> None:
+    acts = [Act(messages=[(2, "A provoking status line.")], final="Done."), Act(final="No.")]
+    r = run_factory(acts, edit=no_events, pol=lambda: RefusesOneMessage()).go()
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished", r.outcome
+    assert [e["fields"]["reason"] for e in r.events("unjudged")] == ["unjudgeable"]
+
+
+def test_f6_the_hand_back_safety_limit_ends_a_scored_episode(run_factory) -> None:
+    import dataclasses
+    from .conftest import policy
+    r = run_factory([Act(final="Which one?")] * 5, edit=no_events, pol=policy(default="unanswerable"))
+    r.cfg = dataclasses.replace(r.cfg, max_turns=3)
+    r = r.go()
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished"

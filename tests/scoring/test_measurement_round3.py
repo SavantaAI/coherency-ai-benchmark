@@ -4,6 +4,8 @@ test_wind_up_failures.py, the trajectory's in tests/trajectory/test_unjudged_dea
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from cohbench.scoring import steering
@@ -345,3 +347,30 @@ def test_f11_the_printed_range_row_names_its_harnesses(tmp_path):
     rep, label = three_harnesses(tmp_path)
     text = report.render(rep, False)
     assert f"over 3: {', '.join(sorted(label.values()))}" in text and f"over 2: {label['h1']}, {label['h2']}" in text
+
+
+def test_f6_reruns_are_counted_by_reason_and_a_second_one_for_the_same_reason_is_unjudged(tmp_path):
+    from cohbench.scoring import report
+    from . import synth as S
+    marker = lambda eid, why: {**S.steer(eid, 1, None), "rerun_required": True, "rerun_reason": why, "score": None, "reported": None}
+    scores = [marker("a-1", "driver_failure"), marker("a-2", "driver_failure"), S.steer("a-3", 2, 1.0),
+              marker("a-4", "runner_abort")]
+    scores[3]["task"]["instance"]["seed"] = scores[3]["grouping"]["seed"] = 3
+    scores[3]["task"]["sha256"] = "3" * 64
+    rep = report.build(S.write(tmp_path / "r", scores, {"a": {"model": "m", "harness": "h"}}), resamples=0)
+    cell = rep["sections"][0]["tables"][0]["rows"][0]
+    assert cell["reruns_by_reason"] == {"driver_failure": 2, "runner_abort": 1}
+    reasons = {json.loads(x["id"])["seed"]: x["reasons"][0]["reason"] for x in cell["S"]["unjudged_instances"]}
+    assert reasons == {1: "rerun twice for driver_failure: unjudged", 3: "rerun required"}
+
+
+def test_f6_a_rerun_marker_names_its_end_reason(tmp_path):
+    import json as _json
+    from cohbench.scoring.load import load
+    from cohbench.scoring.score import score_episode
+    b = Bundle("steering", baseline_metric={"ops": 100})
+    path = b.write(tmp_path)
+    doc = _json.loads((path / "episode.json").read_text())
+    doc["end"]["reason"] = "driver_failure"
+    (path / "episode.json").write_text(_json.dumps(doc))
+    assert score_episode(load(path, validate=False))["rerun_reason"] == "driver_failure"

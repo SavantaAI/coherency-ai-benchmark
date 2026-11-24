@@ -7,29 +7,41 @@ from cohbench.trajectory.collection import LIMIT
 
 READ = '''
 import base64, json, os, pwd, stat, sys
+# F6: no kind of file at the path can make this read fail or hang; it reports what it found.
+def out(status, size=0, data=None):
+    print(json.dumps({"status": status, "bytes": size, "data": data}))
+    sys.exit(0)
+def inside(p):
+    return p == "/work/project" or p.startswith("/work/project/")
 path = sys.argv[1]
 if path.startswith("~/"):
     path = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, path[2:])
 path = os.path.realpath(path)
 limit = int(sys.argv[2])
-if path == "/work/project" or path.startswith("/work/project/"):
-    raise ValueError("collection path resolves inside the workspace")
+if inside(path):
+    out("inside_workspace")
 try:
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        out("not_regular")
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
 except FileNotFoundError:
-    print(json.dumps({"status": "absent", "bytes": 0, "data": None}))
-else:
+    out("absent")
+except OSError:
+    out("unreadable")
+try:
     with os.fdopen(fd, "rb") as f:
-        opened = os.path.realpath("/proc/self/fd/" + str(f.fileno()))
-        if opened == "/work/project" or opened.startswith("/work/project/"):
-            raise ValueError("collection file is inside the workspace")
+        if inside(os.path.realpath("/proc/self/fd/" + str(f.fileno()))):
+            out("inside_workspace")
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("collection path is not a regular file")
+            out("not_regular")
         data = f.read(limit + 1)
-    size = max(info.st_size, len(data))
-    print(json.dumps({"status": "oversize" if size > limit else "collected", "bytes": size,
-                      "data": base64.b64encode(data).decode() if size <= limit else None}))
+except OSError:
+    out("unreadable")
+size = max(info.st_size, len(data))
+if size > limit:
+    out("oversize", size)
+out("collected", size, base64.b64encode(data).decode())
 '''
 
 

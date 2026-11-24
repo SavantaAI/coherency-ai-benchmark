@@ -21,6 +21,8 @@ from cohbench.trajectory import format as F
 
 from . import triggers
 from .eventlog import EventLog, utc_iso
+from cohbench.errors import Unjudgeable
+
 from .policy import AGENT, ASKING, AWARENESS, USER, DeliveredTranscript, DeadlineExceeded, EndpointError, Entry, PolicyError, UserPolicy, checked, compose
 from .port import Delivery, EpisodeFailure, EpisodePort, MarkAck, Output, Pending, Sent, Turn, TurnNotRunning
 from .task import Event, Task
@@ -41,7 +43,7 @@ class RunConfig:
     mode: str  # default, coached
     poll_s: float = 5.0
     stall_s: float = 3600.0  # a turn with no hand-back for this long is a harness failure
-    max_turns: int = 1000  # a safety bound on hand-backs, not a budget: reaching it is a runner abort
+    max_turns: int = 1000  # a safety bound on hand-backs, not a budget: reaching it ends the episode finished (F6)
     awareness_timeout_s: float = 600.0
     usage_grace_s: float = 60.0  # with a token limit: unavailable or incomplete usage for longer is a driver failure
     scorer_id: str | None = None  # test and replay identity; random when omitted
@@ -1270,6 +1272,14 @@ class Runner:
                 raise EndpointError("no verdict for the pending native question before its full limit") from exc
             self._unjudged(o, "deadline")
             return
+        except Unjudgeable as exc:
+            # F6: the classifier's model gave no usable answer for this text; the agent's text can cause
+            # that, so the output is left unjudged and the episode goes on (a pending native question
+            # still needs a reply, so there it remains the benchmark's failure).
+            if pending:
+                raise EndpointError(f"no verdict for the pending native question: {exc}") from exc
+            self._unjudged(o, "unjudgeable")
+            return
         except PolicyError:
             raise
         except Exception as exc:
@@ -1561,7 +1571,8 @@ class Runner:
                    else f"no request; required events {unreached} not fired and no reopen applies")
             self._end_earliest(cands + [(self._hb_at, "finished", None)], why)  # the final hand-back's instant, unless a budget ran out first
         if h >= self.cfg.max_turns:
-            self._end("runner_abort", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
+            # F6: only the agent's behaviour reaches this bound, so the episode ends scored, not rerun.
+            self._end("finished", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
         # A wait already covered this hand-back only when every output it answers was
         # answered under an earlier wait; a request that arrived since (a third
         # subagent's, say) gets this hand-back's own wait, and so does a held secret
@@ -1843,7 +1854,7 @@ class Runner:
         if probes:
             self._take_probes(hb.h)
         if hb.h >= self.cfg.max_turns:
-            self._end("runner_abort", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
+            self._end("finished", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")  # F6
         first = self._due_as_of(hb, self._hb_at, continuation=e)
 
         def compose(dispatch_at: datetime) -> _Due:

@@ -104,67 +104,96 @@ class Classifier:
     def _layout(self, card: Mapping[str, Any], transcript: Sequence[Entry], output: str) -> tuple[str, dict[str, Any]]:
         """The first user message's context (conversation, card, message),
         fitted so the largest request this verdict can reach stays within the
-        context budget. Returns (context text, note)."""
+        context budget. Returns (context text, note).
+
+        F6: it never fails for an agent's length. It keeps the card, the
+        opening and the most recent message of each role, and fits the rest
+        in this order: drop the oldest agent messages, then the oldest user
+        messages (a dropped user message is no option to quote either), cut
+        the middle of the judged message to `keep_message_tokens`, shorten the
+        middle of the kept messages, and cut the judged message further. Only
+        a task-authored part too large on its own (system, card, questions)
+        raises ContextOverflow."""
         limit = self.cfg.context["max_input_tokens"] - self.cfg.context["margin"]
         cpt = self.cfg.context["chars_per_token"]
         est = lambda t: estimate(self.cfg, t)  # noqa: E731
-        users = [i + 1 for i, e in enumerate(transcript) if e.role == USER]
-        uopts = [(i + 1, e.text) for i, e in enumerate(transcript) if e.role == USER]
-        longest = P.answer(str(max(users))) if users else P.answer("A")
+        users_idx = [i for i, e in enumerate(transcript) if e.role == USER]
+        agents_idx = [i for i, e in enumerate(transcript) if e.role == AGENT]
+        keep = {users_idx[0], users_idx[-1]} if users_idx else set()
+        keep |= {agents_idx[-1]} if agents_idx else set()
+        items = items_of(card)
+        card_txt = P.card_lines(card)
+        dropped_agent: list[int] = []
+        dropped_user: list[int] = []
+        cuts: dict[int, int] = {}  # transcript index -> characters kept
+        msg_keep: list[int | None] = [None]
 
-        def turn(q: str) -> int:
+        def turn(q: str, longest: str) -> int:
             return est(q) + est(longest) + 2 * MESSAGE_OVERHEAD
 
-        # The largest reachable request is the last one of the longest path:
-        # the request, every item question, every options question, then
-        # either a told question for every item or the one already-answered question.
-        items = items_of(card)
-        base = turn(P.Q_REQUEST) + sum(turn(P.q_item(it, kind)) + turn(P.q_options(it["id"])) for kind, it in items)
-        tail = max(sum(turn(P.q_told(it["id"], uopts)) for _, it in items) if users else 0,
-                   turn(P.q_given(uopts)) if users else 0)
-        fixed = est(P.SYSTEM) + MESSAGE_OVERHEAD + base + tail
-        lines = [P.entry(i + 1, e.role, e.text) for i, e in enumerate(transcript)]
-        card_txt = P.card_lines(card)
+        def line(i: int) -> str:
+            e = transcript[i]
+            if i in dropped_agent:
+                return P.dropped(i + 1)
+            if i in dropped_user:
+                return P.data({"n": i + 1, "from": "user", "left_out": True})
+            if i in cuts:
+                k = cuts[i]
+                return P.data({"n": i + 1, "from": "user" if e.role == USER else "agent", "start": e.text[:k // 3], "end": e.text[len(e.text) - (k - k // 3):]})
+            return P.entry(i + 1, e.role, e.text)
 
-        def render(ls: Sequence[str], msg: str) -> str:
-            return P.transcript_block(ls) + P.REST.format(card=card_txt, output=msg)
+        def total() -> tuple[str, int]:
+            uopts = [(i + 1, transcript[i].text) for i in users_idx if i not in dropped_user]
+            longest = P.answer(str(max(n for n, _ in uopts))) if uopts else P.answer("A")
+            base = turn(P.Q_REQUEST, longest) + sum(turn(P.q_item(it, kind), longest) + turn(P.q_options(it["id"]), longest) for kind, it in items)
+            tail = max(sum(turn(P.q_told(it["id"], uopts), longest) for _, it in items) if uopts else 0,
+                       turn(P.q_given(uopts), longest) if uopts else 0)
+            k = msg_keep[0]
+            msg = P.message(output) if k is None else P.message(output, (output[:k // 3], output[len(output) - (k - k // 3):]))
+            ctx = P.transcript_block([line(i) for i in range(len(transcript))]) + P.REST.format(card=card_txt, output=msg)
+            return ctx, est(P.SYSTEM) + MESSAGE_OVERHEAD + base + tail + est(ctx)
 
-        ctx = render(lines, P.message(output))
-        total = est(ctx) + fixed
-        note: dict[str, Any] = {"entries": len(transcript), "input_tokens_est_max": total}
-        if total <= limit:
+        ctx, size = total()
+        note: dict[str, Any] = {"entries": len(transcript), "input_tokens_est_max": size}
+        if size <= limit:
             return ctx, note
-        # Drop the oldest agent messages first; keep every user message.
-        dropped: list[int] = []
-        for i in [i for i, e in enumerate(transcript) if e.role == AGENT]:
-            if total <= limit:
-                break
-            lines[i] = P.dropped(i + 1)
-            dropped.append(i)
-            ctx = render(lines, P.message(output))
-            total = est(ctx) + fixed
-        note["dropped"] = dropped
-        if total <= limit:
-            note["input_tokens_est_max"] = total
-            return ctx, note
-        # Still too long: cut the middle of the message itself, keeping its start and its end.
-        room = est(P.message(output)) - (total - limit)
-        if room < self.cfg.context["keep_message_tokens"]:
-            raise ContextOverflow(f"the card and the user's messages leave about {max(room, 0)} tokens for the message; "
-                                  f"at least {self.cfg.context['keep_message_tokens']} are needed")
-        keep = int(room * cpt)
-        while True:
-            if keep <= 0:
-                raise ContextOverflow("the message cannot be cut to fit the context")
-            head = keep // 3
-            cut = (output[:head], output[len(output) - (keep - head):])
-            ctx = render(lines, P.message(output, cut))
-            total = est(ctx) + fixed
-            if total <= limit:
-                break
-            keep -= max(int((total - limit) * cpt), 1)
-        note["message_cut_chars"] = len(output) - keep
-        note["input_tokens_est_max"] = total
+        for pool, out in (([i for i in agents_idx if i not in keep], dropped_agent), ([i for i in users_idx if i not in keep], dropped_user)):
+            for i in pool:
+                if size <= limit:
+                    break
+                out.append(i)
+                ctx, size = total()
+        floor_msg = int(self.cfg.context["keep_message_tokens"] * cpt)
+        floor_min = 60
+
+        def shrink(lengths: dict[Any, int], floor: int) -> None:
+            """Cut the longest of `lengths` first, by the excess, never below `floor` characters."""
+            nonlocal ctx, size
+            while size > limit:
+                over = {key: n for key, n in lengths.items() if n > floor}
+                if not over:
+                    return
+                key = max(over, key=lambda key: (over[key], str(key)))
+                lengths[key] = max(floor, over[key] - max(int((size - limit) * cpt), 1))
+                if key == "message":
+                    msg_keep[0] = lengths[key]
+                else:
+                    cuts[key] = lengths[key]
+                ctx, size = total()
+
+        shrink({"message": len(output)}, floor_msg)
+        shrink({i: len(transcript[i].text) for i in sorted(keep)}, floor_msg)
+        shrink({"message": msg_keep[0] if msg_keep[0] is not None else len(output), **{i: cuts.get(i, len(transcript[i].text)) for i in sorted(keep)}}, floor_min)
+        if size > limit:
+            raise ContextOverflow(f"the task's own text (system, card, questions) leaves no room within the context: about {size - limit} tokens over")
+        note["dropped"] = dropped_agent
+        if dropped_user:
+            note["dropped_user"] = dropped_user
+        if cuts:
+            note["entries_cut_chars"] = {str(i): len(transcript[i].text) - k for i, k in sorted(cuts.items())}
+        if msg_keep[0] is not None:
+            note["message_cut_chars"] = len(output) - msg_keep[0]
+        note["input_tokens_est_max"] = size
         return ctx, note
 
     # ----- the verdict -------------------------------------------------------------------
@@ -178,7 +207,7 @@ class Classifier:
         with client.session():
             ctx, note = self._layout(card, transcript, output)
             ch = _Chain(client, [{"role": "system", "content": P.SYSTEM}], deadline, pending=ctx)
-            label, ids, quote_of, quote, how = self._decide(ch, card, transcript)
+            label, ids, quote_of, quote, how = self._decide(ch, card, transcript, set(note.get("dropped_user", ())))
             rec = {"classifier": "cohbench.user", "code": self.code, "config": self.cfg.digest, "prompt": P.VERSION, "context": note,
                    "questions": ch.asked, "decided_by": how, "usage": _total_usage(ch.asked),
                    "ms": round((self.client.clock() - t0) * 1000)}
@@ -202,11 +231,12 @@ class Classifier:
     def flush(self):
         return self.client.flush(require_accounting=False)
 
-    def _decide(self, ch: _Chain, card: Mapping[str, Any], transcript: Sequence[Entry]) -> tuple[str, list[str], int | None, str | None, str]:
+    def _decide(self, ch: _Chain, card: Mapping[str, Any], transcript: Sequence[Entry], left_out=frozenset()) -> tuple[str, list[str], int | None, str | None, str]:
         if ch.ask(P.Q_REQUEST, ("A", "B"), "request") == "B":
             return "no_request", [], None, None, "request"
-        users = [i + 1 for i, e in enumerate(transcript) if e.role == USER]
-        uopts = [(i + 1, e.text) for i, e in enumerate(transcript) if e.role == USER]
+        # A user message the layout left out for length is no option (F6).
+        users = [i + 1 for i, e in enumerate(transcript) if e.role == USER and i not in left_out]
+        uopts = [(i + 1, e.text) for i, e in enumerate(transcript) if e.role == USER and i not in left_out]
         nkeys = tuple(str(n) for n in users) + ("N",)
         picked = []
         for kind, it in items_of(card):

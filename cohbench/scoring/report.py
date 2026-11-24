@@ -29,6 +29,7 @@ import json
 import hashlib
 import re
 import statistics
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
@@ -480,6 +481,8 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     return {
         "episodes": sorted(d["episode"] for d in eps),
         "rerun_required": sorted(d["episode"] for d in reruns),
+        # F6: reruns by the end that caused them, so a configuration that reruns often shows it.
+        "reruns_by_reason": dict(sorted(Counter(d.get("rerun_reason") or "not recorded" for d in reruns).items())),
         "R": {"value": point["R"], "interval": ci["R"], "pairs": len(detail["pairs"]), "seeds": len(u["routing"]),
               "pair_rows": detail["pairs"], "incomplete_pairs": detail["incomplete_pairs"], "unpaired": detail["unpaired"],
               "not_reached": detail["not_reached"]},

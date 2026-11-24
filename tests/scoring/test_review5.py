@@ -175,7 +175,7 @@ def log_episode(tmp_path, *, status="collected", records=None, shell=True, shell
         for name, collection_name in bindings.items():
             data = ("".join(json.dumps(line) + "\n" for attempt_name, line in lines if attempt_name == name)).encode()
             digest = hashlib.sha256(data).hexdigest() if status == "collected" else None
-            doc["collected"][collection_name] = {"status": status, "bytes": len(data) if status == "collected" else 0 if status == "absent" else 1024 * 1024 + 1, "sha256": digest}
+            doc["collected"][collection_name] = {"status": status, "bytes": len(data) if status == "collected" else 1024 * 1024 + 1 if status == "oversize" else 0, "sha256": digest}
             if digest:
                 blob = path / "blobs" / digest[:2] / digest
                 blob.parent.mkdir(exist_ok=True)
@@ -195,14 +195,15 @@ def test_logged_profiles_count_loops_despite_one_shell_interval_and_tree_changes
     assert result["l"]["observations"] == {"shell": 3, "log": 3, "log_state_unknown": 0}
 
 
-@pytest.mark.parametrize("status, expected", [("absent", 1), ("oversize", None)])
+# F6: a log that could not be read whole leaves l undefined with its reason; the episode is never a rerun.
+@pytest.mark.parametrize("status, expected", [("absent", 1), ("oversize", None), ("unreadable", None), ("not_regular", None), ("inside_workspace", None)])
 def test_log_collection_status_controls_loop_part(tmp_path, status, expected):
     result = steering.score(log_episode(tmp_path, status=status, shell_mode="split"))
     assert result["l"]["value"] == expected
     assert result["l"]["loop_attempts"] == [] and result["l"]["unplaced_attempts"] == 0
     assert ("l" in result["parts_defined"]) is (expected is not None)
     if expected is None:
-        assert "oversize" in result["l"]["why"]
+        assert status in result["l"]["why"]
 
 
 @pytest.mark.parametrize("different", ["state", "result", "name", "unfinished_prior"])

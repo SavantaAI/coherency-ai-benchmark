@@ -295,7 +295,7 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
     if ep.family == "routing" and g.get("horizon") in ("h80", "80"):
         head["conflict_vs_reset"] = None if end in UNUSABLE_ENDS else conflict_vs_reset(ep)
     if end in UNUSABLE_ENDS:
-        return {**head, "rerun_required": True, "reason": f"rerun required: the episode ended by {end}, outside the agent (D-034)",
+        return {**head, "rerun_required": True, "rerun_reason": end, "reason": f"rerun required: the episode ended by {end}, outside the agent (D-034)",
                 "score": None, "control": None, "reported": None, "probes": [], "reader": None}
     head["handoff"] = handoff_diagnostic(ep)
     no_reset = reset_reason(ep)

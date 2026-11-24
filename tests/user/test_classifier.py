@@ -333,16 +333,19 @@ def test_overflow_cuts_the_middle_of_the_message_last(fake):
     full = judge(fake, sized(fake, 10**7), transcript=tr, output=out).record["context"]["input_tokens_est_max"]
     fake.requests.clear()
     j = judge(fake, sized(fake, full - 8000), transcript=tr, output=out)
-    assert j.record["context"]["dropped"] == [1] and j.record["context"]["message_cut_chars"] > 0
+    # F6: the only agent message is the most recent one, so it stays; the judged message is cut.
+    assert j.record["context"]["dropped"] == [] and j.record["context"]["message_cut_chars"] > 0
     p = fake.requests[-1]["messages"][1]["content"]
     m = sent_message(p)
     assert m["start"].startswith("START") and m["end"].endswith("END") and "text" not in m
 
 
-def test_overflow_that_cannot_fit_raises(fake):
-    tr = (Entry("user", "u" * 50000),)
-    with pytest.raises(ContextOverflow):
-        judge(fake, sized(fake, 20000), transcript=tr)
+def test_overflow_raises_only_when_the_task_text_alone_cannot_fit(fake):
+    # F6: an agent's or a user's length is always fitted; only a task-authored part too large on its own raises.
+    card = copy.deepcopy(CARD)
+    card["facts"][0]["text"] = "c" * 50000
+    with pytest.raises(ContextOverflow, match="task's own text"):
+        judge(fake, sized(fake, 20000), card=card)
     assert fake.requests == []
 
 

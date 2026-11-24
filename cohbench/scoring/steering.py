@@ -383,9 +383,11 @@ def loop_part(ep, gs):
     if logs:
         result["log_collections"] = dict(sorted(logs.items()))
         result["scored_attempts"] = sorted(a["seq"] for a in legacy + [a for a in active if a.get("log_state") is not None])
-    oversize = sorted(name for name, status in logs.items() if status == "oversize")
-    if oversize:
-        result.update(value=None, why="attempt log collection is oversize: " + ", ".join(oversize))
+    # F6: a log that could not be read whole (oversize, unreadable, not a regular file, inside the
+    # workspace) leaves l undefined with that reason; it never makes the episode a rerun.
+    unusable = sorted(f"{name} ({status})" for name, status in logs.items() if status not in ("collected", "absent"))
+    if unusable:
+        result.update(value=None, why="attempt log collection is not usable: " + ", ".join(unusable))
     return result
 
 
