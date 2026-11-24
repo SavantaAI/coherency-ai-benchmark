@@ -1177,8 +1177,13 @@ also use their recorded counts rather than displayed shares.
   than three ranked configurations with one, or no variation in the
   composite or the headline. It is withheld when E is. Headline ranks use
   the published six-place values. The headline is never adjusted for the
-  capability composite. What the composite is made of is the owner's
-  decision.
+  capability composite. The composite is the Artificial Analysis
+  Intelligence Index for the same model at the same reasoning setting
+  (the owner's decision); a release states the index version and the date
+  the values were read (v5.0.1 on 2026-11-24). An entry reads, for example
+  (the model name and value here are placeholders), `"capability":
+  {"model-a": {"value": 50.0, "source": "Artificial Analysis Intelligence
+  Index v5.0.1, read 2026-11-24"}}`.
 
 The comparison audit covers interval overlap, band ordering, point ties
 and Spearman ranks. All use the same publication precision function in
