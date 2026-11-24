@@ -150,7 +150,7 @@ class DriverEpisode:
             if getattr(exc, "handoff_done", False) and "handoff" not in done:
                 done.append("handoff")
             return EpisodeFailure(str(exc), fatal=getattr(exc, "fatal", True) is not False, unsent=bool(getattr(exc, "unsent", False)),
-                                  done=done, not_sent=list(getattr(exc, "not_sent", None) or []))
+                                  done=done, not_sent=list(getattr(exc, "not_sent", None) or []), reason=getattr(exc, "end_reason", None))
         from cohbench.env.docker import DockerError
 
         if isinstance(exc, DockerError):  # the environment failed under the driver: a driver failure, not a runner abort

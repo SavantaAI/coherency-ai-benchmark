@@ -103,6 +103,10 @@ class Route:
     # (method, path) -> the only query parameter names forwarded; such a
     # request also goes upstream with no body (A-S6).
     query_keys: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    # Server-side tools a request on this route may declare (round neon,
+    # M4): a provider-run search or fetch is network access by another
+    # door. Empty for every shipped route.
+    server_tools: frozenset[str] = frozenset()
 
     @property
     def enabled(self) -> bool:
@@ -484,6 +488,9 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         if method not in METHODS - {"*"} or not valid_path(qpath) or not isinstance(names, list) or not all(isinstance(n, str) and TOKEN_RE.match(n) for n in names):
             raise ConfigError(f"route {index}: query_keys needs \"METHOD /path\" and a list of parameter names")
         query_keys[(method, qpath)] = list(names)
+    raw_tools = raw.get("server_tools", [])
+    if not isinstance(raw_tools, list) or not all(isinstance(t, str) and t for t in raw_tools):
+        raise ConfigError(f"route {index}: server_tools must be a list of tool type names")
     name = raw.get("name") or prefix.strip("/")
     if not isinstance(name, str) or not re.match(r"^[a-z0-9_]+$", name):
         raise ConfigError(f"route {index}: name must be lower-case letters, digits or _")
@@ -502,6 +509,7 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         blocked_hosts={h.lower(): why for h, why in blocked.items()},
         projections=projections,
         query_keys=query_keys,
+        server_tools=frozenset(raw_tools),
     )
 
 

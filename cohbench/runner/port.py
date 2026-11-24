@@ -38,9 +38,10 @@ class EpisodeFailure(RuntimeError):
     one, from any call, probes included, ends the episode as driver_failure."""
 
     def __init__(self, message: str = "", *, fatal: bool = True, unsent: bool = False, done: list[str] | None = None,
-                 not_sent: list[str] | None = None):
+                 not_sent: list[str] | None = None, reason: str | None = None):
         super().__init__(message)
         self.fatal = fatal
+        self.reason = reason  # an end reason of its own (`subscription_limit`), else driver_failure
         self.unsent = unsent  # nothing (of `not_sent`) reached T3
         self.done = list(done or [])  # what did happen (a reset's handoff, a secret's decline)
         self.not_sent = list(not_sent or [])  # what did not reach T3 (the continuation, the refusal's words)

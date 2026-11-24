@@ -29,6 +29,26 @@ from pathlib import Path
 
 RENEW_HINT = "run `codex` once on the host to renew the ChatGPT login, then start the episode again"
 
+# A subscription's own refusal of use: the account's usage is exhausted or
+# does not include what was asked (the ChatGPT backend's 429 error types).
+# The benchmark's failure, not the agent's (round neon, M3).
+USAGE_LIMIT_TYPES = frozenset({"usage_limit_reached", "usage_not_included"})
+LIMIT_HINT = "the subscription's usage is exhausted or does not include this; wait until it resets, then rerun the episode"
+
+
+def account_problem(status: int, body: bytes) -> str | None:
+    """The usage-limit type a subscription route's answer names, or None."""
+    if status != 429:
+        return None
+    try:
+        err = json.loads(body).get("error") or {}
+    except (ValueError, AttributeError):
+        return None
+    for v in (err.get("type"), err.get("code")) if isinstance(err, dict) else ():
+        if v in USAGE_LIMIT_TYPES:
+            return v
+    return None
+
 
 @dataclass(frozen=True)
 class ChatGPTAuth:

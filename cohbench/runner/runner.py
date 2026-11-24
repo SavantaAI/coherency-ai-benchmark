@@ -492,7 +492,7 @@ class Runner:
         except PolicyError as exc:
             self._finish("runner_abort", f"user policy: {exc}", judge=False)
         except EpisodeFailure as exc:
-            self._finish("driver_failure", f"driver: {exc}")
+            self._finish(exc.reason or "driver_failure", f"driver: {exc}")
         except Exception as exc:  # noqa: BLE001 - a runner bug still ends the episode with a record
             self.log.write("error", where="loop", error=repr(exc), traceback=traceback.format_exc())
             self._finish("runner_abort", f"runner: {exc!r}", judge=False)

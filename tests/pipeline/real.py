@@ -60,12 +60,27 @@ def episode_id(task_digest: str, script: dict, policy: dict) -> str:
     return "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def stopped_by_limit(results):
+    """The earlier episode on this route that ended because the
+    subscription's usage was exhausted, if any: nothing more is launched
+    after it (round neon, M3)."""
+    return next((r for r in results if r.get("end_reason") == "subscription_limit"), None)
+
+
 def run_live(suite, reference, output, harness="pi"):
     suite, reference, output = (Path(path).resolve() for path in (suite, reference, output))
     references = check_reference(reference)
     output.mkdir(parents=True, exist_ok=False)
     results = []
     for name, agent in INSTANCES:
+        limited = stopped_by_limit(results)
+        if limited is not None:
+            # The account's usage is exhausted: every later episode on the
+            # route would hit the same wall (round neon, M3).
+            print(f"Stopped before {name}: {limited['instance']} ended with subscription_limit ({limited.get('failure') or limited.get('detail')})", flush=True)
+            results.append({"instance": name, "agent": agent, "harness": harness, "status": "not_started", "end_reason": None,
+                            "detail": "not launched after a subscription_limit end on this route"})
+            continue
         instance = suite / name
         script = instance / "scripted" / f"{agent}-run.json"
         policy = instance / "scripted" / f"{agent}-policy.json"

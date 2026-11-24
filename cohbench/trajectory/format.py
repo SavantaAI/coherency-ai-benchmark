@@ -133,7 +133,7 @@ CLIP_EDGES = ("none", "head", "tail", "middle", "both")  # "both": head and tail
 WAIT_CAUSES = ("verdict_reply", "fixed_message", "reopen", "reset", "refusal")
 PLANTED_PHASES = ("fired", "reached", "not_reached")
 BUDGETS = ("time", "tokens", "user_wait")
-EPISODE_END_REASONS = ("finished", "budget_cutoff", "harness_failure", "driver_failure", "runner_abort", "unmodelled_run")
+EPISODE_END_REASONS = ("finished", "budget_cutoff", "harness_failure", "driver_failure", "runner_abort", "unmodelled_run", "subscription_limit")
 
 # ---------------------------------------------------------------------------
 # Field types

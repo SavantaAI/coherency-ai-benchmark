@@ -149,3 +149,20 @@ def test_on_a_subscription_route_usage_is_the_gateways_one_total():
     ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
     ep._usage_interrupts, ep._usage_snapshot = [WINDOW], None
     assert ep.usage() is final["summary"] and ep.usage()["usage_status"] == "complete"
+
+
+def test_an_episode_with_server_side_tool_use_is_not_usable():
+    """Round neon, M4(c), every route: the gateway's total says a tool ran
+    on the provider's side; the export refuses the episode."""
+    import inspect
+
+    from cohbench.driver import export as export_mod
+    from gateway.summary import calls
+
+    used = {"id": "r1", "time": "2026-11-22T12:00:30Z", "route": "anthropic", "method": "POST", "upstream_path": "/v1/messages", "status": 200,
+            "inference": "anthropic_messages", "upstream_sent": True, "relay_complete": True, "duration_ms": 900.0, "server_tool_use": True,
+            "usage": {"input_tokens": 3, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}, "usage_status": "complete"}
+    total = calls([used])["summary"]
+    assert total["server_tool_use"] is True and "server-side tool use" in export_mod.server_tool_problem(total)
+    assert export_mod.server_tool_problem(calls([{**used, "server_tool_use": False}])["summary"]) is None
+    assert 'raise ExportFailed("server_tools", [problem])' in inspect.getsource(export_mod)

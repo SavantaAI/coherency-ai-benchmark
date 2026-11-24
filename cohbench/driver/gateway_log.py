@@ -54,6 +54,13 @@ def message(spent: list[dict[str, Any]]) -> str:
     return f"the model API rejected the subscription login, or it has expired ({spent[0].get('credential_problem')}); {RENEW_HINT}"
 
 
+def limit_message(limited: list[dict[str, Any]]) -> str:
+    """The one message for a subscription's usage limit (round neon, M3)."""
+    from gateway.credentials import LIMIT_HINT
+
+    return f"the model API refused the subscription's use ({limited[0].get('account_problem')}); {LIMIT_HINT}"
+
+
 def read(container: str, keys: Iterable[Any], *, dest: Path | None = None, attempts: int = ATTEMPTS, attempt_s: float = ATTEMPT_S,
          sleep: Callable[[float], None] = time.sleep, log: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Every record of the gateway's request log. With `dest`, the copied log

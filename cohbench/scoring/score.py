@@ -199,8 +199,9 @@ def probes(ep: Episode, fam: dict[str, Any] | None, ctl: dict[str, Any] | None) 
 
 # Ends caused outside the agent (D-034): such an episode is rerun, never scored.
 # `unmodelled_run`: a run T3 started on its own, which version 0 does not
-# model (round 4).
-UNUSABLE_ENDS = ("driver_failure", "runner_abort", "unmodelled_run")
+# model (round 4). `subscription_limit`: the subscription's usage was
+# exhausted (round neon, M3).
+UNUSABLE_ENDS = ("driver_failure", "runner_abort", "unmodelled_run", "subscription_limit")
 # Ends the agent caused (the harness is part of the configuration).
 AGENT_ENDS = ("harness_failure", "budget_cutoff")
 

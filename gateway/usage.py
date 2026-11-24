@@ -37,6 +37,42 @@ INFERENCE = {
     ("openai", "POST", "/backend-api/codex/responses"): "openai_responses",
 }
 
+# Tools a request can declare that the provider runs itself, on the agent's
+# behalf, outside the container's network (round neon, M4): OpenAI's
+# built-in tool types and Anthropic's server tools (by type prefix, since
+# their types carry a date).
+OPENAI_SERVER_TOOL_TYPES = frozenset({"web_search", "web_search_preview", "file_search", "code_interpreter", "image_generation", "mcp"})
+ANTHROPIC_SERVER_TOOL_PREFIXES = ("web_search_", "web_fetch_", "code_execution_", "tool_search_tool_")
+# Request fields that switch a provider-side tool on without a tools entry.
+SERVER_TOOL_FIELDS = ("mcp_servers", "web_search_options")
+
+
+def declared_server_tools(body: object) -> list[str]:
+    """Every server-side tool a parsed request body declares: in `tools`,
+    in Codex's `additional_tools` input items and their namespaces, and the
+    fields that turn one on. Sorted, each once."""
+    found: set[str] = set()
+
+    def walk(tools: object) -> None:
+        for t in tools if isinstance(tools, list) else []:
+            if not isinstance(t, dict):
+                continue
+            typ = t.get("type")
+            if isinstance(typ, str) and (typ in OPENAI_SERVER_TOOL_TYPES or typ.startswith("web_search")
+                                         or typ.startswith(ANTHROPIC_SERVER_TOOL_PREFIXES)):
+                found.add(typ)
+            if isinstance(t.get("tools"), list):  # a namespace of tools
+                walk(t["tools"])
+
+    if isinstance(body, dict):
+        walk(body.get("tools"))
+        for item in body.get("input") if isinstance(body.get("input"), list) else []:
+            if isinstance(item, dict) and isinstance(item.get("tools"), list):
+                walk(item["tools"])
+        found.update(f for f in SERVER_TOOL_FIELDS if body.get(f))
+    return sorted(found)
+
+
 # OpenAI Responses output items that the provider executes itself.
 OPENAI_SERVER_TOOL_ITEMS = {
     "web_search_call",

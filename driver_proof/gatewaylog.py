@@ -27,8 +27,9 @@ REFUSAL_TYPES = {"billing_error", "authentication_error", "permission_error"}
 CREDIT_MESSAGE = "credit balance is too low"
 
 
-# A subscription's own refusals: the ChatGPT backend's usage-limit error.
-USAGE_LIMIT_TYPES = {"usage_limit_reached", "usage_not_included"}
+# A subscription's own refusals: the ChatGPT backend's usage-limit error (one
+# definition, gateway/credentials.py).
+from gateway.credentials import USAGE_LIMIT_TYPES  # noqa: E402
 # The gateway's explicit record on a subscription route (gateway/README.md).
 CREDENTIAL_PROBLEMS = {"expired", "rejected", "refresh_attempted"}
 

@@ -1206,6 +1206,20 @@ class GatewayHandler(BaseHTTPRequestHandler):
             model, req_stream = None, None
         else:
             model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
+        if body and inference_kind(route.usage_format, self.command, rest) is not None:
+            # A tool the provider runs itself is network access by another
+            # door: refused unless the route allows it (round neon, M4).
+            from .usage import declared_server_tools
+
+            parsed = _whole_json(body, self.headers.get_all("Content-Encoding"))
+            if parsed is _UNREADABLE:
+                narrowing["server_tools_unchecked"] = True
+            else:
+                refused = [t for t in declared_server_tools(parsed) if t not in route.server_tools]
+                if refused:
+                    self.close_connection = True
+                    self._refuse(403, "server_tool_refused", {"request_bytes": len(body), "server_tools": refused})
+                    return
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1574,6 +1588,14 @@ class Relay:
             raise Refuse(504, "upstream_timeout") from None
         data = bytes(body)
         del body
+        if self.route.credential_kind != "api_key":
+            # The account's own limit, recorded on the request as a credential
+            # problem is, whatever the client is sent (round neon, M3).
+            from .credentials import account_problem
+
+            problem = account_problem(resp.status, data)
+            if problem is not None:
+                self.record["account_problem"] = problem
         projection = getattr(self, "projection", None)
         if projection is not None and not 200 <= resp.status < 300:
             # Whatever the upstream said, the client gets a generic body of
@@ -1899,6 +1921,31 @@ def _scan_prefix(body: bytes, encodings: list[str] | None) -> bytes:
     except DecodeError:
         return b""
     return bytes(out[:SCAN_LIMIT])
+
+
+_UNREADABLE = object()
+
+
+def _whole_json(body: bytes, encodings: list[str] | None) -> object:
+    """The whole request body as parsed JSON (decoded when it came in one
+    coding the gateway can undo), None when it is not JSON, `_UNREADABLE`
+    when its coding cannot be undone here (zstd before Python 3.14)."""
+    coding = ", ".join(encodings or []).strip(OWS).lower()
+    data = body
+    if coding not in ("", "identity"):
+        from .usage import DecodeError, Decoder
+
+        decoder = Decoder(coding)
+        if not decoder.supported or "," in coding:
+            return _UNREADABLE
+        try:
+            data = b"".join([*decoder.feed(body), *decoder.finish()])
+        except DecodeError:
+            return _UNREADABLE
+    try:
+        return json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        return None
 
 
 def _request_model(body: bytes, content_type: str) -> tuple[str | None, bool | None]:

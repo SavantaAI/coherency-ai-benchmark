@@ -76,9 +76,20 @@ class DriverFailure(EpisodeError):
     failed before anything was sent): nothing changed, and the call may be
     retried."""
 
+    end_reason: str | None = None  # an end reason of its own, for a failure that has one
+
     def __init__(self, message: str, *, fatal: bool = True):
         super().__init__(message)
         self.fatal = fatal
+
+
+class SubscriptionLimit(DriverFailure):
+    """The subscription's usage is exhausted or does not include what was
+    asked (the gateway's `account_problem`): the benchmark's failure, not the
+    agent's. The episode is rerun with end reason `subscription_limit`
+    (round neon, M3)."""
+
+    end_reason = "subscription_limit"
 
 
 class MainRunEnded(EpisodeError):
@@ -1959,6 +1970,10 @@ class Episode:
         spent = [r for r in new if gateway_log.refused(r)]
         if spent:
             raise self._fail(gateway_log.message(spent))
+        limited = [r for r in new if r.get("account_problem")]
+        if limited:
+            self.failure = gateway_log.limit_message(limited)
+            raise SubscriptionLimit(self.failure)
 
     def _check_stopped_credential(self, container: str) -> str | None:
         """The last check of a gateway, on its log after it has stopped (with
@@ -1972,7 +1987,10 @@ class Episode:
         except gateway_log.LogUnread as exc:
             return str(exc)
         spent = [r for r in records if gateway_log.refused(r)]
-        return gateway_log.message(spent) if spent else None
+        if spent:
+            return gateway_log.message(spent)
+        limited = [r for r in records if r.get("account_problem")]
+        return gateway_log.limit_message(limited) if limited else None
 
     def _refusal(self, tree: dict[str, Any], proj: dict[str, Any], run: dict[str, Any], at: float) -> dict[str, Any]:
         """Refusal evidence from the gateway log, copied out of the gateway

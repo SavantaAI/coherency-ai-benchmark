@@ -58,14 +58,23 @@ SHUTDOWN_MARK = "export"
 
 class ExportFailed(RuntimeError):
     """The export is unusable. `stage` is where it failed (quiesce, capture,
-    artifacts, credential, watcher, trajectory, bundle, blindness) and
-    `reasons` lists why."""
+    artifacts, credential, server_tools, watcher, trajectory, bundle,
+    blindness) and `reasons` lists why."""
 
     def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
         super().__init__(f"export unusable ({stage}): " + "; ".join(reasons[:10]))
         self.stage = stage
         self.reasons = reasons
         self.report = report or {}
+
+
+def server_tool_problem(usage: dict[str, Any]) -> str | None:
+    """An episode whose gateway log shows a tool the provider ran itself (a
+    web search, a fetch, code run on its side) is not usable, on every
+    route: the agent reached the network by another door (round neon, M4)."""
+    if usage.get("server_tool_use"):
+        return "the gateway's log shows server-side tool use: the provider ran a tool for the agent outside its network"
+    return None
 
 
 def _one_file(tar_bytes: bytes) -> bytes:
@@ -404,6 +413,9 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
             env.final_calls = exported_calls(stage / "gateway")
             env.final_usage = env.final_calls["summary"]
             manifest["gateway_usage"] = env.final_usage
+            problem = server_tool_problem(env.final_usage)
+            if problem is not None:
+                raise ExportFailed("server_tools", [problem])
         # The last credential check, on the stopped main gateway's log, read
         # by the one function for it (round 4, A-6).
         problem = ep._check_stopped_credential(env.site.gateway.name)

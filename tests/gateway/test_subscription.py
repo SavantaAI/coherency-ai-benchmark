@@ -779,3 +779,50 @@ def test_round_4_gateway_minors(chatgpt_factory, upstream):
     resp, data = gw.request("GET", "/chatgpt/backend-api/wham/accounts/check", headers=CLIENT)
     assert resp.status == 304 and data == b"" and resp.getheader("ETag") == '"e1"' and resp.getheader("Content-Type") is None
     assert "projected" not in gw.log_lines(2)[-1]
+
+
+def test_a_subscription_s_usage_limit_is_recorded_on_the_request(chatgpt_factory, upstream):
+    """Round neon, M3: the account's own limit (429 usage_limit_reached or
+    usage_not_included) is recorded explicitly, as a credential problem
+    is; an API key route records nothing of the kind."""
+    gw, _ = chatgpt_factory()
+    upstream.behavior = lambda h, s: h.reply(429, json.dumps({"error": {"type": "usage_limit_reached", "message": "You have hit your usage limit."}}).encode())
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
+    assert resp.status == 429 and gw.log_lines(1)[-1]["account_problem"] == "usage_limit_reached"
+    upstream.behavior = lambda h, s: h.reply(429, json.dumps({"error": {"type": "rate_limit_exceeded"}}).encode())
+    gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1"}', headers=CLIENT)
+    assert "account_problem" not in gw.log_lines(2)[-1]
+
+
+@pytest.mark.parametrize("body, refused", [
+    ({"model": "m1", "tools": [{"type": "web_search"}], "input": []}, ["web_search"]),
+    ({"model": "m1", "tools": [], "input": [{"type": "additional_tools", "tools": [{"type": "namespace", "name": "f", "tools": [{"type": "web_search_preview"}]}]}]},
+     ["web_search_preview"]),
+    ({"model": "m1", "tools": [{"type": "function", "name": "exec"}], "input": []}, None),
+])
+def test_a_request_declaring_a_server_side_tool_is_refused(chatgpt_factory, upstream, body, refused):
+    """Round neon, M4: a search the provider runs on the agent's behalf is
+    network access by another door. A request on an inference path that
+    declares one the route does not allow (none, for every shipped route)
+    is refused with an explicit record; ordinary function tools pass."""
+    gw, _ = chatgpt_factory()
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=json.dumps(body).encode(), headers=CLIENT)
+    line = gw.log_lines(1)[-1]
+    if refused is None:
+        assert resp.status == 200 and "server_tools" not in line
+    else:
+        assert resp.status == 403 and line["gateway_error"] == "server_tool_refused" and line["server_tools"] == refused
+        assert not upstream.seen or json.loads(upstream.seen[-1].body or b"{}") != body
+
+
+def test_anthropic_server_tools_are_refused_on_the_api_key_route_too(gateway, upstream):
+    """Round neon, M4, every harness: Anthropic's server tools (web search,
+    web fetch, code execution) and `mcp_servers` are the same door."""
+    for body, want in (({"model": "claude-x", "tools": [{"type": "web_search_20250305", "name": "web_search"}], "messages": []}, ["web_search_20250305"]),
+                       ({"model": "claude-x", "mcp_servers": [{"type": "url", "url": "https://x.invalid"}], "messages": []}, ["mcp_servers"])):
+        resp, _ = gateway.request("POST", "/anthropic/v1/messages", body=json.dumps(body).encode())
+        line = gateway.log_lines(1)[-1]
+        assert resp.status == 403 and line["server_tools"] == want
+    from gateway.usage import declared_server_tools
+
+    assert declared_server_tools({"tools": [{"type": "custom", "name": "tool_search"}, {"name": "bash", "input_schema": {}}]}) == []
