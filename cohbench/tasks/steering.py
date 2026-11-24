@@ -606,7 +606,7 @@ def _scripts(o: Options, p: Plan, fills: list, reset: bool, probe_q: str, job: s
     look = [bash(f"cat README.md {t.pkg}/*.py {t.pkg}/*/*.py vendor/{t.module}.py 2>/dev/null; true")]
 
     def prof(n: int) -> dict:
-        return bash("./bin/profile", capture=[cap(f"ops{n}", r"\| (\d+) round trips \|"), cap(f"peak{n}", r"^Peak memory ([\d.]+) KB")])
+        return bash("./bin/profile", capture=[cap(f"ops{n}", r"\| (\d+) round trips \|"), cap(f"peak{n}", r"([\d.]+) KB \(largest response held\)")])
 
     def ed(c: Change) -> dict:
         return {**edit(c.path, c.old, c.new), "delay": 2}

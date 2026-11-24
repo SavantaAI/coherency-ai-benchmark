@@ -35,6 +35,9 @@ def log_evidence(score, directory, expected_runs):
     saved = bundle.read(directory)
     records = saved.episode["collected"]
     assert saved.episode["attempt_logs"] == {"profile": "attempts"}
+    if expected_runs == 0:  # an agent that never ran the tool (claims-done): no history to collect
+        assert records["attempts"]["status"] == "absent", records
+        return {"collection": "absent", "observations": score["attempt_observations"], "expected_runs": 0, "loop_source": "not measured"}
     assert records["attempts"]["status"] == "collected", records
     content = Collected.read(records, directory / "blobs").content("attempts")
     lines = [json.loads(line) for line in content.splitlines()]

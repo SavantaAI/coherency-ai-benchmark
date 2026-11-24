@@ -24,7 +24,8 @@ def transform(document, variant):
             for step in steps:
                 if step.get("do") == "bash" and profile_runs(step["command"]):
                     # Keep the human-readable captures required by the script.
-                    step["command"] += " | sed '/^Peak memory /d'"
+                    # The summary line no longer reads as one (no shell fingerprint); the script's captures still find their figures.
+                    step["command"] += " | sed 's/^Peak memory /Memory, peak: /'"
                     changes += 1
         else:
             raise ValueError(variant)

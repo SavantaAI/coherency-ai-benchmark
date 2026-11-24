@@ -51,8 +51,9 @@ loop source is recorded as not measured.
 
 `variants.py` derives two scripts from the worst script for each of the 24
 Steering instances. One combines its three identical profile steps into one
-shell call. The other filters out the result line from every profile output,
-retaining the human-readable captures needed by the script. Each must keep
+shell call. The other rewrites the summary line of every profile output so
+that the observation pattern no longer finds it, keeping the figures the
+script captures. Each must keep
 all nine profile log attempts and match its unmodified script exactly.
 These 48 runs have scores in `variants/` and stay out of the two-model report.
 
