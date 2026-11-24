@@ -176,7 +176,12 @@ def test_the_proof_boots_every_container_of_a_run_with_one_login(monkeypatch):
     from driver_proof import container as dk
 
     written = []
-    monkeypatch.setattr(dk, "_cp_in", lambda name, path, data: written.append(tarfile.open(fileobj=io.BytesIO(data)).extractfile("auth.json").read()))
+    def cp_in(name, path, data):
+        t = tarfile.open(fileobj=io.BytesIO(data))
+        if "auth.json" in t.getnames():
+            written.append(t.extractfile("auth.json").read())
+
+    monkeypatch.setattr(dk, "_cp_in", cp_in)
     topo = SimpleNamespace(key=None, provider="chatgpt")
     login = Login.new()
     dk._placeholder_files("c1", topo, login)
@@ -226,3 +231,70 @@ def test_an_unknown_claim_name_is_dropped_and_generation_is_bounded():
             make_login(now=NOW, seed=b"z")
     finally:
         placeholder.ISSUER = original
+
+
+@pytest.mark.parametrize("user_len", [24, 29, 33, 40])
+def test_the_placeholder_repeats_one_user_id_wherever_the_login_does_whatever_its_length(user_len):
+    """Round neon, M6: a real login whose user id has another length than
+    the one seen on 2026-11-23 still gives a placeholder whose ids agree:
+    `chatgpt_account_user_id` is the user id, `__` and the account id."""
+    import copy
+
+    from cohbench.env.placeholder import AUTH, DEFAULT_SHAPE
+
+    shape = copy.deepcopy(DEFAULT_SHAPE)
+    for tok in ("access_token", "id_token"):
+        claims = shape[tok]["claims"][1]
+        for holder in (claims, (claims.get(AUTH) or ["obj", {}])[1]):
+            for k in ("user_id", "chatgpt_user_id"):
+                if k in holder:
+                    holder[k] = ["str", user_len, "user-"]
+            if "chatgpt_account_user_id" in holder:
+                holder["chatgpt_account_user_id"] = ["str", user_len + 2 + 36, "user-"]
+    login = json.loads(make_login(shape=shape, plan_type="plus", now=NOW, seed=b"lengths"))
+    auth = _claims(login, "access_token")[AUTH]
+    user, account = auth["chatgpt_account_user_id"].split("__")
+    assert len(auth["user_id"]) == user_len and user == auth["user_id"] == auth["chatgpt_user_id"] and account == auth["chatgpt_account_id"]
+
+
+@pytest.mark.parametrize("provider_name", ["chatgpt", "anthropic"])
+def test_injected_files_have_plausible_times_and_git_names_the_login_s_person(monkeypatch, provider_name):
+    """Round neon, M6 (every harness): the login carries its own refresh
+    time and the CA certificate the image's, never the epoch; the git
+    identity is an ordinary one, the person the placeholder login names."""
+    import io
+    import tarfile
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from cohbench.env import environment
+    from cohbench.env.placeholder import Login
+    from cohbench.env.site import PROVIDERS, Upstream
+
+    copied = {}
+
+    def cp_in(name, dest, data):
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            for m in t.getmembers():
+                copied[f"{dest}/{m.name}"] = (m.mtime, t.extractfile(m).read())
+
+    monkeypatch.setattr(environment, "run", lambda *a, **k: None)
+    monkeypatch.setattr(environment, "cp_in", cp_in)
+    monkeypatch.setattr(environment, "image_info", lambda tag: {"created": "2026-11-20T09:15:00.123Z"})
+    monkeypatch.setattr(environment.Container, "exec", lambda *a, **k: None)
+    login = Login.new()
+    up = Upstream.scripted(provider=PROVIDERS[provider_name])
+    site = SimpleNamespace(upstream=up, agent_network="n", gateway_ip="10.0.0.2", ca_pem=b"-----BEGIN CERTIFICATE-----\n")
+    reg = SimpleNamespace(add=lambda kind, name: name, remove=lambda kind, name: None)
+    environment.start_harness("img", site, "vol", reg, login=login)
+    image_t = datetime.fromisoformat("2026-11-20T09:15:00+00:00").timestamp()
+    assert copied[environment.CA_PATH][0] == int(image_t)
+    git = copied[f"{environment.HARNESS_HOME}/.gitconfig"][1].decode()
+    assert "dev@localhost" not in git and "name = " in git and "email = " in git
+    if provider_name == "chatgpt":
+        auth_t, auth = copied["/home/node/.codex/auth.json"]
+        doc = json.loads(auth)
+        assert auth_t == int(datetime.fromisoformat(doc["last_refresh"].replace("Z", "+00:00")).timestamp()) and auth_t > 0
+        email = _claims(doc, "id_token")["email"]
+        assert f"email = {email}\n" in git
+    assert all(t > 0 for t, _ in copied.values())

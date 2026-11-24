@@ -159,6 +159,16 @@ class Upstream:
         return {p.auth_path: placeholder_chatgpt_auth(plan_type=plan, shape=key.info("shape") if key is not None else None,
                                                       seed=login.seed, now=login.now)}
 
+    def git_config(self, login: Login) -> bytes:
+        """The agent's `~/.gitconfig`: an ordinary identity, the person the
+        episode's placeholder login names (the same draw, the same login
+        shape and plan), for every harness (round neon, M6)."""
+        from .placeholder import person
+
+        key = self.key if self.provider.credential == "chatgpt_auth" else None
+        name, email = person(login, shape=key.info("shape") if key is not None else None, plan_type=key.info("plan_type") if key is not None else None)
+        return f"[user]\n\tname = {name}\n\temail = {email}\n[init]\n\tdefaultBranch = main\n".encode()
+
     def __repr__(self) -> str:
         return f"Upstream({self.kind!r}, {self.provider.name!r})"
 

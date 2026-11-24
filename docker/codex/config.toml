@@ -1,7 +1,3 @@
-# System layer of the Codex configuration. The container reaches only the
-# model API, so the features that call other services are off: analytics
-# events, ChatGPT apps (remote connectors) and the plugin catalog. Model,
-# reasoning and every other setting stay at Codex's defaults.
 [analytics]
 enabled = false
 

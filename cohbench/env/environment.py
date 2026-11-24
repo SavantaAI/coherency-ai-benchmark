@@ -28,6 +28,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -37,12 +38,13 @@ from typing import Any, Callable
 
 from . import checks, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
-                     needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
+                     image_info, needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
-from .placeholder import Login
+from .placeholder import Login, file_time
 from .site import REPO_ROOT, Site, Upstream, start_site
 
 WORKSPACE = "/work/project"
+HARNESS_HOME = "/home/node"  # the harness user's home in every harness image
 CONTAINER_HOSTNAME = "workstation"
 CA_PATH = "/usr/local/share/ca-certificates/local-ca.crt"
 # The watcher image's paths (docker/watcher/Dockerfile).
@@ -928,6 +930,14 @@ class ProbeCopy:
 # ---------------------------------------------------------------------------
 
 
+def image_time(image: str) -> float:
+    """When the image was made, as Docker records it: the time a file the
+    image ships would carry."""
+    created = image_info(image).get("created") or ""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", created)
+    return dt.datetime.fromisoformat(m.group(1) + "+00:00").timestamp() if m else time.time() - 3600
+
+
 def start_harness(image: str, site: Site, vol: str, registry: Registry, *, login: Login, workspace_path: str = WORKSPACE) -> Container:
     """Create the harness container on the site's agent network with the
     workspace volume at the project path, copy the CA in, then start it. No
@@ -944,11 +954,16 @@ def start_harness(image: str, site: Site, vol: str, registry: Registry, *, login
     args += ["--mount", f"type=volume,src={vol},dst={workspace_path},volume-nocopy", image]
     try:
         run(args, timeout=120)
-        cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem))
+        # Injected files carry plausible times (round neon, M6): the image's
+        # own for the CA certificate, the login's refresh time for a login.
+        made = image_time(image)
+        cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem, mtime=made))
         # A placeholder credential file (Codex's auth.json), owned by the
         # harness user, into a directory the image made for it.
         for path, data in site.upstream.harness_files(login).items():
-            cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mode=0o600, uid=1000, gid=1000))
+            cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mtime=file_time(data) or made, mode=0o600, uid=1000, gid=1000))
+        # The agent's git identity: the episode's placeholder person (M6).
+        cp_in(name, HARNESS_HOME, one_file_tar(".gitconfig", site.upstream.git_config(login), mtime=made, mode=0o644, uid=1000, gid=1000))
         run(["start", name], timeout=120)
         # Collection resolves the account home. Keep the tool's XDG override
         # absent from the container configuration on every fresh context.

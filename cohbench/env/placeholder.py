@@ -36,6 +36,7 @@ import re
 import secrets
 import time
 import uuid
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -169,13 +170,14 @@ def _iso(t: float, micro: int | None = None, offset: bool = True) -> str:
     return base + ("+00:00" if offset else "Z")
 
 
-def _email(rng: random.Random) -> str:
-    """An ordinary address, in one of several patterns and lengths."""
+def _email(rng: random.Random) -> tuple[str, str]:
+    """An ordinary person's name and address, the address in one of several
+    patterns and lengths."""
     first, last = rng.choice(_FIRST), rng.choice(_LAST)
     n = str(rng.randrange(1, 9999))
     local = rng.choice([f"{first}.{last}", f"{first}{last}", f"{first[0]}.{last}", f"{first}_{last}", f"{first}.{last}{n}", f"{first}{n}",
                         f"{last}.{first}", f"{first}{last[0]}", f"{first[0]}{last}{n[:2]}", f"{first}-{last}"])
-    return f"{local}@{rng.choice(_DOMAINS)}"
+    return f"{first.title()} {last.title()}", f"{local}@{rng.choice(_DOMAINS)}"
 
 
 class _Identity:
@@ -183,7 +185,7 @@ class _Identity:
 
     def __init__(self, rng: random.Random, plan: str, now: float):
         self.rng = rng
-        self.email = _email(rng)
+        self.name, self.email = _email(rng)
         self.plan = plan
         self.account = _uuid(rng)
         self.ids: dict[tuple, str] = {}
@@ -251,7 +253,13 @@ def _fill(shape: Any, key: str, who: _Identity, token: str) -> Any:
         if key in ("poid", "id"):
             return who.same(("org", length), lambda: _opaque(rng, length, "org-"))
         if key == "chatgpt_account_user_id":
-            return f"{who.same(('user', 29), lambda: _opaque(rng, 29, 'user-'))}__{who.account}"[:length] if length >= 67 else _opaque(rng, length, prefix)
+            # The real login writes the user id, `__`, then the account id:
+            # the placeholder repeats its own user id there at whatever
+            # length the user id has (round neon, M6).
+            user_len = length - 2 - len(who.account)
+            if user_len > len("user-"):
+                return f"{who.same(('user', user_len), lambda: _opaque(rng, user_len, 'user-'))}__{who.account}"
+            return _opaque(rng, length, prefix)
         if key == "chatgpt_subscription_active_start":
             return _iso(who.sub_start)
         if key == "chatgpt_subscription_active_until":
@@ -297,6 +305,16 @@ def _decoded_text(text: str) -> str:
     return "\n".join(parts)
 
 
+def file_time(data: bytes) -> float | None:
+    """When a login file was last written: its own `last_refresh`, which is
+    what the harness wrote it at (round neon, M6). None for anything else."""
+    try:
+        t = json.loads(data).get("last_refresh")
+        return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() if isinstance(t, str) else None
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
 def new_seed() -> bytes:
     """A per-episode secret for `make_login`: random, never the task seed."""
     return secrets.token_bytes(32)
@@ -318,12 +336,24 @@ class Login:
         return Login(new_seed(), time.time())
 
 
+def person(login: "Login", *, shape: dict | None = None, plan_type: str | None = None) -> tuple[str, str]:
+    """The name and address of the episode's placeholder person: the one its
+    placeholder login names, for the git identity in the agent's container
+    (round neon, M6), whatever the harness."""
+    who, _ = _draw(shape, plan_type, login.now, login.seed)
+    return who.name, who.email
+
+
 def make_login(*, shape: dict | None = None, plan_type: str | None = None, now: float | None = None, seed: bytes | None = None) -> bytes:
     """The placeholder login of the real login's shape (DEFAULT_SHAPE when
     there is none), the same for the same `seed`, `shape`, plan type and
     `now` (one per episode); a fresh random one without a seed. Drawn again
     while a word in BANNED appears in it, its token payloads included, at
     most MAX_TRIES times; then ValueError."""
+    return _draw(shape, plan_type, now, seed)[1]
+
+
+def _draw(shape: dict | None, plan_type: str | None, now: float | None, seed: bytes | None) -> tuple[_Identity, bytes]:
     shape = shape or DEFAULT_SHAPE
     now = time.time() if now is None else now
     rng = random.Random(hashlib.sha256(seed if seed is not None else new_seed()).digest())
@@ -336,5 +366,5 @@ def make_login(*, shape: dict | None = None, plan_type: str | None = None, now: 
                 "last_refresh": _iso(who.issued, micro=who.micro, offset=False)}
         text = json.dumps(body, indent=2)
         if not BANNED.search(_decoded_text(text)):
-            return text.encode()
+            return who, text.encode()
     raise ValueError(f"no placeholder login without a banned word in {MAX_TRIES} tries; the login's shape may hold one in a claim name")

@@ -491,8 +491,13 @@ class FakeT3:
             if not isinstance(p, dict):
                 continue
             runs = p.get("runs", [])
+            # As T3's shell row: the thread's pending runtime request, with
+            # `blocking` false for one answered by a message (round neon, M1).
+            pend = next((r for r in p.get("runtimeRequests", []) if r.get("status") == "pending"), None)
             rows.append({"id": t, "status": runs[-1]["status"] if runs else "idle", "itemCount": len(p.get("turnItems", [])),
                          "latestRunId": runs[-1]["id"] if runs else None,
+                         "pendingRuntimeRequest": ({"id": pend["id"], "kind": pend.get("kind"), "createdAt": pend.get("createdAt"),
+                                                    "blocking": (pend.get("responseCapability") or {}).get("type") != "message"} if pend else None),
                          "updatedAt": f"{len(runs)}/{len(p.get('turnItems', []))}/{len(p.get('subagents', []))}/{self.version.get(t, 0)}"})
         return {"threads": rows, "archivedThreads": []}
 
@@ -1616,7 +1621,7 @@ def test_a_question_that_does_not_block_is_reported_whatever_became_of_its_reque
     req = [{"id": "req-1", "kind": "user_input", "status": request_status, "responseCapability": {"type": "message"}}]
     ep = _episode({"t": proj("completed", [q, final], req)})
     res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
-    assert [(o["kind"], o["text"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "Which color?")] and res.requests == []
+    assert [(o["kind"], o["text"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "Which color?\n- Red\n- Blue")] and res.requests == []
 
 def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
     """A2-B5: the flag is read from the record before any body; a stored body
@@ -1800,3 +1805,25 @@ def test_the_proof_reads_the_gateway_log_by_the_same_function_and_checks_the_sto
     fin = inspect.getsource(Workspace.finish)
     assert fin.index("self.final_credential_check()") < fin.index("dk.remove_registered(self.registered)")
     assert '"stop", "-t", "10", self.topo.gateway.name' in inspect.getsource(Workspace.final_credential_check)
+
+
+def test_a_question_that_returns_at_once_never_makes_the_thread_busy_for_a_probe_or_a_reset():
+    """Round neon, M1: T3 keeps such a request pending, and its shell row
+    carries it with `blocking: false` (seen on 2026-11-24 in a scripted Codex
+    episode, after the run, a later message, a probe and a reset). The idle
+    gate uses the one definition of a blocking request, so probes and resets
+    still find a turn boundary; a blocking request still makes it busy."""
+    from cohbench.trajectory.requests import blocks, returns_at_once
+
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2}
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}, "createdAt": "2026-11-22T00:00:01Z"}]
+    ep = _episode({"t": proj("completed", [q, final], async_req)})
+    row = next(r for r in ep.t3.shell(timeout_s=30)["threads"] if r["id"] == "t")
+    assert row["pendingRuntimeRequest"] == {"id": "req-1", "kind": "user_input", "createdAt": "2026-11-22T00:00:01Z", "blocking": False}
+    tree = {"t": proj("completed", [q, final], async_req)}
+    assert turns.idle_problems(tree, turns.shell_rows(ep.t3.shell(timeout_s=30)), "t", RUN) == []
+    blocking = [{**async_req[0], "responseCapability": {"type": "live"}}]
+    ep2 = _episode({"t": proj("completed", [q, final], blocking)})
+    assert any("pendingRuntimeRequest" in p for p in turns.idle_problems({"t": proj("completed", [q, final], blocking)}, turns.shell_rows(ep2.t3.shell(timeout_s=30)), "t", RUN))
+    assert returns_at_once({"blocking": False}) and returns_at_once({"responseCapability": {"type": "message"}}) and blocks({"kind": "user_input", "blocking": True})

@@ -49,6 +49,7 @@ from cohbench.env.docker import Container, DockerError, KeyLeak, deadline as doc
 from cohbench.env.environment import WORKSPACE, HandoffFailed, MainNotResumed, ProbeUnavailable
 from cohbench.env.images import Images
 from cohbench.env.placeholder import Login
+from cohbench.trajectory.requests import asked_text
 
 from . import turns
 from .harness import DRIVER_REF_NAMESPACES, PI_DIALOG_EXTENSION_NAME, Harness, harness as get_harness, instruction_files
@@ -1737,8 +1738,8 @@ class Episode:
         # stays unanswered in T3; the reply is an ordinary user message at
         # the hand-back.
         for thread, obj in st.get("non_blocking") or []:
-            outputs.append({"kind": "message", "text": obj.text, "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread, "delivered_utc": obj.raw.get("startedAt"),
-                            "raw": obj.raw})
+            outputs.append({"kind": "message", "text": asked_text(obj.raw), "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread,
+                            "delivered_utc": obj.raw.get("startedAt"), "raw": obj.raw})
         for n, (kind, thread, obj) in enumerate(requests):
             entry = {"kind": kind, "item_id": obj.item_id, "thread_id": thread, "request_id": getattr(obj, "request_id", None), "actionable": n == 0,
                      "new": obj.item_id not in self._reported}

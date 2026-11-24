@@ -35,6 +35,7 @@ from . import format as F
 from .adapters.base import NativeSession, Profile, ToolArgs
 from .closing import closing_item
 from .launch import started_on_its_own
+from .requests import asked_text, prompts_of, render_prompts, returns_at_once
 from .io import Trajectory
 from .t3 import Thread, tool_text
 
@@ -938,14 +939,9 @@ class _Builder:
         prompts = secret = None
         if item["type"] == "user_input_request":
             kind = "question"
-            prompts = []
-            for x in item.get("questions") or []:
-                h = x.get("header")
-                prompts.append({"header": h if isinstance(h, str) else None, "text": x.get("question") or "",
-                                "options": [{"label": o["label"], "description": o.get("description") if isinstance(o.get("description"), str) else None}
-                                            for o in x.get("options") or [] if isinstance(o, dict) and isinstance(o.get("label"), str)],
-                                "multi_select": bool(x.get("multiSelect"))})
-            user_text = render_prompts(prompts)
+            prompts = prompts_of(item)
+            # A question that returns at once says what a message says (M2).
+            user_text = asked_text(item) if returns_at_once(requests.get(item.get("requestId"))) else render_prompts(prompts)
             texts = [x["text"] for x in prompts if x["text"]]
             cands = [(i, e) for i, e in self.call_items if e["tool"] == "ask_user" and e["question"] is None and i.get("providerTurnId") == item.get("providerTurnId")
                      and all(json.dumps(t)[1:-1] in json.dumps(i.get("input"), ensure_ascii=True) or t in json.dumps(i.get("input"), ensure_ascii=False) for t in texts)]
@@ -968,7 +964,7 @@ class _Builder:
         # (round 3, B-3). Its turn follows the run, and it has no answer
         # event: the user's reply is an ordinary user message, and what became
         # of the request is in the manifest for audit only.
-        if kind == "question" and (req.get("responseCapability") or {}).get("type") == "message":
+        if kind == "question" and returns_at_once(req):
             self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId"), "returns_at_once": True,
                                                  "request_status": req.get("status") or item.get("status")}
             return None
@@ -1207,19 +1203,6 @@ def _strip_driver_suffix(text: str | None) -> tuple[str | None, str | None]:
         if m:
             return text[: m.start()], m.group(0)
     return text, None
-
-
-def render_prompts(prompts: list[dict[str, Any]]) -> str:
-    """The text a user is shown for a question: header, question, one line per
-    option with its description when it differs from the label."""
-    blocks = []
-    for p in prompts:
-        lines = ([p["header"]] if p.get("header") else []) + [p["text"] + (" (choose one or more)" if p.get("multi_select") else "")]
-        for o in p["options"]:
-            d = o.get("description")
-            lines.append(f"- {o['label']}" + (f": {d}" if d and d != o["label"] else ""))
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
 
 
 def render_secret(secret: dict[str, Any]) -> str:

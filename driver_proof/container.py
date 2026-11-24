@@ -616,7 +616,8 @@ def _ca_tar(ca_file: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         info = tarfile.TarInfo(Path(CA_PATH_IN_HARNESS).name)
-        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o644, 0, 0, 0
+        # The image's own time, never the epoch (round neon, M6).
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o644, 0, 0, int(ca_file.stat().st_mtime)
         info.uname = info.gname = "root"
         tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
@@ -670,11 +671,21 @@ def _placeholder_files(name: str, topo: Topology, login) -> None:
     if login is None:
         raise ValueError("a placeholder login needs the run's Login")
     up = Upstream("real", key=topo.key, provider=provider_of(topo.provider))
+    # The agent's git identity: the run's placeholder person (round neon, M6).
+    gitconfig = up.git_config(login)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo(".gitconfig")
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(gitconfig), 0o644, 1000, 1000, int(time.time())
+        tar.addfile(info, io.BytesIO(gitconfig))
+    _cp_in(name, "/home/node", buf.getvalue())
     for path, data in up.harness_files(login).items():
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tar:
             info = tarfile.TarInfo(Path(path).name)
-            info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o600, 1000, 1000, 0
+            from cohbench.env.placeholder import file_time
+
+            info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o600, 1000, 1000, int(file_time(data) or time.time())
             tar.addfile(info, io.BytesIO(data))
         _cp_in(name, str(Path(path).parent), buf.getvalue())
 

@@ -255,10 +255,7 @@ class DriverEpisode:
         # holds, whatever its position: the marked one from its object, another from its T3 item.
         shown = {pending.item_id: pending.text()} if pending is not None else {}
         for o in r.outputs:
-            # A question that does not block the agent comes as a message
-            # (round 4); its text is still rendered as the view renders it.
-            asked = o.get("kind") == "message" and (o.get("raw") or {}).get("type") == "user_input_request"
-            if (o.get("kind") in ("question", "secret") or asked) and o.get("item_id") not in shown:
+            if o.get("kind") in ("question", "secret") and o.get("item_id") not in shown:
                 other = self._request_pending(o)
                 if other is not None:
                     shown[o["item_id"]] = other.text()

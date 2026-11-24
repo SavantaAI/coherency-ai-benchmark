@@ -272,11 +272,14 @@ def stop_attach(proc: subprocess.Popen | None) -> None:
         pass
 
 
-def one_file_tar(name: str, data: bytes, *, mode: int = 0o644, uid: int = 0, gid: int = 0) -> bytes:
+def one_file_tar(name: str, data: bytes, *, mtime: float, mode: int = 0o644, uid: int = 0, gid: int = 0) -> bytes:
+    """One file for `docker cp`, with the modification time the caller
+    chose: never the epoch, which no file on a developer's machine has
+    (round neon, M6)."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         info = tarfile.TarInfo(name)
-        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), mode, uid, gid, 0
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), mode, uid, gid, int(mtime)
         info.uname = info.gname = "root" if uid == 0 else ""
         tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()

@@ -25,6 +25,7 @@ from typing import Any
 
 from cohbench.trajectory.closing import TOOL_TYPES, closing_item
 from cohbench.trajectory.launch import started_on_its_own
+from cohbench.trajectory.requests import blocks, returns_at_once
 
 # The gateway's credential records: one definition (round 4, A-6).
 from .gateway_log import refused as credential_refused
@@ -92,13 +93,9 @@ def pending_requests(proj: dict[str, Any], items: list[dict[str, Any]] | None = 
     live_runs = {r["id"] for r in proj.get("runs", []) if r.get("status") not in TERMINAL}
     pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
     questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and i.get("runId") in live_runs
-                 and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and not _answered_by_message(pending.get(i.get("requestId")))]
+                 and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and not returns_at_once(pending.get(i.get("requestId")))]
     secrets_ = [i for i in items if i["type"] == "secret_request" and i.get("secretStatus") == "pending" and i.get("runId") in live_runs]
     return questions, secrets_
-
-
-def _answered_by_message(req: dict[str, Any] | None) -> bool:
-    return ((req or {}).get("responseCapability") or {}).get("type") == "message"
 
 
 def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -111,7 +108,7 @@ def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | N
     items = proj.get("turnItems", []) if items is None else items
     reqs = {r["id"]: r for r in proj.get("runtimeRequests", [])}
     return [i for i in items if i["type"] == "user_input_request"
-            and (reqs.get(i.get("requestId")) or {}).get("kind") == "user_input" and _answered_by_message(reqs.get(i.get("requestId")))]
+            and (reqs.get(i.get("requestId")) or {}).get("kind") == "user_input" and returns_at_once(reqs.get(i.get("requestId")))]
 
 
 def question_of(item: dict[str, Any], thread_id: str) -> Question:
@@ -392,7 +389,12 @@ def idle_problems(threads: dict[str, dict[str, Any] | Exception], shell_rows: di
         if row is None:
             problems.append(f"no shell row for thread {tid[-24:]}")
             continue
-        busy = {k: row.get(k) for k in ("activityRunStatus", "pendingRuntimeRequest", "pendingBackgroundTasks", "pendingGuestMessageCount", "blockedOnThreadWait") if row.get(k)}
+        busy = {k: row.get(k) for k in ("activityRunStatus", "pendingBackgroundTasks", "pendingGuestMessageCount", "blockedOnThreadWait") if row.get(k)}
+        if blocks(row.get("pendingRuntimeRequest")):
+            # A request that returns at once (`blocking: false`) stays pending
+            # in T3 after the run, a later message, a probe and a reset; it
+            # never makes the thread busy (round neon, M1).
+            busy["pendingRuntimeRequest"] = row["pendingRuntimeRequest"]
         if row.get("status") not in IDLE_SHELL_STATUSES or busy:
             problems.append(f"shell row of {tid[-24:]} not idle: status {row.get('status')}, {sorted(busy)}")
     return problems

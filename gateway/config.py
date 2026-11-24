@@ -213,7 +213,7 @@ class Config:
     tls_host: str = "0.0.0.0"
     tls_port: int = 443
     tls_dir: str = "/run/gateway-tls"
-    cert_days: int = 7
+    cert_days: int = 397
     ca_name: str = "Local Root CA"
     ca_cert_file: str = "local-ca.crt"
 

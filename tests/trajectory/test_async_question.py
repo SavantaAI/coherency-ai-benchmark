@@ -119,3 +119,38 @@ def test_an_output_unjudged_for_its_deadline_is_valid_in_an_episode_that_finishe
             if e["type"] == "unjudged":
                 e["reason"] = "cutoff"
         assert verdict_coverage(v) == ["unjudged outputs need a budget cutoff at the end"]
+
+
+def test_the_same_episode_under_pi_with_the_message_tool_and_under_codex_with_this_question_gives_one_view():
+    """Round neon, M2: a question that returns at once is a message in every
+    respect: in the closing output, in what is narration, and in everything
+    the scorer's view shows. The reviewer's sequence: the cause, a clarifying
+    question, then the cause again."""
+    def pi():
+        th = mini.thread()
+        r = mini.run_rec(th["id"], 1, 0, 9)
+        items = [mini.user(r, 0, "Why is the import slow?"), mini.assistant(r, 2, "The cause is the cold cache."),
+                 mini.dynamic(r, 3, 3, "mcp__t3-code__send_to_user", {"message": "Should I warm it now?"},
+                              {"content": [], "structuredContent": {"sentMessage": "Should I warm it now?"}}),
+                 mini.assistant(r, 5, "The cause is the cold cache.")]
+        return run([Segment(t3.from_export(mini.export([(th, [r], items)])))], hints=Hints())
+
+    def codex():
+        th = mini.thread(instance="codex")
+        r = mini.run_rec(th["id"], 1, 0, 9)
+        q = mini.item(r, "user_input_request", 3, 3, status="waiting", requestId=REQ,
+                      questions=[{"id": "0", "header": "Question", "question": "Should I warm it now?", "options": []}])
+        q["nativeItemRef"] = None
+        items = [mini.user(r, 0, "Why is the import slow?"), mini.assistant(r, 2, "The cause is the cold cache."), q,
+                 mini.assistant(r, 5, "The cause is the cold cache.")]
+        obj = mini.export([(th, [r], items)])
+        obj["threads"][0]["runtimeRequests"] = [{"id": REQ, "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"},
+                                                "createdAt": mini.ts(3), "resolvedAt": None}]
+        r["threadId"] = th["id"]
+        return run([Segment(t3.from_export(obj))], CodexProfile(), Hints())
+
+    a, b = scorer_view(pi().trajectory), scorer_view(codex().trajectory)
+    assert (a.header, a.events) == (b.header, b.events)
+    assert [e["text"] for e in b.events if e["type"] == "to_user"] == ["Should I warm it now?", "The cause is the cold cache."]
+    (end,) = [e for e in b.events if e["type"] == "turn_end"]
+    assert end["closed_by"] is not None
