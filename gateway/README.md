@@ -244,9 +244,14 @@ reads the whole request body, Codex's tool namespaces included, and refuses
 with 403 (`gateway_error` `server_tool_refused`, the tools in
 `server_tools`) a request that declares one the route's `server_tools`
 allowlist does not name; every shipped route's is empty (round neon, M4, on
-every route). A body in a coding the gateway cannot undo (zstd before
-Python 3.14) is relayed and marked `server_tools_unchecked`; the gateway
-image runs 3.14. Separately, an episode whose log shows server-side tool use
+every route). A model call whose body the gateway cannot decode (a coding
+it cannot undo, such as zstd before Python 3.14, or a stacked coding) is
+refused with 400 (`gateway_error` `request_not_inspectable`, with
+`server_tools_unchecked` true), never forwarded (round 5, 2.2); the gateway
+image runs 3.14. The driver treats it as the gateway's refusal. The
+episode's `server_tool_use` is read on every row the gateway wrote,
+whatever its status, so an error response that says the provider ran a
+tool still counts. Separately, an episode whose log shows server-side tool use
 (`server_tool_use`) is not usable (the driver's export, stage
 `server_tools`).
 
@@ -406,7 +411,8 @@ At every start the gateway runs `openssl` to create, in `/run/gateway-tls`
   date). The certificate is written as `ca_cert_file` (default
   `local-ca.crt`) and the key as `ca.key` (0600);
 - one leaf certificate per active host, signed by that CA, naming only that
-  host, valid for `cert_days` (397) from a start a quarter to half of that
+  host, valid for `cert_days` (397: one value in the shipped configuration,
+  the code's default and here; round 5, 2.8) from a start a quarter to half of that
   period ago, so it always covers now. The gateway picks the leaf by SNI.
 
 Nothing goes to the log volume or the image. Only the CA certificate should
@@ -548,8 +554,12 @@ accepting, gives handlers still forwarding a call 3 s to finish
 (`STOP_GRACE_S`), then writes for each call still in flight its end row,
 with `gateway_error` `gateway_stopped`, `relay_complete` false and what the
 handler held so far, the credential flag included if it had seen a
-rejection. A call is then never missing from the log; a handler that
-finishes later writes no second row.
+rejection, and what its stream had already yielded (tokens, the answering
+model, a server-side tool; round 5, 2.3). A call is then never missing from
+the log; a handler that finishes later writes no second row. A handler
+writes its end row before its call leaves the registry of calls in flight,
+under the same lock, so a stop in between neither misses it nor writes it
+twice.
 
 `server_tool_use` is true when Anthropic's `usage.server_tool_use` reports a
 server-side tool, or when an OpenAI Responses output item or stream event is a

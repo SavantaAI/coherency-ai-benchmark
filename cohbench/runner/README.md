@@ -71,7 +71,8 @@ identity without it, and the report then counts its markers toward no
 index entry that has the field.
 
 `--model-option` (repeatable, `RunConfig.model_options`) sends a model
-option to T3 in place of the harness's default, for example
+option to T3 merged over the harness's defaults (round 5, 2.6: Pi keeps
+`thinking=off` beside any other option), for example
 `reasoningEffort=low`. A model option is the model's setting (round 7,
 ruling b): the driver records it in the run manifest's `settings` under its
 shared key, `reasoning` for Codex's `reasoningEffort` and Pi's `thinking`,
@@ -1815,6 +1816,10 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   at time 6 with position 2 and a command at time 2 with position 3: `main`'s
   driver found no final message (the command came last by position); now
   both find the message, as the trajectory always did.
+- **Two usage figures.** `run.json`'s `budgets.usage` can count one call
+  fewer than the export's `gateway_usage`: the runner's figure is the
+  snapshot the token budget was enforced on, and the export manifest's is
+  the figure a report prints.
 - **Usage after export is read from the exported log.** Once the export
   has run, `usage()` and the manifest's `gateway_usage` come from one
   computation over the exported gateway log (`gateway.summary.calls`), so a
@@ -1825,8 +1830,9 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   was missing from the totals; now it is there, `gateway_error`
   `gateway_stopped`, counted in `calls_stopped` and as not complete.
 - **Model options.** `--model-option ID=VALUE` (`RunConfig.model_options`)
-  sends a model option in place of the harness's default; Pi's default
-  stays `thinking=off`. Before, the default could not be overridden.
+  sends a model option merged over the harness's defaults; Pi's
+  `thinking=off` stays unless the option names `thinking`. Before, the
+  default could not be overridden.
 - **Settings in manifests** (ruling b). Every run record lists the model's
   `settings` (each model option the harness passes on, under its shared
   key) and the harness's own `harness_settings`, in the run manifest and

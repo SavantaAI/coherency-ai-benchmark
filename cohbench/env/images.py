@@ -16,6 +16,7 @@ built or pulled, so `remove` takes away only those.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -132,10 +133,17 @@ def harness_image(
     return tag, built
 
 
+# The tag of the service images (gateway, scripted, watcher) when a caller
+# names none: `local`, or this environment variable's value, so a second
+# checkout on a shared machine builds and runs its own without replacing
+# the images a running batch uses.
+IMAGE_TAG_ENV = "COHBENCH_IMAGE_TAG"
+
+
 def provision(
     harness: str,
     *,
-    tag: str = "local",
+    tag: str | None = None,
     rebuild_harness: bool = False,
     rebuild_services: bool = False,
     record_path: Path | None = None,
@@ -143,6 +151,7 @@ def provision(
     """Build or reuse every image an episode needs, and say which this call
     built or pulled. Matching input labels reuse both harness and service
     images unless their rebuild switch is set."""
+    tag = tag or os.environ.get(IMAGE_TAG_ENV) or "local"
     record: dict[str, Any] = {
         "format": "cohbench-images",
         "built": [],

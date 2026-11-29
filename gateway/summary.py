@@ -68,8 +68,12 @@ def outcome(record: dict) -> str:
     gateway's own stop cut, written at shutdown (A-5)."""
     if record.get("gateway_error") == "gateway_stopped":
         return "stopped"
+    # Round 5, 2.8: the status first. An HTTP error the client stopped reading is an error, not a
+    # cancelled model call.
+    head = _int(record.get("upstream_status"))
+    head = head if head is not None else _int(record.get("status"))
     if (record.get("credential_kind") and record.get("closed_by") == "client" and record.get("upstream_sent") is not False
-            and not record.get("client_closed_after_terminal")):
+            and not record.get("client_closed_after_terminal") and not (head is not None and head >= 400)):
         return "cancelled"
     upstream_status = _int(record.get("upstream_status"))
     if upstream_status is not None:
@@ -169,6 +173,9 @@ def episode(records: Iterable[dict]) -> dict:
         if _kind(record) is not None and result in errors:
             errors[result] += 1
     out["errors"] = errors
+    # Round 5, 2.2: the export's check reads the flag on every row the gateway wrote, whatever its
+    # status: an error response that still says the provider ran a tool is server-side tool use.
+    out["server_tool_use"] = out["server_tool_use"] or any(isinstance(r, dict) and r.get("server_tool_use") is True for r in records)
     return out
 
 

@@ -395,9 +395,10 @@ def test_without_zstd_the_body_is_marked_not_decoded(monkeypatch, chatgpt_factor
 
     monkeypatch.setattr(usage, "DECODABLE", tuple(x for x in usage.DECODABLE if x != "zstd"))
     gw, _ = chatgpt_factory()
-    gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b"\x28\xb5\x2f\xfdnot really", headers={**CLIENT, "Content-Encoding": "zstd"})
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b"\x28\xb5\x2f\xfdnot really", headers={**CLIENT, "Content-Encoding": "zstd"})
     line = gw.log_lines(1)[-1]
-    assert line["model"] is None and line["request_body_withheld"] == "content_encoding_not_decoded"
+    # Round 5, 2.2: a model call the gateway cannot decode is refused, never forwarded unchecked.
+    assert resp.status == 400 and line["gateway_error"] == "request_not_inspectable" and line["server_tools_unchecked"] is True
 
 
 # -- transparent mode: the blocked refresh host ---------------------------------
@@ -872,3 +873,39 @@ def test_a_bearer_token_route_has_every_subscription_protection(tmp_path, upstre
     ep = Episode.__new__(Episode)
     ep.upstream = SimpleNamespace(provider=ANTHROPIC_OAUTH)
     assert ep._subscription()
+
+
+def test_round5_2_3_a_call_ended_at_the_stop_keeps_what_its_stream_had_yielded(chatgpt_factory, upstream):
+    """Sol, Neon: the end row the stop writes kept only the record, dropping the
+    tokens and the answering model the stream had already parsed; and a handler
+    removed its call from the registry before writing the row."""
+    gw, _ = chatgpt_factory()
+    release, holding = threading.Event(), threading.Semaphore(0)
+
+    def stream_then_hold(handler, seen):
+        handler.send_response_only(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        for ev in EVENTS:
+            handler.chunk(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+        holding.release()
+        release.wait(5)
+
+    upstream.behavior = stream_then_hold
+    t = threading.Thread(target=lambda: _swallow(lambda: gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}',
+                                                                   headers={**CLIENT, "Accept": "text/event-stream"}, timeout=3)))
+    t.start()
+    assert holding.acquire(timeout=5)
+    time.sleep(0.3)
+    assert gw.server.state.end_open_calls(0.2) == 1
+    row = gw.log_lines(1)[-1]
+    assert row["gateway_error"] == "gateway_stopped" and row["response_model"] == "m1" and row["tokens"]["output_tokens"] == 3
+    release.set()
+    t.join(5)
+    import inspect
+
+    from gateway.proxy import GatewayHandler
+
+    src = inspect.getsource(GatewayHandler._log)
+    assert src.index("self._write_row(fields)") < src.rindex("state.open_calls.pop(self._request_id, None)")

@@ -130,8 +130,9 @@ def test_the_same_episode_under_pi_with_the_message_tool_and_under_codex_with_th
         th = mini.thread()
         r = mini.run_rec(th["id"], 1, 0, 9)
         items = [mini.user(r, 0, "Why is the import slow?"), mini.assistant(r, 2, "The cause is the cold cache."),
-                 mini.dynamic(r, 3, 3, "mcp__t3-code__send_to_user", {"message": "Should I warm it now?"},
-                              {"content": [], "structuredContent": {"sentMessage": "Should I warm it now?"}}),
+                 # Round 5, 2.8: the question keeps its header, so the same text is "Question" and the question.
+                 mini.dynamic(r, 3, 3, "mcp__t3-code__send_to_user", {"message": "Question\nShould I warm it now?"},
+                              {"content": [], "structuredContent": {"sentMessage": "Question\nShould I warm it now?"}}),
                  mini.assistant(r, 5, "The cause is the cold cache.")]
         return run([Segment(t3.from_export(mini.export([(th, [r], items)])))], hints=Hints())
 
@@ -151,6 +152,6 @@ def test_the_same_episode_under_pi_with_the_message_tool_and_under_codex_with_th
 
     a, b = scorer_view(pi().trajectory), scorer_view(codex().trajectory)
     assert (a.header, a.events) == (b.header, b.events)
-    assert [e["text"] for e in b.events if e["type"] == "to_user"] == ["Should I warm it now?", "The cause is the cold cache."]
+    assert [e["text"] for e in b.events if e["type"] == "to_user"] == ["Question\nShould I warm it now?", "The cause is the cold cache."]
     (end,) = [e for e in b.events if e["type"] == "turn_end"]
     assert end["closed_by"] is not None

@@ -590,7 +590,7 @@ class Episode:
             raise ValueError("pass the images from cohbench.env.provision")
         self.h: Harness = get_harness(harness)
         self.model = model
-        self.options = dict(self.h.options if options is None else options)
+        self.options = {**self.h.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
         self.upstream = upstream
         self.provider = upstream.provider.name
         self.h.model_slug(model, self.provider)  # fails early for an unknown provider
@@ -1974,14 +1974,14 @@ class Episode:
         upstream = getattr(self, "upstream", None)
         return upstream is not None and upstream.provider.credential != "api_key"
 
-    def _gateway_records(self, container: str, *, final: bool = False) -> list[dict[str, Any]]:
+    def _gateway_records(self, container: str, *, final: bool = False, dest: Path | None = None) -> list[dict[str, Any]]:
         """A gateway's request log, read by the one function for credential
         records (`gateway_log.read`, round 4, A-6), each attempt noted in
         `credential_reads`. Raises gateway_log.LogUnread after the last."""
         reads = self.__dict__.setdefault("credential_reads", [])
         attempts: list[dict[str, Any]] = []
         try:
-            return gateway_log.read(container, self._keys(), log=attempts)
+            return gateway_log.read(container, self._keys(), dest=dest, log=attempts)
         finally:
             reads.extend({"utc": utc_now(), "container": "copy" if container != self.env.site.gateway.name else "main", "final": final, **x}
                          for x in attempts)

@@ -116,3 +116,48 @@ def test_round5_1_2_a_stream_ending_in_the_limit_is_recorded_on_its_call(gw, ups
     gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b'{"model":"m1","stream":true}', headers=_client())
     line = gw.log_lines(1)[-1]
     assert line["account_problem"] == "usage_limit_reached"
+
+
+def test_round5_2_2_a_model_call_the_gateway_cannot_decode_is_refused_not_forwarded(gw, upstream):
+    seen = []
+
+    def behave(handler, got):
+        seen.append(1)
+        handler.send_response_only(200)
+        handler.end_headers()
+
+    upstream.behavior = behave
+    resp, _ = gw.request("POST", "/chatgpt/backend-api/codex/responses", body=b"\x28\xb5\x2f\xfd not decodable",
+                         headers={**_client(), "Content-Encoding": "br, zstd"})
+    line = gw.log_lines(1)[-1]
+    assert resp.status == 400 and line["gateway_error"] == "request_not_inspectable" and line["server_tools_unchecked"] is True and not seen
+    from cohbench.driver.gateway_log import GATEWAY_REFUSALS
+
+    assert "request_not_inspectable" in GATEWAY_REFUSALS
+
+
+def test_round5_2_2_server_tool_use_is_read_on_every_row_whatever_its_status():
+    from gateway.summary import episode
+
+    call = {"method": "POST", "upstream_path": "/v1/messages", "route_path": "/v1/messages", "usage_format": "anthropic", "time": "t"}
+    assert episode([{**call, "status": 200, "usage_status": "complete"}])["server_tool_use"] is False
+    assert episode([{**call, "status": 500, "server_tool_use": True}])["server_tool_use"] is True
+
+
+def test_round5_2_8_an_error_the_client_stopped_reading_is_an_error_not_a_cancelled_call():
+    from gateway.summary import outcome
+
+    base = {"credential_kind": "chatgpt_auth", "closed_by": "client", "upstream_sent": True, "method": "POST"}
+    assert outcome({**base, "status": 200}) == "cancelled"
+    assert outcome({**base, "status": 503}) == "5xx" and outcome({**base, "status": 429}) == "4xx"
+    assert outcome({**base, "status": 502, "upstream_status": 500}) == "5xx"
+
+
+def test_round5_2_8_the_leaf_lifetime_has_one_value():
+    import inspect
+
+    from gateway import tls
+    from gateway.config import DEFAULT_CONFIG_PATH, Config
+
+    shipped = json.loads(DEFAULT_CONFIG_PATH.read_text())["transparent"]["cert_days"]
+    assert shipped == Config.__dataclass_fields__["cert_days"].default == inspect.signature(tls.generate).parameters["days"].default == 397

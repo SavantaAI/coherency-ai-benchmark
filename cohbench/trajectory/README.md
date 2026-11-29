@@ -1524,9 +1524,9 @@ proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5
   request is in the manifest only (`questions.<seq>`: `returns_at_once`
   true and `request_status`, T3's status of the request, `pending` or
   `cancelled` at the end). It is a message in every respect (round neon,
-  M2): its text is what a message says, its questions and options without
-  the question form's header (`requests.asked_text`, which the driver
-  reports too), and the closing output and what is narration are decided
+  M2): its text is what a message says, its header, questions and options
+  as a blocking question's are rendered (round 5, 2.8;
+  `requests.asked_text`, which the driver reports too), and the closing output and what is narration are decided
   for it exactly as for a message-tool output. The same episode under Pi
   with the message tool and under Codex with this question gives one
   scorer view. That includes `main`'s rule for a message after a run's
@@ -1692,6 +1692,10 @@ tell; a lexical gate cannot check what a digest was taken over.
   and, once each, `run_interrupt_request`, `run_interrupt_result` and
   `notification` (outcome `cancelled` only).
 - A compaction item's shape is taken from T3's source, not a capture.
+- A message directly before a turn-ending question from the question tool
+  is narration, under Pi and under Codex alike (round neon, M2, kept in
+  round 5 over 1.4): the user would see it, the scorer's view does not. No
+  run has shown the case yet; the pilot counts how often it occurs.
 - Claude Code is unverified until a Claude Code turn succeeds through T3
   (D-002).
 - The answer key's reserved keys are validated by type; other payload keys,

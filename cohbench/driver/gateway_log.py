@@ -75,6 +75,7 @@ def limit_message(limited: list[dict[str, Any]]) -> str:
 GATEWAY_REFUSALS = frozenset({
     "credential_in_response", "credential_in_response_head", "upstream_encoding_not_screenable", "upstream_bad_framing",
     "upstream_protocol_switch", "projection_failed", "buffer_limit", "internal_error", "connection_limit", "server_tool_refused",
+    "request_not_inspectable",
 })
 # A provider's fault on a call the gateway relayed: no answer, a cut or a
 # timeout on the way (the gateway's own names for them), or an upstream 5xx.

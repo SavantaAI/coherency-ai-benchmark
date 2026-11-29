@@ -271,12 +271,13 @@ def test_request_body_store_decodes_within_cap(gateway_factory, upstream):
     gw = gateway_factory(store_bodies=True, max_stored_body_bytes=4096)
     plain = b'{"model":"m","messages":[]}'
     gw.request("POST", "/anthropic/v1/messages", body=gzip.compress(plain), headers={"Content-Encoding": "gzip"})
-    gw.request("POST", "/anthropic/v1/messages", body=b"\x00\x01", headers={"Content-Encoding": "br <script>"})
+    # Round 5, 2.2: an undecodable model call is refused, so the store's withholding is shown on a path that is not one.
+    gw.request("POST", "/anthropic/v1/upload", body=b"\x00\x01", headers={"Content-Encoding": "br <script>"})
     # 50,000 bytes once decoded, from a small gzip body: over the 4096 cap.
     gw.request("POST", "/anthropic/v1/messages", body=gzip.compress(b"x" * 50000), headers={"Content-Encoding": "gzip"})
     # Two Content-Encoding lines are one stacked coding, which is not decoded.
     conn = gw.conn()
-    conn.putrequest("POST", "/anthropic/v1/messages")
+    conn.putrequest("POST", "/anthropic/v1/upload")
     conn.putheader("Content-Encoding", "gzip")
     conn.putheader("Content-Encoding", "gzip")
     data = gzip.compress(gzip.compress(plain))

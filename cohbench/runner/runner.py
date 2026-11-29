@@ -560,8 +560,6 @@ class Runner:
         """`_finish`'s body (round 7, 4b): every step runs through the one handler, the clock helpers are
         strict throughout, and `self.end` is assigned last, after the end's log line."""
         notes: list[str] = []
-        if self._noticed_ms is None:
-            self._noticed_ms = self.elapsed_ms()
         end_at: datetime = at or self.utcnow()  # until the end instant is chosen, inside the wind-up
         stopped_utc: str | None = None
         read_at: datetime | None = None
@@ -650,6 +648,12 @@ class Runner:
             assert chosen is not None
             end_at = chosen
 
+        def notice() -> None:
+            # Round 5, 2.5 (as on the Pi branch): the first clock read of wind-up goes through the handler.
+            if self._noticed_ms is None:
+                self._noticed_ms = self.elapsed_ms()
+
+        wind_up("the episode clock could not be read", notice)
         wind_up("the end instant could not be chosen", choose)
         self._end_at = end_at
         wind_up("the tree could not be stopped", stop)

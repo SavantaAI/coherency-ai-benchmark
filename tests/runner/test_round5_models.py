@@ -49,3 +49,47 @@ def test_the_run_manifest_counts_the_models_and_reasoning_observed_and_names_ano
     from cohbench.runner import run
 
     assert 'observed=record.observed_models(d.path("export"), cfg.model)' in inspect.getsource(run)
+
+
+def test_round5_2_6_a_given_model_option_is_merged_over_the_harness_s_defaults():
+    """Neon: any `--model-option` replaced Pi's options wholesale, silently dropping its forced
+    `thinking=off`."""
+    from cohbench.driver.episode import Episode
+    from cohbench.driver.harness import harness, model_settings
+
+    assert model_settings("pi", {"other": "x"}) == {"reasoning": "off", "other": "x"}
+    assert model_settings("pi", {"thinking": "high"}) == {"reasoning": "high"}
+    sel = harness("pi").model_selection("claude-haiku-5-5", {"other": "x"})
+    assert {"id": "thinking", "value": "off"} in sel["options"]
+    import inspect
+
+    assert "self.options = {**self.h.options, **(options or {})}" in inspect.getsource(Episode.__init__)
+
+
+def test_round5_2_7_the_driver_version_covers_the_gateway_the_images_and_delivery(tmp_path, monkeypatch):
+    """Neon: the hash covered only cohbench/driver and cohbench/env, so a change to the gateway, its
+    configuration or a Dockerfile left the version as it was."""
+    import shutil
+    from pathlib import Path
+
+    import cohbench.driver as drv
+
+    repo = Path(drv.__file__).resolve().parents[2]
+    copy = tmp_path / "repo"
+    for rel in ("cohbench/driver", "cohbench/env", "gateway", "docker"):
+        shutil.copytree(repo / rel, copy / rel, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(repo / "cohbench" / "delivery.py", copy / "cohbench" / "delivery.py")
+    monkeypatch.setattr(drv, "__file__", str(copy / "cohbench" / "driver" / "__init__.py"))
+    base = drv.driver_version()
+    for rel in ("gateway/proxy.py", "gateway/config.json", "docker/codex/config.toml", "cohbench/delivery.py"):
+        f = copy / rel
+        old = f.read_bytes()
+        f.write_bytes(old + b"\n")
+        assert drv.driver_version() != base, rel
+        f.write_bytes(old)
+    assert drv.driver_version() == base
+    import inspect
+
+    from cohbench.driver import export
+
+    assert '"driver_version": driver_version(), **ep.configured()' in inspect.getsource(export)

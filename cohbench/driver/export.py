@@ -397,11 +397,28 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
         # scanned in memory, unpacked into a private directory, then staged.
         import tempfile
 
+        from . import gateway_log
+
+        stopped: tuple[str, str | None] | None = None
         for name in ("gateway", "scripted"):
             if (env.site.gateway if name == "gateway" else env.site.scripted) is None:
                 continue
             with tempfile.TemporaryDirectory() as tmp:
-                got = env.site.copy_logs(name, Path(tmp) / "log", keys)
+                if name == "gateway":
+                    # Round 5, 2.4: the stopped main gateway's log is read once, by the retried reader
+                    # (round 4, A-6); the staged copy, the usage and the credential check all use it.
+                    try:
+                        records = ep._gateway_records(env.site.gateway.name, final=True, dest=Path(tmp) / "log")
+                    except gateway_log.LogUnread as exc:
+                        reasons.append(f"gateway: {exc}")
+                        if ep._subscription():
+                            stopped = (str(exc), None)
+                        continue
+                    if ep._subscription():
+                        stopped = ep._stopped_problem(records)
+                    got = {"dir": Path(tmp) / "log"}
+                else:
+                    got = env.site.copy_logs(name, Path(tmp) / "log", keys)
                 if not (got["dir"] / "requests.jsonl").exists():
                     reasons.append(f"{name}: no requests.jsonl")
                     continue
@@ -419,11 +436,10 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
             problem = server_tool_problem(env.final_usage)
             if problem is not None:
                 raise ExportFailed("server_tools", [problem])
-        # The last credential check, on the stopped main gateway's log, read
-        # by the one function for it (round 4, A-6).
-        found = ep.check_stopped_gateway(env.site.gateway.name)
-        if found is not None:
-            raise ExportFailed("credential", [found[0]], end_reason=found[1])
+        # The last credential check, on the stopped main gateway's log as read above (round 4, A-6;
+        # round 5, 2.4: the same copy, not a second read).
+        if stopped is not None:
+            raise ExportFailed("credential", [stopped[0]], end_reason=stopped[1])
         if reasons:
             raise ExportFailed("artifacts", reasons)
 
@@ -441,11 +457,15 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                 files = sorted(glob.glob(str(sdir / "sessions" / "**" / "*.jsonl"), recursive=True))
                 segments.append(Segment(threads, captured[n]["thread_id"], [prof.read_session(f) for f in files]))
             first = manifest["segments"][0]
+            from . import driver_version
+
             kinds = {s.message_id: KINDS[s.kind] for s in ep.sent if s.kind in KINDS and s.message_id and s.status == "accepted"} if "user_kinds" in ep.driver_events else {}
             kinds.update(user_kinds or {})
             hints = Hints(
                 workspace=ep.workspace_path, user_kinds=kinds, answers={**ep.answers, **(answers or {})}, runner=_runner_events(ep, end_reason, end_utc),
-                run_info={"harness": ep.h.name, "harness_version": first.get("harness_version"), "t3_version": first.get("t3_version"), "model": ep.model, "options": ep.options, "mode": ep.mode},
+                run_info={"harness": ep.h.name, "harness_version": first.get("harness_version"), "t3_version": first.get("t3_version"), "model": ep.model, "options": ep.options, "mode": ep.mode,
+                          # Round 5, 2.7: as the run manifest carries them.
+                          "driver_version": driver_version(), **ep.configured()},
                 # D-026: every harness's instruction file and the driver's ref
                 # namespaces, from the harness descriptions (the same lists the
                 # watcher was given).

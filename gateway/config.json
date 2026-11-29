@@ -18,7 +18,7 @@
     "host": "0.0.0.0",
     "port": 443,
     "tls_dir": "/run/gateway-tls",
-    "cert_days": 7,
+    "cert_days": 397,
     "ca_name": "Local Root CA",
     "ca_cert_file": "local-ca.crt"
   },

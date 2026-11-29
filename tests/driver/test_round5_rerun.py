@@ -97,7 +97,7 @@ def test_the_stopped_log_and_a_probe_copy_classify_by_the_same_rule():
     from cohbench.driver import episode, export
     from cohbench.runner import run
 
-    assert 'raise ExportFailed("credential", [found[0]], end_reason=found[1])' in inspect.getsource(export)
+    assert 'raise ExportFailed("credential", [stopped[0]], end_reason=stopped[1])' in inspect.getsource(export)
     assert "cred = classified(*found)" in inspect.getsource(episode.Episode)
     assert 's.fail(exc.end_reason or "export_rejected"' in inspect.getsource(run)
 

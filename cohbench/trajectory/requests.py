@@ -58,10 +58,11 @@ def render_prompts(prompts: list[dict[str, Any]]) -> str:
 
 def asked_text(item: dict[str, Any]) -> str:
     """What a question that returns at once says to the user, as a message
-    does (round neon, M2): its questions and options, without the header
-    the harness puts on a question form. The driver reports this text and
-    the trajectory holds it, so the runner judges what the scorer reads."""
-    return render_prompts([{**p, "header": None} for p in prompts_of(item)])
+    does (round neon, M2): its header, questions and options, rendered as a
+    blocking question's are (round 5, 2.8: the user sees the header either
+    way). The driver reports this text and the trajectory holds it, so the
+    runner judges what the scorer reads."""
+    return render_prompts(prompts_of(item))
 
 
 __all__ = ["asked_text", "blocks", "prompts_of", "render_prompts", "returns_at_once"]

@@ -264,7 +264,7 @@ class SharedState:
         self.users = 0
         # Forwarded calls whose end row is not written yet, by request id, and
         # those whose end row the stop wrote (round 4, A-5).
-        self.open_calls: dict[str, tuple["GatewayHandler", dict]] = {}
+        self.open_calls: dict[str, tuple["GatewayHandler", dict, "Relay | None"]] = {}
         self.stopped_ids: set[str] = set()
 
     def end_open_calls(self, grace_s: float) -> int:
@@ -282,8 +282,8 @@ class SharedState:
         with self.lock:
             left = list(self.open_calls.values())
             self.open_calls.clear()
-            self.stopped_ids.update(h._request_id for h, _ in left)
-        for handler, record in left:
+            self.stopped_ids.update(h._request_id for h, _, _ in left)
+        for handler, record, relay in left:
             for _ in range(5):
                 try:
                     row = dict(record)  # the handler may still be writing to it
@@ -292,6 +292,13 @@ class SharedState:
                     time.sleep(0.01)
             else:
                 row = {}
+            if relay is not None:
+                # Round 5, 2.3: what the stream had already yielded (tokens, the answering model, a
+                # server-side tool) stays on the row.
+                try:
+                    relay.finish_into(row, transport_complete=False)
+                except Exception:  # noqa: BLE001 - the handler may be mid-update; the row keeps what it has
+                    pass
             row.update(gateway_error="gateway_stopped", relay_complete=False, stopped_at=utc_now())
             handler._log(row, stopping=True)
         return len(left)
@@ -895,9 +902,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
         state = self.server.state
         with state.lock:
-            state.open_calls.pop(self._request_id, None)
             if not stopping and self._request_id in state.stopped_ids:
+                state.open_calls.pop(self._request_id, None)
                 return  # the stop already wrote this call's end row (A-5)
+            # Round 5, 2.3: the end row is written before the call leaves the registry, under the
+            # same lock, so a stop in between neither misses the call nor writes it twice.
+            self._write_row(fields)
+            state.open_calls.pop(self._request_id, None)
+
+    def _write_row(self, fields: dict) -> None:
         route = self._route
         end = self._done_at if self._done_at is not None else time.monotonic()
         record = {
@@ -1214,7 +1227,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
             parsed = _whole_json(body, self.headers.get_all("Content-Encoding"))
             if parsed is _UNREADABLE:
-                narrowing["server_tools_unchecked"] = True
+                # Round 5, 2.2: a model call whose body the gateway cannot decode (a coding it cannot
+                # undo) cannot be checked
+                # for a provider-run tool, so it is refused with an explicit record, never forwarded.
+                self.close_connection = True
+                self._refuse(400, "request_not_inspectable", {"request_bytes": len(body), "server_tools_unchecked": True})
+                return
             else:
                 from .usage import declared_reasoning
 
@@ -1264,7 +1282,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         resp = None
         self._deferred = []
         with self.server.state.lock:
-            self.server.state.open_calls[self._request_id] = (self, record)
+            self.server.state.open_calls[self._request_id] = (self, record, relay)
         try:
             try:
                 upstream.connect()

@@ -84,7 +84,7 @@ class Harness:
             raise ValueError(f"{self.name} has no model slug form for provider {provider!r}") from None
 
     def model_selection(self, model: str, options: dict[str, str] | None = None, provider: str = "anthropic") -> dict:
-        opts = dict(self.options if options is None else options)
+        opts = {**self.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
         return {"instanceId": self.provider_instance, "model": self.model_slug(model, provider), "options": [{"id": k, "value": v} for k, v in opts.items()]}
 
     def default_model_files(self, model: str, options: dict[str, str] | None = None, provider: str = "anthropic") -> dict[str, str]:
@@ -93,7 +93,7 @@ class Harness:
         Empty for a native harness."""
         if not self.reference:
             return {}
-        opts = dict(self.options if options is None else options)
+        opts = {**self.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
         if self.name == "pi":
             pi_provider, bare = self.model_slug(model, provider).split("/", 1)
             body = {"defaultProvider": pi_provider, "defaultModel": bare, "defaultThinkingLevel": opts.get("thinking", "off")}
@@ -108,7 +108,7 @@ class Harness:
         settings file does. Codex only; empty for every other harness."""
         if self.name != "codex":
             return {}
-        opts = dict(self.options if options is None else options)
+        opts = {**self.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
         body = f"model = {json.dumps(model)}\n"
         if opts.get("reasoningEffort"):
             body += f"model_reasoning_effort = {json.dumps(str(opts['reasoningEffort']))}\n"
@@ -224,7 +224,7 @@ def model_settings(name: str, options: dict[str, str] | None = None) -> dict[str
     its own id where no shared key is known. A row of the report: one model
     at two reasoning settings is two rows of one column."""
     h = harness(name)
-    opts = dict(h.options if options is None else options)
+    opts = {**h.options, **(options or {})}  # round 5, 2.6: merged over the defaults
     return {h.setting_keys.get(k, k): str(v) for k, v in sorted(opts.items())}
 
 

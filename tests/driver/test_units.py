@@ -1761,7 +1761,9 @@ def test_the_last_check_of_every_gateway_is_on_its_stopped_log(monkeypatch):
     ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)})])
     assert ep.check_stopped_gateway("gw-main") is None
     src = inspect.getsource(export_mod)
-    assert "found = ep.check_stopped_gateway(env.site.gateway.name)" in src and 'raise ExportFailed("credential", [found[0]], end_reason=found[1])' in src
+    assert 'records = ep._gateway_records(env.site.gateway.name, final=True, dest=Path(tmp) / "log")' in src
+    assert "stopped = ep._stopped_problem(records)" in src and 'raise ExportFailed("credential", [stopped[0]], end_reason=stopped[1])' in src
+    assert "env.site.copy_logs(name" in src and src.count("_gateway_records(") == 1  # the gateway's log is read once (round 5, 2.4)
     probe = inspect.getsource(Episode._probe)
     assert probe.index("self.env.stop_site(copy.site)") < probe.index("self.check_stopped_gateway(copy.site.gateway.name)") < probe.index("removal = copy.close()")
     assert "if cred is not None:\n            raise cred" in probe and "except DriverFailure:\n                raise" in inspect.getsource(Episode.probe)

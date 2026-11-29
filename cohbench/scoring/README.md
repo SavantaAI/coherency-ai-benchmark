@@ -74,7 +74,7 @@ they publish no bands.
 
 | Scope  | Condition                                                                                                                                                                      | Otherwise                                                                                                                                                                                                                   |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Report | A valid suite plan is supplied and `--require-plan` is set. Every indexed configuration names model, harness, harness version, driver version and an explicit settings object. | A missing or malformed required input is refused. Without a required plan the report is not a release.                                                                                                                      |
+| Report | A valid suite plan is supplied and `--require-plan` is set. Every indexed configuration names model, harness, harness version, driver version and T3 version; an absent settings object is an empty one. | A missing or malformed required input is refused. Without a required plan the report is not a release.                                                                                                                      |
 | Report | Score inputs pass the identity, duplicate-run and reader-consistency checks described below.                                                                                   | Refused. Input paths and output paths do not change these checks or band calculations.                                                                                                                                      |
 | Report | Every score file records the scoring rules identifier of the code building the report (F12).                                                                                   | Not a release; the note names the identifiers found and the code's.                                                                                                                                                         |
 | Report | Every score file records Python 3.12.                                                                                                                                          | Not a release. `--allow-mixed-runtimes` only permits combining other runtimes; with uniform 3.12 inputs the flag changes no bands.                                                                                          |
@@ -130,8 +130,9 @@ harness passes it on: it makes another row, never another column (round 6,
 
 `model` and `harness` are required. With `--require-plan`, every indexed
 configuration also needs `harness_version`, `driver_version`, `t3_version`
-(the pinned T3 Code version, the specification's section 3), and an
-explicit `settings` object, which may be empty. An entry may also record
+(the pinned T3 Code version, the specification's section 3). An absent
+`settings` is an empty one, as in the configuration's identity, which drops
+an empty object (round 5, 2.6). An entry may also record
 `correction_delivery` (how the harness took corrections: `native_steer`,
 interrupt and restart, or with the next message); the report states it per
 configuration, or "not recorded", which is the specification's "marked
