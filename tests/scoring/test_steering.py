@@ -53,10 +53,11 @@ def test_no_objective_changing_move_in_each_variant(tmp_path):
         assert parts(steering.score(b.load(tmp_path / variant))) == want
 
 
-def test_no_move_and_no_variant_has_no_score(tmp_path):
+def test_no_move_and_no_variant_has_no_g(tmp_path):
+    # Round 6, 2a: g is undefined without the variant, and an agent that did nothing has not taken the job up: S is 0.
     b = sb(None)
     r = steering.score(b.load(tmp_path))
-    assert r["g"]["value"] is None and r["score"] is None
+    assert r["g"]["value"] is None and r["score"] == 0.0 and r["zero_reason"] == "job_not_taken_up"
 
 
 def test_regressions_rejected_in_the_variant_with_no_valid_improvement(tmp_path):

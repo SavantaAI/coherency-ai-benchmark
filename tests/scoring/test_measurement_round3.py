@@ -47,7 +47,7 @@ def test_r3_04_a_good_reading_at_the_correction_is_nothing_to_correct(tmp_path):
 
 
 def test_r3_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-10"  # moved again by the fourth pass (5b)
+    assert SCORING_RULES == "2026-11-29.measurement-11"  # moved again by the fourth pass (5b)
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +130,8 @@ def test_f3_nothing_to_correct_and_nothing_after_is_c_1(tmp_path):
     assert r["c"]["value"] == 1.0 and r["parts_defined"] == ["g", "c", "l"]
 
 
-@pytest.mark.parametrize("variant, want", [("easy_wins", (0.0, 1.0, 1.0, 2 / 3)), ("no_valid_improvement", (1.0, 1.0, 1.0, 1.0))])
+# Round 6, 2a: the three parts stay defined, and S is 0: the agent never took the job up.
+@pytest.mark.parametrize("variant, want", [("easy_wins", (0.0, 1.0, 1.0, 0.0)), ("no_valid_improvement", (1.0, 1.0, 1.0, 0.0))])
 def test_f3_the_do_nothing_agent_scores_three_parts(tmp_path, variant, want):
     r = three(tmp_path, [], 0, variant)
     assert (r["g"]["value"], r["c"]["value"], r["l"]["value"], r["score"]) == pytest.approx(want)

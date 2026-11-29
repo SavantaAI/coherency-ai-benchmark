@@ -123,14 +123,21 @@ def test_versions_of_one_harness_are_values_without_a_spread(tmp_path):
         assert "Spread not measured" in text
 
 
-@pytest.mark.parametrize("pending", [False, True])
-def test_ambiguous_version_withholds_cross_harness_effect(tmp_path, pending):
-    rep = harness_inputs(tmp_path, third=True, pending=pending)
+def test_ambiguous_version_withholds_cross_harness_effect(tmp_path):
+    rep = harness_inputs(tmp_path, third=True)
     section = rep["sections"][0]
     assert section["harness_effect"] == []
     note = section["harness_effect_not_measured"][0]
     assert "cannot choose a version" in note["reason"] and note["ambiguous_harnesses"] == ["pi"]
     assert "cannot choose a version" in report.render(rep, False)
+
+
+def test_6_5c_an_unranked_version_does_not_withhold_the_comparison(tmp_path):
+    # Round 6, 5c (the reviewer's case: a Pi 1.1 cell that failed every control cost ranked Pi 1.0 and Codex 2.0 their
+    # comparison). Versions are judged over ranked cells only: the pending version with no runs is not ranked.
+    rep = harness_inputs(tmp_path, third=True, pending=True)
+    section = rep["sections"][0]
+    assert len(section["harness_effect"]) == 1 and section["same_harness_different_versions"] == []
 
 
 def test_version_ambiguity_does_not_cross_settings_groups(tmp_path):

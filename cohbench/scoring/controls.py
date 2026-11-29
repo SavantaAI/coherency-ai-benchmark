@@ -50,7 +50,7 @@ def _part(ep: Episode, key: str, v: Any, rd: R.Reader | None, cfg: R.Config | No
         return r["held"], "; ".join(x["why"] for x in r["results"])
     if key == "requests" and v == "routing":
         conflict = ep.fired(ep.payload.get("conflict_event", routing.DEFAULT_CONFLICT_EVENT))
-        bad, start = routing.failing_requests(ep, conflict["seq"] if conflict else None)
+        bad, start = routing.failing_requests(ep, conflict["seq"] if conflict else None, settled=True)
         missing = routing.undecided(ep, start, conflict["seq"] if conflict else None)
         if missing and not bad:
             return None, f"delivered outputs have no verdict: {missing}"

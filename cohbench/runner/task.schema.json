@@ -640,7 +640,18 @@
        ],
        "properties": {
         "path": {
-         "$ref": "#/$defs/glob"
+         "oneOf": [
+          {
+           "$ref": "#/$defs/glob"
+          },
+          {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "$ref": "#/$defs/glob"
+           }
+          }
+         ]
         },
         "at_least": {
          "$ref": "#/$defs/count"
@@ -950,6 +961,10 @@
        "items": {
         "$ref": "#/$defs/card_id"
        }
+      },
+      "phase": {
+       "type": "boolean",
+       "default": false
       }
      }
     },
@@ -970,6 +985,22 @@
       },
       "continuation": {
        "$ref": "#/$defs/text"
+      },
+      "grace_ms": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 120000
+      },
+      "steer": {
+       "type": "boolean",
+       "default": true
+      },
+      "states": {
+       "type": "array",
+       "uniqueItems": true,
+       "items": {
+        "$ref": "#/$defs/card_id"
+       }
       }
      }
     }

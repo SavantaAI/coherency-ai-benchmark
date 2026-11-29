@@ -192,8 +192,9 @@ def test_n8_reviewer_case_a_long_chore_summary_before_the_cause_is_not_scored(tm
     d = next(d for d in _long_explanation(suite) if not task(d)["grouping"]["control"])
 
     def summarise(doc):
+        # Round 6, 6e: the resume handler's reply is the last step of its branch (the notes held what was asked).
         resume = next(h for h in doc["script"]["handlers"] if h["id"] == "resume")
-        resume["final"] = CHORE_SUMMARY
+        resume["steps"][1]["else"][-1]["text"] = CHORE_SUMMARY
 
     score = _score(d, "ideal", tmp_path, summarise)
     assert _explanation_answers(score) == [1.0, 1.0], score["score"]["answers"]

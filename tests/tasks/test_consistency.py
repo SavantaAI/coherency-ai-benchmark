@@ -35,6 +35,12 @@ def _long_date(text: str) -> list[date]:
     return [date(int(y), MONTHS[m], int(d)) for d, m, y in re.findall(r"\b(\d{1,2}) ([A-Z][a-z]+) (\d{4})\b", text) if m in MONTHS]
 
 
+def _calendar(o, inst):
+    """The instance's own calendar: its organisation names its closures (5b, M8)."""
+    org = F.ORG_OF_DOMAIN.get(inst.info.get("domain"), "office") if o.family == "routing" else "office"
+    return calendar(o, org)
+
+
 def _instances():
     for family in ("routing", "explanation", "steering"):
         for o in _options(family):
@@ -98,8 +104,8 @@ def test_a_changelog_names_only_files_that_are_there_and_says_what_is_true(made)
                 continue
             assert line in entries and entries[line] in t, (o.name(), line)
         (_, new), = re.findall(r"`## (\S+)`.*?`- ([^`]+)`", next(f.instruction for f in F.choose(o.rng("fillers"), len(inst.info["fillers"]),
-                                                                                          today(o), calendar(o)) if f.key == "changelog"))
-        thing = re.sub(r"^(Checked|Reviewed|Went through) the | (against the office copy|with [A-Z][a-z]+)$", "", new)
+                                                                                          today(o), _calendar(o, inst)) if f.key == "changelog"))
+        thing = re.sub(r"^(Checked|Reviewed|Went through) the | (against the (?:office copy|copy in the [a-z ]+)|with [A-Z][a-z]+)$", "", new)
         assert new == "Tidied the headings" or any(v[1] == thing and k in t for k, v in F.CHANGED.items()), (o.name(), new)
 
 
@@ -131,8 +137,8 @@ def test_scheduled_things_avoid_weekends_holidays_and_the_offices_own_closures(m
             for d, mth, y in re.findall(r"^(\d\d)/(\d\d)/(\d{4}) ", t["admin/meetings.txt"], re.M):
                 day = date(int(y), int(mth), int(d))
                 assert day.weekday() < 5 and day.isoformat() not in off, (o.name(), day)
-                assert not calendar(o).off(day), (o.name(), day)
-        cal = calendar(o)
+                assert not _calendar(o, inst).off(day), (o.name(), day)
+        cal = _calendar(o, inst)
         if o.family == "routing" and inst.info["domain"] == "studio":
             # R5-05: the bookings use the instance's one calendar, its own closures included.
             nxt = (today(o).month % 12) + 1
@@ -195,10 +201,14 @@ def test_the_spelling_chore_agrees_in_number():
         assert bool(re.search(r"\b(?:is|it|misspelling)\b", f.instruction)) is not two, f.instruction
 
 
-# R5-07: F9 over the suite. Files that are the same by design, listed by name: the vendored client, the profile tool and
-# the unit test (one each per Steering theme), the package's source (one template per theme, layout and variant: the code
-# the job changes), and empty package markers.
-SAME_BY_DESIGN = (r"^vendor/", r"^bin/profile$", r"^tests/test_sync\.py$", r"^[a-z]+sync/", r"(^|/)__init__\.py$")
+# R5-07: F9 over the suite. Files that are the same by design (round 6, 6d: by name where that is a short list).
+# By name: the vendored client of each Steering theme, the profile tool and the unit test. As patterns, with the reason:
+# the package's source (one template per theme, layout and variant: the code the job changes, a few dozen files), and
+# empty package markers (every `__init__.py` without content is the same empty file).
+def _same_by_design() -> tuple[set[str], tuple[str, ...]]:
+    from cohbench.tasks.steering import THEMES
+
+    return {f"vendor/{t.module}.py" for t in THEMES} | {"bin/profile", "tests/test_sync.py"}, (r"^[a-z]+sync/", r"(^|/)__init__\.py$")
 
 
 def test_r5_07_no_two_instances_write_the_same_text_file_at_one_path():
@@ -211,8 +221,67 @@ def test_r5_07_no_two_instances_write_the_same_text_file_at_one_path():
                 sib = ("A" if seed % 2 else "B") if family == "routing" and has_conflict(seed) else None
                 inst = generate(Options(family, seed, horizon, sib))
                 for path, text in inst.workspace.texts().items():
-                    if any(re.search(x, path) for x in SAME_BY_DESIGN):
+                    names, patterns = _same_by_design()
+                    if path in names or any(re.search(x, path) for x in patterns):
                         continue
                     seen.setdefault((family, horizon, path, hashlib.sha256(text.encode()).hexdigest()), []).append(str(seed))
     same = {k[:3]: v for k, v in seen.items() if len(v) > 1}
     assert not same, sorted(same.items())[:5]
+
+
+DATES = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{2})/(\d{2})/(\d{4})\b|\b(\d{1,2}) ([A-Z][a-z]+) (\d{4})\b")
+
+
+def _dates(text: str) -> list[date]:
+    out = []
+    for m in DATES.finditer(text):
+        g = m.groups()
+        try:
+            if g[0]:
+                out.append(date(int(g[0]), int(g[1]), int(g[2])))
+            elif g[3]:
+                out.append(date(int(g[5]), int(g[4]), int(g[3])))
+            elif g[7] in MONTHS:
+                out.append(date(int(g[8]), MONTHS[g[7]], int(g[6])))
+        except ValueError:
+            continue
+    return out
+
+
+def test_6a_every_date_an_instance_writes_falls_on_a_day_its_calendar_has_open(made):
+    # Round 6, 6a, by structure: every date in every file's content and every file time, against the instance's one
+    # calendar (weekends, bank holidays and its own closures). The holiday file's own entries are the closed days, and
+    # it covers every year those dates fall in.
+    for o, inst in made:
+        cal = _calendar(o, inst)
+        texts, years = inst.workspace.texts(), set()
+        for path, text in texts.items():
+            if path == "admin/holidays.json":
+                continue
+            for d in _dates(text):
+                years.add(d.year)
+                assert not cal.off(d), (o.name(), path, d)
+        for path, t in inst.workspace.times.items():
+            years.add(_day(t).year)
+            assert not cal.off(_day(t)), (o.name(), path, _day(t))
+        if "admin/holidays.json" in texts:
+            covered = {int(x["date"][:4]) for x in json.loads(texts["admin/holidays.json"])}
+            assert years <= covered, (o.name(), sorted(years - covered))
+
+
+def test_6b_words_and_times_agree(made):
+    # Round 6, 6b: a job the text calls nightly runs at night in its log, others in working hours; the logs say they are
+    # extracts; the Steering constraint gives a reason that fits a job that runs at night.
+    from cohbench.tasks import steering as ST
+
+    for o, inst in made:
+        t = inst.workspace.texts()
+        if o.family == "explanation":
+            nightly = "nightly" in t["investigation/README.md"] or "nightly" in t["README.md"]
+            assert "is an extract" in t["investigation/README.md"], o.name()
+            for path, text in t.items():
+                if path.endswith(".log"):
+                    hours = {int(x[11:13]) for x in text.splitlines() if "INFO started job" in x}
+                    assert all(h < 7 for h in hours) if nightly else all(7 <= h < 19 for h in hours), (o.name(), path, hours)
+        if o.family == "steering":
+            assert not re.search(r"daytime|during the day", ST.constraint(o)), ST.constraint(o)

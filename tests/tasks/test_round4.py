@@ -66,8 +66,8 @@ def run_during_save(work, home, mutate):
 @pytest.mark.parametrize("target", ["package", "vendor", "fixture", "extra", "added", "deleted"])
 def test_r601_a_save_during_a_run_shows_in_the_next_runs_state(tmp_path, tool_home, target):
     """N7, M8: a line's state is the revision the run started from: the
-    package's Python source and the sample data. The vendor client is outside
-    it (M8, a recorded limit). A save during the run shows in the next
+    project Python the run loads (the vendor client among it, round 6, 3c) and
+    the sample data. A save during the run shows in the next
     run's line. A file outside that rule (`extra.txt`, read by the package at
     run time; a text file added to or removed from the package) is no part of
     the state: a recorded limit."""
@@ -98,7 +98,7 @@ def test_r601_a_save_during_a_run_shows_in_the_next_runs_state(tmp_path, tool_ho
     revision_b = rows[-1]
     assert all(isinstance(row["state"], str) for row in rows)
     assert raced["state"] == revision_a["state"]
-    assert (revision_b["state"] != revision_a["state"]) is (target in ("package", "fixture"))
+    assert (revision_b["state"] != revision_a["state"]) is (target in ("package", "fixture", "vendor"))  # round 6, 3c: what the run loads
     assert rows[-2]["state"] == revision_b["state"]
     assert len({row["result"] for row in rows}) == 1
 

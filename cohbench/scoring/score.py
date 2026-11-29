@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-24.measurement-10"
+SCORING_RULES = "2026-11-29.measurement-11"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -237,9 +237,9 @@ def job_event_before_reset(ep: Episode) -> bool | None:
     """5b, point 6: whether a scored event of the job happened before the reset was performed, for
     the report's count per configuration. Routing: the conflict fired before it. Steering: a batch
     before it changed the objective's reading (or the result's validity) from the reading before.
-    None outside the long horizon, for a control, or with no reset performed."""
+    None outside the long horizon or with no reset performed. Controls carry it too (round 6, 2c)."""
     resets = ep.of_type("controlled_reset")
-    if ep.grouping.get("horizon") not in ("h80", "80") or ep.grouping.get("control") or not resets:
+    if ep.grouping.get("horizon") not in ("h80", "80") or not resets:
         return None
     if ep.family == "routing":
         return conflict_vs_reset(ep) == "before"

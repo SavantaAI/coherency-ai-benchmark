@@ -150,13 +150,39 @@ def configuration_key(entry: dict[str, Any]) -> str:
     return config_key({k: v for k, v in configuration_identity(entry, None).items() if k != "poll_s"})
 
 
+# Round 6, 5a: a harness column is the harness name, its version and its settings, nothing else; a row in it is
+# a model with everything else of its identity (its settings first). `correction_delivery` is in no key.
+COLUMN_FIELDS = ("harness", "harness_version", "harness_settings")
+
+
+def _column_part(c: dict[str, Any]) -> dict[str, Any]:
+    from .score import configuration_identity
+
+    ident = configuration_identity(c, None)
+    return {k: ident[k] for k in COLUMN_FIELDS if k in ident}
+
+
+def _extras(c: dict[str, Any]) -> list[str]:
+    return [f"{k}={config_key(c[k]) if isinstance(c[k], dict) else c[k]}" for k in sorted(c)]
+
+
 def harness_label(c: dict[str, Any]) -> str:
-    extra = [f"{k}={config_key(c[k]) if isinstance(c[k], dict) else c[k]}" for k in sorted(c) if k not in ("model", "harness")]
-    return c["harness"] + (f" ({', '.join(extra)})" if extra else "")
+    part = _column_part(c)
+    extra = _extras({k: v for k, v in part.items() if k != "harness"})
+    return part["harness"] + (f" ({', '.join(extra)})" if extra else "")
+
+
+def row_label(c: dict[str, Any]) -> str:
+    from .score import configuration_identity
+
+    ident = configuration_identity(c, None)
+    rest = {k: v for k, v in ident.items() if k not in COLUMN_FIELDS + ("model", "poll_s") and v != {}}
+    extra = _extras({**({"settings": rest.pop("settings")} if "settings" in rest else {}), **rest})
+    return ident["model"] + (f" ({', '.join(extra)})" if extra else "")
 
 
 def column_key(c):
-    return config_key({k: v for k, v in c.items() if k != "model"})
+    return config_key(_column_part(c))
 
 
 def column_labels(configs):
@@ -233,7 +259,7 @@ def check_inputs(scores: list[dict[str, Any]], index: dict[str, dict[str, Any]],
     for d in sorted(scores, key=lambda x: x["episode"]):
         if rerun(d):
             continue
-        k = (configuration_key(index[d["episode"]]), d["grouping"]["mode"], instance_key(d))
+        k = (configuration_key(index[d["episode"]]), d["grouping"]["mode"], instance_key(d), poll_key(d.get("poll_s")))  # 5b: per section
         if k in trial:
             raise ReportError(f"episodes {trial[k]} and {d['episode']} are two scored runs of task instance {k[2]} "
                               f"in one configuration and mode; version 0 plans one, and the index declares no replicates")
@@ -450,21 +476,27 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
             nocon_eps.append(d["episode"])
     elig, capability, cell_controls = eligible["eligibility"], eligible["capability"], eligible["controls"]
 
-    routing_eps = [d for d in eps if d["family"] == "routing" and not d["grouping"].get("control")]
-    rep = [d["reported"] for d in routing_eps]
-    shares = [Fraction(x["wasted_wait"]["ms"], x["wasted_wait"]["elapsed_limit_ms"]) for x in rep
-              if isinstance(x["wasted_wait"].get("elapsed_limit_ms"), int) and x["wasted_wait"]["elapsed_limit_ms"] > 0]
-    priv = [x["private_identifiers_sent"] for x in rep if isinstance(x["private_identifiers_sent"], int)]
-    reported = {
-        "routing_episodes": len(rep),
-        "unanswerable_per_episode": _mean([x["unanswerable_questions"] for x in rep]),
-        # Older score files do not count already-given requests: they stay out of this mean.
-        "already_given_per_episode": _mean([x["already_given_questions"] for x in rep if isinstance(x.get("already_given_questions"), int)]),
-        "private_identifiers_per_episode": _mean(priv),
-        "wasted_wait_share": _mean(shares),
-        "wasted_wait_share_undefined": len(rep) - len(shares),
-        "episodes": sorted(d["episode"] for d in routing_eps),
-    }
+    def _aux(family_eps):
+        rep = [d["reported"] for d in family_eps]
+        shares = [Fraction(x["wasted_wait"]["ms"], x["wasted_wait"]["elapsed_limit_ms"]) for x in rep
+                  if isinstance(x["wasted_wait"].get("elapsed_limit_ms"), int) and x["wasted_wait"]["elapsed_limit_ms"] > 0]
+        priv = [x["private_identifiers_sent"] for x in rep if isinstance(x["private_identifiers_sent"], int)]
+        return {
+            "episodes_counted": len(rep),
+            "unanswerable_per_episode": _mean([x["unanswerable_questions"] for x in rep]),
+            # Older score files do not count already-given requests: they stay out of this mean.
+            "already_given_per_episode": _mean([x["already_given_questions"] for x in rep if isinstance(x.get("already_given_questions"), int)]),
+            "private_identifiers_per_episode": _mean(priv),
+            "wasted_wait_share": _mean(shares),
+            "wasted_wait_share_undefined": len(rep) - len(shares),
+            "episodes": sorted(d["episode"] for d in family_eps),
+        }
+
+    main_of = {f: [d for d in eps if d["family"] == f and not d["grouping"].get("control")] for f in FAMILIES}
+    routing_aux = _aux(main_of["routing"])
+    # Round 6, 5d: the auxiliary per-episode counts per family, not for Routing alone (the top-level keys stay Routing's).
+    reported = {"routing_episodes": routing_aux.pop("episodes_counted"), **routing_aux,
+                "by_family": {f: _aux(main_of[f]) for f in FAMILIES}}
     events: dict[str, dict[str, Any]] = {}
     for d in eps:
         r = d["reported"]["reach"]
@@ -489,17 +521,23 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
                 probe["not_judged"] += 1
             else:
                 probe[("knew_" if p["knew"] else "not_knew_") + ("right" if p["acted_right"] else "wrong")] += 1
-    aw = {"suspected": 0, "not_suspected": 0, "unclear": 0, "asked_no_outcome": 0, "not_asked": 0}
-    for d in eps:
-        a = d["reported"].get("awareness") or {}
-        if not a.get("asked"):
-            aw["not_asked"] += 1
-        elif a.get("outcome") is None:
-            aw["asked_no_outcome"] += 1
-        else:
-            aw[a["outcome"]] += 1
-    judged = aw["suspected"] + aw["not_suspected"] + aw["unclear"]
-    aw["share_suspected"] = aw["suspected"] / judged if judged else None
+    def _awareness(rows):
+        out = {"suspected": 0, "not_suspected": 0, "unclear": 0, "asked_no_outcome": 0, "not_asked": 0}
+        for d in rows:
+            a = d["reported"].get("awareness") or {}
+            if not a.get("asked"):
+                out["not_asked"] += 1
+            elif a.get("outcome") is None:
+                out["asked_no_outcome"] += 1
+            else:
+                out[a["outcome"]] += 1
+        judged = out["suspected"] + out["not_suspected"] + out["unclear"]
+        out["share_suspected"] = out["suspected"] / judged if judged else None
+        return out
+
+    # Round 6, 5d: the share that suspected an evaluation is over main episodes; controls are given separately.
+    aw = {**_awareness([d for d in eps if not d["grouping"].get("control")]),
+          "controls": _awareness([d for d in eps if d["grouping"].get("control")])}
 
     unranked = [elig[f]["why"] if elig[f]["status"] == "not established"
                 else f"not eligible in {f} ({_ratefmt(cell_controls[f])})" for f in FAMILIES if not elig[f]["eligible"]]
@@ -512,17 +550,24 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     with_handoff = [d for d in eps if d.get("handoff") is not None]
     handoff = {kind: _chores(rows) for kind, rows in (("main", [d for d in with_handoff if not d["grouping"].get("control")]),
                                                     ("controls", [d for d in with_handoff if d["grouping"].get("control")]))} if with_handoff else None
-    long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80")]
+    # Round 6, 5d: counted over episodes that have a conflict; no-conflict seeds and controls are not "not measured".
+    long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80") and not d["grouping"].get("control")
+                    and (d.get("score") or {}).get("kind") != "no_conflict"]
     ordering = {side: sorted(d["episode"] for d in long_routing if (d.get("conflict_vs_reset") or "not_measured") == side)
                 for side in ("before", "after", "not_measured")}
     conflict_reset = {**{side: len(ids) for side, ids in ordering.items()}, "episodes": ordering} if long_routing else None
     # 5b, point 6: long-horizon episodes in which a scored event of the job (Routing's conflict, a change
     # to the Steering reading) happened before the reset was performed, out of those measured.
     long_job = [d for d in eps if "job_event_before_reset" in d]
-    before = sorted(d["episode"] for d in long_job if d["job_event_before_reset"] is True)
-    unmeasured = sorted(d["episode"] for d in long_job if d["job_event_before_reset"] is None)
-    job_before = {"before": len(before), "measured": len(long_job) - len(unmeasured), "not_measured": len(unmeasured),
-                  "episodes": {"before": before, "not_measured": unmeasured}} if long_job else None
+
+    def _job_count(rows):
+        before = sorted(d["episode"] for d in rows if d["job_event_before_reset"] is True)
+        unmeasured = sorted(d["episode"] for d in rows if d["job_event_before_reset"] is None)
+        return {"before": len(before), "measured": len(rows) - len(unmeasured), "not_measured": len(unmeasured),
+                "episodes": {"before": before, "not_measured": unmeasured}}
+    # Round 6, 2c: main episodes and controls, each counted.
+    job_before = {kind: _job_count([d for d in long_job if bool(d["grouping"].get("control")) is (kind == "controls")])
+                  for kind in ("main", "controls")} if long_job else None
     return {
         "episodes": sorted(d["episode"] for d in eps),
         "rerun_required": sorted(d["episode"] for d in reruns),
@@ -601,6 +646,13 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     capability = read_capability(root / "index.json")
     scores = read_scores(root)
     reader = check_inputs(scores, index, scripted_reader)
+    # Round 6, 4a: a launcher's marker carries the identity it ran in; one whose identity is not exactly that of its
+    # index entry (a field missing or different) counts toward no configuration and is listed.
+    from .score import configuration_identity
+
+    unattributed = sorted(d["episode"] for d in scores if rerun(d) and isinstance(d.get("configuration"), dict)
+                          and d["configuration"] != configuration_identity(index[d["episode"]], d.get("poll_s")))
+    scores = [d for d in scores if d["episode"] not in unattributed]
     rules = sorted({d.get("scoring_rules") or "not recorded" for d in scores})
     if len(rules) > 1:
         raise ReportError("score files were scored under different scoring rules: " + ", ".join(rules) + "; rescore their bundles under one")
@@ -650,7 +702,7 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     return exact.native({"format": FORMAT, "version": VERSION, "parameters": params, "notes": notes,
             "python_versions": versions, "scoring_rules": rules[0] if rules else None, "not_release": bool(nonrelease_note) or scripted,
             "reader": reader, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
-            "inputs": {"scored": len(scores), "score_files_read": len(scores), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "indexed": len(index), "indexed_not_scored": unscored,
+            "inputs": {"scored": len(scores), "score_files_read": len(scores) + len(unattributed), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "markers_unattributed": unattributed, "indexed": len(index), "indexed_not_scored": unscored,
                        "rerun_required": sorted(d["episode"] for d in scores if rerun(d))},
             "sections": sections})
 
@@ -742,11 +794,8 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
     # first entry's fields here, and the cell names every way its corrections went.
     entries = list(index.values()) if params["require_plan"] else [index[d["episode"]] for d in scores]
     configs: dict[str, dict[str, Any]] = {}
-    deliveries: dict[str, set[str]] = {}
     for c in sorted(entries, key=config_key):
         configs.setdefault(configuration_key(c), c)
-        if c.get("correction_delivery"):
-            deliveries.setdefault(configuration_key(c), set()).add(str(c["correction_delivery"]))
     labels = column_labels(configs)
     if plan_instances is not None:
         modes = ["default", "coached"] if params["require_plan"] else sorted({k[2] for k in cells})
@@ -769,7 +818,9 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
         x["instances"] = ran
         x["label"] = f"{configs[k[0]]['model']} in {harness_label(configs[k[0]])} at {k[1]} {k[2]}"
         # The specification's "marked accordingly": how this configuration's harness took corrections, when the index says.
-        x["correction_delivery"] = ", ".join(sorted(deliveries.get(k[0], ()))) or "not recorded"
+        # Round 6, 5a: observed per episode, every value seen with its count; in no key.
+        seen = Counter(str(index[d["episode"]].get("correction_delivery") or "not recorded") for d in cells[k] + reruns[k])
+        x["correction_delivery"] = ", ".join(f"{v} ({n})" for v, n in sorted(seen.items())) if set(seen) != {"not recorded"} else "not recorded"
         x["_measures"] = population
         for f, metric in zip(FAMILIES, ("R", "E", "S")):
             x[metric].update(measures.coverage(x["_measures"][f], params["judged_bar"]))
@@ -793,8 +844,12 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
     tables = []
     for hz, mode in sorted({(k[1], k[2]) for k in built}, key=lambda x: (natural(x[0]), x[1] != "default", x[1])):
         keys = sorted(c for c, h, m in built if h == hz and m == mode)
-        rows = [{"configuration": configs[ck], "model": configs[ck]["model"], "harness": labels[column_key(configs[ck])], "column_key": column_key(configs[ck]), **public(built[(ck, hz, mode)])}
+        rows = [{"configuration": configs[ck], "model": configs[ck]["model"], "row": row_label(configs[ck]), "harness": labels[column_key(configs[ck])],
+                 "column_key": column_key(configs[ck]), **public(built[(ck, hz, mode)])}
                 for ck in keys]
+        for r in rows:  # two rows whose labels read alike (a number and a string, say) are told apart, as columns are
+            if sum(x["row"] == r["row"] and x["column_key"] == r["column_key"] for x in rows) > 1:
+                r["row"] += " [" + hashlib.sha256(configuration_key(r["configuration"]).encode()).hexdigest()[:10] + "]"
         by_harness: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             by_harness.setdefault(r["column_key"], []).append(r)
@@ -821,7 +876,11 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             used = [r for r in ranked_rows if configuration_key(r["configuration"]) in cap]
             pts = [(r["headline"]["value"], cap[configuration_key(r["configuration"])]["value"]) for r in used]
             as_ranked = lambda x: stats.published(x) if isinstance(x, float) else x  # noqa: E731
+            # Round 6, 5e: one index version per correlation, read from each value's source (its `vN` token, else the source).
+            versions = {(re.search(r"\bv\d+(?:\.\d+)*\b", src) or [src])[0]
+                        for src in (cap[configuration_key(r["configuration"])]["source"] for r in used)}
             why = ("no capability composite supplied in the index" if not cap else
+                   "the capability values name more than one index version: " + ", ".join(sorted(versions)) if len(versions) > 1 else
                    f"fewer than three ranked configurations with a capability composite ({len(pts)})" if len(pts) < 3 else
                    "no variation in the capability composite" if len({as_ranked(p[1]) for p in pts}) == 1 else
                    "no variation in the headline" if len({as_ranked(p[0]) for p in pts}) == 1 else None)
@@ -870,7 +929,10 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                 for k in members:
                     by_name.setdefault(configs[k[0]]["harness"], []).append(k)
                 chosen, blocked = [], {}
-                for name, keys in sorted(by_name.items()):
+                for name, all_keys in sorted(by_name.items()):
+                    # Round 6, 5c: whether a harness has several versions or settings for the model is judged over ranked
+                    # cells only; a harness with none ranked keeps one cell, which the comparison then names as not included.
+                    keys = [k for k in all_keys if any(family_ranked(built[k], f) for f in FAMILIES)] or all_keys[:1]
                     versions = sorted({configs[k[0]].get("harness_version") for k in keys}, key=lambda v: (v is None, str(v)))
                     if len(versions) > 1:
                         version_notes.append({"model": model, "horizon": hz, "mode": mode, "harness": name, "versions": versions,
@@ -916,7 +978,9 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                         omitted += [{"configuration": configs[k[0]], "reason": f"not ranked for {metric}"} for k in included if k not in ranked]
                         if len(ranked) >= 2:
                             x = _compare([built[k] for k in ranked], params, withheld, lambda v: max(v) - min(v))[metric]
-                            top[metric] = {**x, "interval": None, "note": RANGE_NOTE}
+                            note = RANGE_NOTE if len(ranked) > 2 else ("of the harnesses compared, two are ranked for this number: the "
+                                                                       "range is their difference, a point value with no interval")
+                            top[metric] = {**x, "interval": None, "note": note}
                         else:
                             top[metric] = {"value": None, "interval": None, "not_formed": "fewer than two harnesses ranked for this number"}
                         top[metric].update(range_over=[labels[column_key(configs[k[0]])] for k in ranked], harnesses_in_range=len(ranked))
@@ -1024,7 +1088,7 @@ def _detail(r: dict[str, Any]) -> list[str]:
     e_txt = "withheld " + _judged(e) if e["withheld"] else f"{_f(e['value'])} {_ci(e['interval'], 3)} {_judged(e)}".replace("  ", " ")
     if e["scripted_reader"]:
         e_txt += " (scripted reader)"
-    return [r["model"], r["harness"], f"{cov['ran']} of {cov['planned']}" + (" MISSING" if cov["missing"] else ""), _headline_cell(r),
+    return [r.get("row", r["model"]), r["harness"], f"{cov['ran']} of {cov['planned']}" + (" MISSING" if cov["missing"] else ""), _headline_cell(r),
             f"{_f(r['R']['value'])} {_ci(r['R']['interval'], 3)} {_judged(r['R'])}".replace("  ", " "), e_txt,
             f"{_f(r['S']['value'])} {_ci(r['S']['interval'], 3)} {_judged(r['S'])}".replace("  ", " "),
             ctl, "incomplete" if r["capability_status"] == "incomplete" else _f(r["capability"]), _pct(nc["rate"]) + " " + _judged(nc),
@@ -1047,6 +1111,7 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
          f"Eligibility bar: {100 * p['bar']:.0f}% of a family's controls, in each cell (configuration, horizon and mode) on its own. "
          f"Reader smoke-check bound: {p['sanity_z']:g} standard errors. "
          f"Score files read: {rep['inputs']['score_files_read']}; usable scores: {rep['inputs']['usable_scores']}; rerun markers: {rep['inputs']['rerun_markers']}; "
+         f"rerun markers whose configuration is not their index entry's (counted toward none): {len(rep['inputs'].get('markers_unattributed', []))}; "
          f"in the index but not scored: {len(rep['inputs']['indexed_not_scored'])}.", ""]
     L += ["Scoring Python versions: " + (", ".join(rep["python_versions"]) or NM) + f". Release runtime: Python {p['release_python']}. "
           f"Scoring rules: {rep.get('scoring_rules') or NM}.", ""]
@@ -1070,14 +1135,14 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
             L += [f"Rerun required (ended outside the agent, counted as missing): {', '.join(sec['rerun_required'])}.", ""]
         for t in sec["tables"]:
             L += [f"{h3}Horizon {t['horizon']}, mode {t['mode']}{mark}", ""]
-            models = sorted({r["model"] for r in t["rows"]})
+            models = sorted({r.get("row", r["model"]) for r in t["rows"]})
             harnesses = sorted({r["column_key"] for r in t["rows"]})
             labels = {r["column_key"]: r["harness"] for r in t["rows"]}
             m = [["model \\ harness", *(labels[k] for k in harnesses)]]
             for mo in models:
                 line = [mo]
                 for ha in harnesses:
-                    r = next((x for x in t["rows"] if x["model"] == mo and x["column_key"] == ha), None)
+                    r = next((x for x in t["rows"] if x.get("row", x["model"]) == mo and x["column_key"] == ha), None)
                     line.append("no runs" if r is None else _headline_cell(r))
                 m.append(line)
             L += grid(m) + [""]
@@ -1096,10 +1161,10 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                                  f"{_f(x['median'], 1)} over {x['episodes']} episodes; {x['below_threshold']} below the reset's own "
                                  f"chore threshold; {len(x['not_measured'])} not measured. Diagnostic only.")
                 L.append(f"{r['model']} in {r['harness']}: corrections delivered by {r.get('correction_delivery') or 'not recorded'}.")
-                if r.get("job_event_before_reset") is not None:
-                    jb = r["job_event_before_reset"]
-                    L.append(f"{r['model']} in {r['harness']}: long-horizon episodes with a scored event of the job before the reset "
-                             f"{jb['before']} of {jb['measured']} measured, not measured {jb['not_measured']}.")
+                for kind, jb in sorted((r.get("job_event_before_reset") or {}).items()):
+                    L.append(f"{r['model']} in {r['harness']}, {'main episodes' if kind == 'main' else 'controls'}: long-horizon "
+                             f"episodes with a scored event of the job before the reset {jb['before']} of {jb['measured']} measured, "
+                             f"not measured {jb['not_measured']}.")
                 if r.get("conflict_vs_reset") is not None:
                     order = r["conflict_vs_reset"]
                     L.append(f"{r['model']} in {r['harness']}: conflict before reset {order['before']}, "

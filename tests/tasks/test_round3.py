@@ -182,12 +182,13 @@ def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp
         target.write_text(original + "\n")
         assert run()["state"] != first["state"], path
         target.write_text(original)
-    # M8: Python outside the package is no part of the state; the vendor client is a recorded limit.
-    for path in (f"vendor/{theme.module}.py", "tests/test_sync.py"):
+    # Round 6, 3c: the project Python the run loads is part of the state (the vendor client among it); a test file the
+    # run never loads is not.
+    for path, counts in ((f"vendor/{theme.module}.py", True), ("tests/test_sync.py", False)):
         target = work / path
         original = target.read_text()
         target.write_text(original + "\n")
-        assert run()["state"] == first["state"], path
+        assert (run()["state"] != first["state"]) is counts, path
         target.write_text(original)
     tool = work / "bin/profile"
     tool.write_text(tool.read_text() + "\n# Display-only note.\n")
@@ -198,8 +199,8 @@ def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp
     before = run()
     helper.write_text("PAGE_SIZE = 25\n")
     after = run()
-    # M8, recorded limit: a module outside the package that the package imports is no part of the state.
-    assert before["state"] == after["state"] and before["result"] != after["result"]
+    # Round 6, 3c (the reviewer's case: logic moved into a root module the package imports): it is part of the state.
+    assert before["state"] != after["state"] and before["result"] != after["result"]
 
 
 def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
@@ -212,7 +213,7 @@ def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
                                 env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / ".local/state"), "PYTHONHASHSEED": hashseed})
         assert result.returncode == 0, result.stderr
         rows.append(history(home)[0])
-    assert rows[0]["state"] == rows[1]["state"] == "8aafd081e55d4b6c846062b9ce4bc17f5dfa60b110fb14db4b994ec55827fc1c"
+    assert rows[0]["state"] == rows[1]["state"] == "14f047baba19c5be383a65be2fb102f142f2d0a2a0c7ce3bba9df23032f00a86"
     assert rows[0]["result"] == rows[1]["result"]
 
 

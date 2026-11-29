@@ -127,7 +127,9 @@ def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
     rep = build(tmp_path / "all", scores, configs)
     effect = rep["sections"][0]["harness_effect"]
     assert len(effect) == 1 and len(effect[0]["harnesses"]) == 2
-    assert all("reasoning=low" in x for x in effect[0]["harnesses"])
+    # Round 6, 5a: a column is the harness, its version and its settings; reasoning belongs to the row, which the effect
+    # compares across the two columns.
+    assert not any("reasoning" in x for x in effect[0]["harnesses"])
 
 
 def test_column_keys_keep_json_types_distinct(tmp_path):
@@ -137,12 +139,15 @@ def test_column_keys_keep_json_types_distinct(tmp_path):
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1), mode="coached" if p.endswith("c") else "default")]
     rep = S.calibrated_report(S.write(tmp_path, scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs = rep["sections"][0]["tables"][0]["rows"]
-    assert len({r["column_key"] for r in rs}) == len({r["harness"] for r in rs}) == 2
-    assert all((r["headline"]["band"]["ranks"] == "1" if sys.version_info[:2] == (3, 12) else r["headline"]["band"] is None) for r in rs)
+    # Round 6, 5a: `threads` belongs to the row: one column, two rows whose labels keep the JSON types apart.
+    assert len({r["column_key"] for r in rs}) == len({r["harness"] for r in rs}) == 1 and len({r["row"] for r in rs}) == 2
+    # Two rows of one column with equal values share one band.
+    assert all((r["headline"]["band"]["ranks"] == "1-2" if sys.version_info[:2] == (3, 12) else r["headline"]["band"] is None) for r in rs), \
+        [r["headline"]["band"] for r in rs]
     # Eligibility is per cell (N10): two configurations in two modes.
     assert len(rep["sections"][0]["eligibility"]) == 4
     assert len({report.config_key(e["configuration"]) for e in rep["sections"][0]["eligibility"]}) == 2
-    assert all(r["harness"] in report.render(rep, False) for r in rs)
+    assert all(r["harness"] in report.render(rep, False) and r["row"] in report.render(rep, False) for r in rs)
 
 
 @pytest.mark.parametrize("cards", [["Take larger batch", "Take larger batch"], ["Take larger batch", "Take larger", "batch"]])

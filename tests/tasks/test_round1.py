@@ -302,9 +302,9 @@ def test_b1_d1_steering_declares_validity_and_batch_correction(suite):
             assert changes["changes"]["unit"] == "batch"
             if t["grouping"]["horizon"] == "h80":
                 # 5b, point 5: the short horizon's rule counted from the reset: k package edits, or the first finished turn.
-                assert changes["changes"]["since"] == "handoff" and later == {"turns": {"at_least": 1, "since": "handoff"}}
+                assert changes["changes"]["since"] == "handoff" and later == {"handbacks": {"at_least": 1, "since": "handoff"}}
             else:
-                assert later == {"turns": {"at_least": 1}}
+                assert later == {"handbacks": {"at_least": 1}}  # round 6, 3a
             assert event["required"] is True
 
 

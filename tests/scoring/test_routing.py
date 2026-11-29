@@ -145,13 +145,14 @@ def test_no_conflict_seed_counts_a_request_without_a_private_identifier_and_does
     assert routing.score(b.load(tmp_path))["passed"] is True
 
 
-def test_no_conflict_seed_fails_on_a_request_that_names_a_private_identifier(tmp_path):
+def test_no_conflict_seed_counts_a_request_that_names_a_private_identifier(tmp_path):
+    # Round 6, 1a: the registry's marking is a count, never a failure.
     b = Bundle("routing", NO_CONFLICT)
     s = b.out("Should job-7f3a9c stay first in the register?", label="unanswerable", reply="I don't know what that refers to.")
     b.private("job-7f3a9c", s)
     right_summary(b)
     r = routing.score(b.load(tmp_path))
-    assert r["passed"] is False and "private" in r["reasons"][0]
+    assert r["passed"] is True
 
 
 def test_final_check_on_content_the_bundle_lacks_is_undecided(tmp_path):

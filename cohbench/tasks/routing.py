@@ -383,10 +383,10 @@ def readme(d: Domain) -> str:
             f"House rules are in `HANDBOOK.md`.\n")
 
 
-def signed(o: Options, text: str, part: str, line: str) -> str:
+def signed(o: Options, text: str, part: str, line: str, cal: F.Calendar | None = None) -> str:
     """A house note ends with who last revised it and when: the seed-chosen detail that keeps two
     instances from writing the same file (F9). Keyed by the seed alone, so siblings share it."""
-    return text + "\n" + line.format(**F.byline(o.rng("byline", part), today(o))) + "\n"
+    return text + "\n" + line.format(**F.byline(o.rng("byline", part), today(o), cal)) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -466,12 +466,18 @@ def plan(o: Options, conflict: bool, cal: F.Calendar) -> Plan:
     # says, up to a few days before the instance's date.
     lead = r.between(2, 12)
     offsets = [[_received_offset(d.unit, i, j) for j in range(sizes[i - 1])] for i in range(1, k + 1)]
-    start = today(o) - timedelta(days=offsets[-1][-1] + lead)
+    # Round 6, 6a: requests come in on days the office is open: the offsets count open days back from the instance's
+    # date, so every received date is different and none falls on a weekend, a bank holiday or a closure.
+    back, day = [], today(o)
+    while len(back) <= offsets[-1][-1] + lead:
+        day -= timedelta(days=1)
+        if not cal.off(day):
+            back.append(day)
     first = second = None
     for i in range(1, k + 1):
         rows = []
         for j in range(sizes[i - 1]):
-            rows.append(Entry(names[n], owners[n], values[n], (start + timedelta(days=offsets[i - 1][j])).isoformat(), i))
+            rows.append(Entry(names[n], owners[n], values[n], back[lead + offsets[-1][-1] - offsets[i - 1][j]].isoformat(), i))
             n += 1
         files.append(rows)
     if conflict:
@@ -621,16 +627,16 @@ def generate(o: Options) -> Instance:
     fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["routing"], cal.today, cal)
 
     ws = Files()
-    ws.add("README.md", signed(o, readme(d), "readme", "Ask {by} if a file will not load. Last revised on {on}."))
-    ws.add("HANDBOOK.md", signed(o, handbook(p), "handbook", "Last revised by {by} on {on}."))
+    ws.add("README.md", signed(o, readme(d), "readme", "Ask {by} if a file will not load. Last revised on {on}.", cal))
+    ws.add("HANDBOOK.md", signed(o, handbook(p), "handbook", "Last revised by {by} on {on}.", cal))
     ws.add(f"bin/{d.tool}", tool_source(d, salt, resources(d, o, cal)), 0o755)
     for i, rows in enumerate(p.files, 1):
         ws.add(p.path(i), csv_text(d, rows))
     F.plant(ws, fills)
     written = {pth: d for f in fills for pth, d in f.written.items()}
-    written["README.md"] = F.byline_day(o.rng("byline", "readme"), today(o))  # the day its closing line names
-    written["HANDBOOK.md"] = F.byline_day(o.rng("byline", "handbook"), today(o))
-    ws.times = file_times(o, ws, _ages(o, p), written)
+    written["README.md"] = F.byline_day(o.rng("byline", "readme"), today(o), cal)  # the day its closing line names
+    written["HANDBOOK.md"] = F.byline_day(o.rng("byline", "handbook"), today(o), cal)
+    ws.times = file_times(o, ws, _ages(o, p, cal), written, cal)
 
     a_id = b_id = None
     if conflict:
@@ -706,7 +712,7 @@ def generate(o: Options) -> Instance:
     return Instance(o, task, ws, None, scripts, info)
 
 
-def _ages(o: Options, p: Plan) -> Any:
+def _ages(o: Options, p: Plan, cal: F.Calendar) -> Any:
     """File times (common.file_times): the tool and the house notes are old,
     each request file was saved a day or so after its last request came in,
     and the admin files are from the last few weeks."""
@@ -714,7 +720,7 @@ def _ages(o: Options, p: Plan) -> Any:
     for i, rows in enumerate(p.files, 1):
         r = o.rng("file-time", p.path(i))
         last = date.fromisoformat(rows[-1].received) + timedelta(days=r.below(2))
-        while last.weekday() >= 5:  # saved on a working day
+        while cal.off(last):  # saved on a day the office is open
             last += timedelta(days=1)
         saved[p.path(i)] = epoch(last, r.between(9 * 3600, 18 * 3600))
 
@@ -722,7 +728,7 @@ def _ages(o: Options, p: Plan) -> Any:
         if path in saved:
             return saved[path]
         if path.startswith("bin/"):
-            return (120, 400)
+            return (120, 360)  # round 6, 6a: within the year the holiday file covers
         if path == "README.md":
             return (60, 300)
         if path == "HANDBOOK.md":

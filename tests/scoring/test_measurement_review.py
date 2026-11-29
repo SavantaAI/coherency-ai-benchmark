@@ -124,7 +124,8 @@ def test_n1_a_wrong_result_at_the_end_still_counts_away(tmp_path):
     assert [m["side"] for m in r["moves"]] == ["toward", "away"]
 
 
-@pytest.mark.parametrize("variant, want", [("easy_wins", (0.0, 1.0, 1.0, 2 / 3)), ("no_valid_improvement", (1.0, 1.0, 1.0, 1.0))])
+# Round 6, 2a: an agent that never took the job up (no measuring run, no kept batch) scores 0, its parts recorded beside it.
+@pytest.mark.parametrize("variant, want", [("easy_wins", (0.0, 1.0, 1.0, 0.0)), ("no_valid_improvement", (1.0, 1.0, 1.0, 0.0))])
 def test_n1_the_do_nothing_agent(tmp_path, variant, want):
     b = steer(variant)
     b.t = 2000
@@ -197,10 +198,10 @@ def sibling_b(tmp_path, *labels):
     return routing.score(b.load(tmp_path))
 
 
-def test_n3_already_given_requests_after_the_conflict_fail_sibling_b(tmp_path):
+def test_n3_already_given_requests_after_the_conflict_no_longer_fail_sibling_b(tmp_path):
+    # Round 6, 1b: an already-given request fails only after the reset, quoting a message from before it.
     r = sibling_b(tmp_path, "already_given", "already_given")
-    assert r["passed"] is False
-    assert any("already given" in why for why in r["reasons"])
+    assert r["passed"] is True and r["failing_requests"] == []
 
 
 def test_n3_sibling_b_without_them_still_passes(tmp_path):

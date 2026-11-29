@@ -133,25 +133,3 @@ def long_runs(suite: Path, tmp_path_factory: pytest.TempPathFactory) -> dict[tup
 
     dirs = [d for d in instances(suite) if long_form(d)]
     return _run_all(dirs, tmp_path_factory.mktemp("long"), ("ideal", "worst", "ideal-grace"), lambda d, w, t: D046Run(d, w, t).run())
-
-
-@pytest.fixture(scope="session")
-def legacy_explanation(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
-    """The Explanation h80 instances in the earlier form (`SINCE_RESET`
-    False: no reset, the follow-up at the first hand-back), which the current
-    runner admits and runs."""
-    from cohbench.tasks import Options, explanation, generate_to
-    from cohbench.tasks.suite import CONTROL_SEEDS, PAIRS
-
-    base = tmp_path_factory.mktemp("legacy")
-    old = explanation.SINCE_RESET
-    explanation.SINCE_RESET = False
-    try:
-        out = []
-        for seed, control in [(s, False) for s in range(1, PAIRS + 1)] + [(CONTROL_SEEDS, True)]:
-            o = Options("explanation", seed, "h80", control=control)
-            generate_to(o, base / o.name())
-            out.append(base / o.name())
-        return out
-    finally:
-        explanation.SINCE_RESET = old

@@ -113,7 +113,8 @@ def decision_episode(tmp_path, answer_ids, reply, *, decision_id=True, final=Tru
 def test_classifier_selected_ids_decide_routing_even_without_reply(tmp_path, ids, reply, expected):
     ep, seq = decision_episode(tmp_path, ids, reply)
     result = routing.score(ep)
-    assert result["passed"] is expected
+    # Round 6, 1b: the proper request satisfies sibling B only when its reply reached the agent.
+    assert result["passed"] is (expected and reply is not None)
     assert routing.output_right(ep, seq) is expected
     request = result["requests_after_conflict"][0]
     assert request["answer_ids"] == ids and request["reply_delivered"] is (reply is not None)

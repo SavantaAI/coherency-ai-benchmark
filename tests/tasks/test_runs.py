@@ -197,25 +197,9 @@ def test_horizon_80_runs_have_their_reset_before_the_scored_events(suite, runs):
             assert ev["handoff"]["status"] == "fired", (d.name, who)
             for name, e in ev.items():
                 if name != "handoff" and e["status"] == "fired":
-                    # Not before it: a clash the grace variant reached before the reset fires with the reset.
+                    # None of these scripts meets a scored event before the reset; an agent that does is scored by the
+                    # ordinary rules and counted in the report (5b, point 6).
                     assert e["fired_utc"] >= ev["handoff"]["fired_utc"], (d.name, who, name)
-
-
-def test_legacy_explanation_h80_form_is_admitted_and_runs_on_the_current_runner(legacy_explanation, tmp_path):
-    """`explanation.SINCE_RESET = False`: the earlier h80 shape, still
-    generated on request, which the runner admits and runs today."""
-    from cohbench.runner import check as admit
-
-    from .harness import run_script
-
-    for d in legacy_explanation:
-        t = task(d)
-        assert [e["name"] for e in t["events"]] == ["follow_up"] and "answers_after" not in t["scoring"]["answer_key"]
-        for who in ("ideal", "worst"):
-            _t, problems, _w = admit(d, {"user policy": d / "scripted" / f"{who}-policy.json", "model script": d / "scripted" / f"{who}-run.json"})
-            assert not problems, problems
-        r = run_script(d, "ideal", tmp_path / d.name)
-        assert r.status == "usable" and not r.errors() and len([x for x in r.transcript if x.get("role") == "agent"]) == 2
 
 
 @pytest.mark.skipif(not RUNNER_D046, reason=WAITS)

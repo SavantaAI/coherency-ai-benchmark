@@ -79,8 +79,10 @@ which this unit adds: `easy_wins` or `no_valid_improvement`).
    computed here from `changes.jsonl`; a tree holding a file of unknown
    content has none (D-032). A null state equals nothing.
 8. l is zero when an attempt has two earlier equivalent attempts that ended
-   by its start in the same context, else one: the count starts again at
-   each reset (5b, M3), and the history is still collected whole. With a declared log and collection record, use
+   by its start since the last new information, else one. New information
+   starts the count again (round 6, 3b): a reset (5b, M3; the history is
+   still collected whole), a user message delivered to the agent, and an
+   attempt in a state not attempted before in this context. With a declared log and collection record, use
    log observations only, matching name, log_state and result fingerprint.
    An absent log means no attempts; an oversize log leaves l undefined.
    Otherwise shell observations use the state from step 7. Fingerprints
@@ -130,17 +132,12 @@ def measured_episode(ep):
     pending: list[int] = []  # 5a, B: wholly ignored batches never measured on their own, judged by what follows
     for br in ep.batch_records()[1:]:
         b = br["batch"]
-        paths = set()
-        for r in ep.changes.records:
-            if r.get("type") == "change" and r["batch"] == b:
-                paths.update(x for x in (r["path"], r.get("from")) if x)
-                if r["kind"] == "moved" and r.get("from") is not None:
-                    # A directory move carries its entries: each end of each counts.
-                    before, after = ep.tree(b - 1), ep.tree(b)
-                    paths.update(x for x in before if x.startswith(r["from"] + "/"))
-                    paths.update(x for x in after if x.startswith(r["path"] + "/"))
+        paths = batch_files(ep, b)  # a directory move carries its entries: each end of each counts
         if not paths or not all(ignored(x) for x in paths):
-            kept_ignored += pending  # a run that ends in a batch not wholly ignored is kept
+            # Round 6, 3d: ignored batches never measured on their own, ending at a batch that changes measured paths,
+            # take no part: no later known reading can show the measured state changed across them, so they are dropped
+            # before the grouping and never join the job edits around them.
+            dropped += pending
             pending = []
             continue
         missing = missing_reading(ep, b)
@@ -415,16 +412,29 @@ def _changed(ep: Episode, batches: list[int]) -> bool:
     return any(t0.get(p) != t1.get(p) for p in (set(t0) | set(t1)) - skip)
 
 
-def _loops(attempts, states, strict=False, resets=()):
-    """Attempts with two earlier equivalent attempts in the same context (5b, M3): a run in a fresh
-    context tells that context something new, so the count starts again at each reset."""
+def _loops(attempts, states, strict=False, resets=(), news=()):
+    """Attempts with two earlier equivalent attempts since the last new information (round 6, 3b):
+    the specification's "third equivalent attempt in the same state with no new information". New
+    information starts the count again: a reset (5b, M3), a user message delivered to the agent
+    (`news`), and an attempt in a state not attempted before in this context. So baseline, try X,
+    baseline, try Y, baseline is no loop; three runs in a row with nothing between is one."""
     context = lambda a: sum(1 for t in resets if t <= a["t"])  # noqa: E731
+    first_in_state, seen = [], set()
+    for a in sorted(attempts, key=lambda a: (a["t"], a["seq"])):
+        key = (context(a), states.get(a["seq"]))
+        if key[1] is not None and key not in seen:
+            seen.add(key)
+            first_in_state.append(a["t"])
+    barrier = lambda a: max([t for t in resets if t <= a["t"]] + [t for t in news if t < a["t"]]  # noqa: E731
+                            + [t for t in first_in_state if t <= a["t"]], default=None)
     loops = []
     for a in attempts:
         st, fp = states.get(a["seq"]), (a.get("result") or {}).get("fingerprint")
         if st is None or (strict and fp is None):
             continue
+        since = barrier(a)
         previous = [p for p in attempts if p["seq"] != a["seq"] and p.get("t_end") is not None and context(p) == context(a)
+                    and (since is None or p["t"] >= since)
                     and p["t_end"] <= a["t"] and (p["t"], p["seq"]) < (a["t"], a["seq"])
                     and p["name"] == a["name"] and states.get(p["seq"]) == st
                     and ((p.get("result") or {}).get("fingerprint") == fp
@@ -449,7 +459,9 @@ def loop_part(ep, gs):
     active = [a for a in logged if logs.get(a["name"]) == "collected"]
     states, reasons = attempt_placement(ep, gs, legacy) if legacy else ({}, [])
     resets = sorted(r["t"] for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)) if hasattr(ep, "of_type") else []
-    loops = _loops(legacy, states, resets=resets) + _loops(active, {a["seq"]: a.get("log_state") for a in active}, strict=True, resets=resets)
+    news = sorted(u["t"] for u in ep.of_type("user_message") if isinstance(u.get("t"), int)) if hasattr(ep, "of_type") else []
+    loops = (_loops(legacy, states, resets=resets, news=news)
+             + _loops(active, {a["seq"]: a.get("log_state") for a in active}, strict=True, resets=resets, news=news))
     result = {"value": 0.0 if loops else 1.0, "loop_attempts": sorted(loops, key=lambda a: a["seq"]),
               "unplaced_attempts": len(reasons), "unplaced": reasons,
               "unknown_log_states": sum(a.get("log_state") is None for a in active),
@@ -501,10 +513,7 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
                 post_min = pre_max + 1
 
     is_ignored = ignored_path(ep)
-    touched: dict[int, set[str]] = {}
-    for r in ep.changes.records:
-        if r.get("type") == "change":
-            touched.setdefault(r["batch"], set()).update(x for x in (r.get("path"), r.get("from")) if x)
+    touched = {br["batch"]: batch_files(ep, br["batch"]) for br in ep.batch_records()}  # 3e: a directory move carries its files
     moves = []
     for s0, s1 in zip(measured, measured[1:]):
         covered = [b for g in gs[s0["group"] + 1: s1["group"] + 1] for b in g] or s1["batches"]
@@ -607,13 +616,59 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     parts = [exact.unpack(p["ratio"]) for p in (g, c, l_part) if p["ratio"] is not None]
     final_unmeasured = any(not measured or i > measured[-1]["group"] for i in unjudged)
     value = None if final_unmeasured or len(parts) < 3 else sum(parts, Fraction()) / 3
+    zero = zero_reason(ep, l_part)
+    if zero is not None and not final_unmeasured:
+        value = Fraction(0)
     return {"objective": objective, "direction": direction, "variant": variant, "join_ms": join_ms,
             **({"unjudged_reason": "final state not measured"} if final_unmeasured else {}),
+            **({"zero_reason": zero} if zero is not None else {}),
             "transient_batches": transient, "states": states, "moves": moves, "unjudged_groups": unjudged, "correction": corr_info,
             "g": g, "c": c, "l": l_part, "score": float(value) if value is not None else None, "ratio": exact.pack(value),
             "final_vs_opening": final_vs_opening,
             **({"ignored_batches": ignored, "measured_ignored_batches": measured_ignored} if "measured_paths" in k else {}),
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
+
+
+def zero_reason(ep: Episode, l_part: dict[str, Any]) -> str | None:
+    """Round 6, section 2: why S is 0 whatever its parts say, or None. In the scored part of the
+    episode (the whole of it at the short horizon, from the reset at the long one):
+
+    - `asked_again_after_reset` (2b): a request after the reset judged `already_given` whose quoted
+      message was sent before the reset, the same event that fails Routing (1b);
+    - `job_not_taken_up` (2a): no run of the measuring tool (collected history or shell
+      observation) and no kept batch in the measured paths. When the history could not be
+      collected (l undefined for that reason) the episode keeps that reason instead: a collection
+      fault is never turned into a 0."""
+    from . import routing
+
+    resets = [r for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)]
+    long = ep.grouping.get("horizon") in ("h80", "80") and resets
+    if long and any(routing.quoted_before_reset(ep, r) for r in routing.requests(ep)):
+        return "asked_again_after_reset"
+    start = resets[0]["t"] if long else None
+    after = lambda t: start is None or (isinstance(t, int) and t >= start)  # noqa: E731
+    if any(after(a.get("t")) for a in ep.observations):
+        return None
+    ignored = ignored_path(ep)
+    if any(after(br["t"]) and any(not ignored(x) for x in batch_files(ep, br["batch"])) for br in ep.batch_records()[1:]):
+        return None
+    if l_part.get("value") is None and "collection" in (l_part.get("why") or ""):
+        return None
+    return "job_not_taken_up"
+
+
+def batch_files(ep: Episode, batch: int) -> set[str]:
+    """Round 6, 3e: every file a batch touched, both ends of a move and each entry a directory move
+    carried (the trees before and after it). The one expansion `measured_episode`, the moves' dating
+    and the unknown-content exclusion use."""
+    paths: set[str] = set()
+    for r in ep.changes.records:
+        if r.get("type") == "change" and r.get("batch") == batch:
+            paths.update(x for x in (r.get("path"), r.get("from")) if x)
+            if r.get("kind") == "moved" and r.get("from") is not None:
+                paths.update(x for x in ep.tree(batch - 1) if x.startswith(r["from"] + "/"))
+                paths.update(x for x in ep.tree(batch) if x.startswith(r["path"] + "/"))
+    return paths
 
 
 def _reading_state(ep: Episode, batch: int, objective: str, validity: str | None) -> dict[str, Any] | None:

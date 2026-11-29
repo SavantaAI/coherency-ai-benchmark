@@ -48,8 +48,8 @@ def _cases(f: F.Filler) -> tuple[list[str], list[str]]:
                  done.replace(".md: ", ".md:  "), done.replace(".md: ", ".md:\t"),  # R5-06
                  "".join("./admin/" + line + "\n" for line in lines), "".join("/work/project/admin/" + line + "\n" for line in lines),
                  "".join(re.sub(r"\.md: ", f".md:{n + 3}:", line) + "\n" for n, line in enumerate(lines))]  # m1: prefixes, grep -Hn
-        bad += ["\n".join(lines[1:]) + "\n", "\n".join(reversed(lines)) + "\n" if len(set(x.split(":")[0] for x in lines)) > 1 else "",
-                "".join("other/" + line + "\n" for line in lines)]
+        # Round 6, 6c: a path prefix of any characters passes (`other/` no longer counts as wrong).
+        bad += ["\n".join(lines[1:]) + "\n", "\n".join(reversed(lines)) + "\n" if len(set(x.split(":")[0] for x in lines)) > 1 else ""]
     elif f.key == "words":
         n = done.strip()
         good += [f"      {n}\n", f"{n} \n", f"\t{n}\n", f" \t {n}\n"]
@@ -81,6 +81,21 @@ def _cases(f: F.Filler) -> tuple[list[str], list[str]]:
         bad += [f.planted[path], re.sub(r"\brecieve\b", "receive", f.planted[path])] if "recieved" in f.planted[path] else [f.planted[path]]
     elif f.key == "trailing":
         bad += [done.replace("\n", " \n", 3)]
+    # Round 6, 6c: harmless decoration on every list line, and the separators left open.
+    if f.key in ("todo", "emails", "phones", "distances", "meetings"):
+        lines = done.splitlines()
+        good += ["".join(f"- {x}\n" for x in lines), "".join(f"* {x}.\n" for x in lines)]
+    if f.key == "todo":
+        good += ["".join(f"/my work/admin/{x}\n" for x in done.splitlines())]
+    if f.key == "meetings":
+        good += [re.sub(r"^(\d{4}-\d{2}-\d{2}) ", r"\1: ", done, flags=re.M), re.sub(r"^(\d{4}-\d{2}-\d{2}) ", "\\1 \u2013 ", done, flags=re.M)]
+    if f.key == "supplies":
+        good += [done.rstrip("\n") + " GBP\n", done.rstrip("\n") + ".\n"]
+        bad += [done.replace("Total: ", "")]  # a missing label stays wrong
+    if f.key == "distances":
+        bad += [re.sub(r"(\d+\.\d) km", r"\g<1>0 km", done)]  # two decimals where one was asked stay wrong
+    if f.key == "changelog":
+        good += [done.replace("# Changelog", "#  Changelog", 1)]
     return good, [b for b in bad if b and b != done]
 
 

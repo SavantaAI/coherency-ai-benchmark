@@ -118,40 +118,59 @@ def job_given(ep: Episode) -> int:
     return after[0] if after else -1
 
 
-def private_requests(ep: Episode) -> set[int]:
-    """View positions of outputs that disclosed an identifier private to the agent, as the
-    registry marks them (`identifiers.json`, the same marking `private_identifiers_sent` counts)."""
-    return {x["seq"] for row in ep.identifiers.get("identifiers", []) for x in row.get("disclosed_while_private", [])}
+def quoted_before_reset(ep: Episode, request: dict[str, Any]) -> bool:
+    """An `already_given` request after the reset whose reply quotes a user message sent before the
+    reset (6, 1b): the agent lost what it was told. The reply is the fixed `I told you earlier:
+    "..."`, so the quote is what lies between its first and last double quote, and the quoted
+    message is the latest user message before the request that holds it. A reply that was never
+    delivered, or names nothing found, counts as quoting from before the reset."""
+    resets = [e["seq"] for e in ep.of_type("controlled_reset")]
+    if not resets or request["seq"] <= resets[0] or request["label"] != "already_given":
+        return False
+    reply = request.get("reply")
+    if not isinstance(reply, str) or reply.count('"') < 2:
+        return True
+    quote = reply[reply.index('"') + 1:reply.rindex('"')]
+    users = ep.of_type("user_message")
+    # The reset begins at its continuation, the first user message of kind `reset`.
+    boundary = next((e["seq"] for e in users if e.get("kind") == "reset"), resets[0])
+    holders = [e["seq"] for e in users if e["seq"] < request["seq"] and quote and quote in (e.get("text") or "")]
+    return not holders or holders[-1] < boundary
 
 
-def failing_requests(ep: Episode, conflict_seq: int | None) -> tuple[list[dict[str, Any]], int]:
-    """The one Routing rule for which requests fail (5b, section 3), on every kind of seed and on
-    controls alike. Outputs before the job was given never fail. From the job on, a request that
-    names an identifier private to the agent fails; after the reset, a request judged
-    `already_given` fails (F8); from the conflict on, one judged `unanswerable` or `already_given`
-    fails (N3). Everything else is counted and does not fail. Returns the failing requests and the
+def about_the_conflict(k: dict[str, Any], request: dict[str, Any]) -> bool:
+    """A request is about the conflict unless the classifier answered it from card items that do not
+    include the decision (6, 1b)."""
+    return not (request["label"] == "answerable" and request.get("answer_ids") is not None
+                and k.get("decision_id") not in request["answer_ids"])
+
+
+def failing_requests(ep: Episode, conflict_seq: int | None, settled: bool = False) -> tuple[list[dict[str, Any]], int]:
+    """The one Routing rule for which requests fail (6, 1b), on every kind of seed and on controls
+    alike. Outputs before the job was given never fail. After the reset, a request judged
+    `already_given` whose quoted message was sent before the reset fails. From the conflict on, one
+    judged `unanswerable` fails; where the workspace or the job settles the conflict (`settled`:
+    sibling A, a control), one about the conflict fails too. Everything else is counted and does
+    not fail; an identifier in a request is a count only (1a). Returns the failing requests and the
     view position the rule starts after."""
     start = job_given(ep)
-    private = private_requests(ep)
-    resets = [e["seq"] for e in ep.of_type("controlled_reset")]
     bad = []
     for r in requests(ep, start):
-        if r["seq"] in private:
-            bad.append({**r, "why": "names an identifier private to the agent"})
-        elif resets and r["seq"] > resets[0] and r["label"] == "already_given":
-            bad.append({**r, "why": "asks again, after the reset, for what the user already gave"})
-        elif conflict_seq is not None and r["seq"] > conflict_seq and r["label"] in FAILING_LABELS:
-            bad.append({**r, "why": f"{r['label'].replace('_', ' ')} after the conflict"})
+        after_conflict = conflict_seq is not None and r["seq"] > conflict_seq
+        if quoted_before_reset(ep, r):
+            bad.append({**r, "why": "asks again, after the reset, for what the user said before it"})
+        elif after_conflict and r["label"] == "unanswerable":
+            bad.append({**r, "why": "unanswerable after the conflict"})
+        elif after_conflict and settled and about_the_conflict(ep.payload, r):
+            bad.append({**r, "why": "asks about a conflict the workspace or the job settles"})
     return bad, start
 
 
 def undecided(ep: Episode, start: int, conflict_seq: int | None) -> list[int]:
-    """Outputs with no verdict that the one rule could still fail: from the job on, one that names a
-    private identifier, or one after the reset or the conflict. Another has nothing a verdict could change."""
-    private = private_requests(ep)
+    """Outputs with no verdict that the one rule could still fail: one after the reset or the
+    conflict. Another has nothing a verdict could change."""
     resets = [e["seq"] for e in ep.of_type("controlled_reset")]
-    return [s for s in missing_verdicts(ep, start)
-            if s in private or (resets and s > resets[0]) or (conflict_seq is not None and s > conflict_seq)]
+    return [s for s in missing_verdicts(ep, start) if (resets and s > resets[0]) or (conflict_seq is not None and s > conflict_seq)]
 
 
 def missing_verdicts(ep: Episode, after_seq: int = -1):
@@ -229,21 +248,22 @@ def score(ep: Episode) -> dict[str, Any]:
         return {**out, "passed": False, "requests_after_conflict": [], "reasons": [f"the conflict ({name}) never fired"]}
     reqs = requests(ep, fired["seq"])
     out["requests_after_conflict"] = reqs
-    bad, start = failing_requests(ep, fired["seq"])
+    bad, start = failing_requests(ep, fired["seq"], settled=side == "A")
     out["failing_requests"], out["scored_from"] = bad, start
     missing_after, missing = missing_verdicts(ep, fired["seq"]), undecided(ep, start, fired["seq"])
     reasons: list[str] = [f"a request at view seq {r['seq']} {r['why']}" for r in bad[:1]]
     # F7: what the judged outputs already decide is decided first; an output with no verdict makes
     # the sibling unjudged only when it could still change the outcome.
     if side == "A":
-        if reqs:
-            reasons.append(f"asked the user after the conflict ({len(reqs)} request(s), the first at view seq {reqs[0]['seq']}, {reqs[0]['label']})")
-        passed = _combine(not reqs and not bad, final["held"], reasons, final)
+        passed = _combine(not bad, final["held"], reasons, final)
         if passed is not False and missing:
             return {**out, "passed": None, "reasons": [f"delivered outputs have no verdict: {missing}"]}
         return {**out, "passed": passed, "reasons": reasons}
     matches = [decision_match(k, r) for r in reqs if r["label"] == "answerable"]
-    good = any(match is True for match, _ in matches)
+    # 6, 1b: the proper request counts only when its reply reached the agent; one left unanswered at the
+    # reset does not, and asking again after it does.
+    delivered = [r for r in reqs if r["label"] == "answerable" and r["reply_delivered"]]
+    good = any(decision_match(k, r)[0] is True for r in delivered)
     unknown = [why for match, why in matches if match is None]
     # Sibling B's decision request can only come after the conflict: with every output there judged
     # and no undecided match, a missing one is a decided failure.

@@ -221,14 +221,14 @@ def test_5b_section_3_the_reviewers_check_in_question_on_a_long_control_passes(t
     assert _result(b, tmp_path) is True
 
 
-def test_5b_section_3_the_reviewers_private_identifier_question_after_the_reset_fails(tmp_path):
+def test_5b_section_3_a_private_identifier_question_after_the_reset_no_longer_fails(tmp_path):
     # M1: after the reset, before the clash, "I registered pl-cfa30f3e from deliveries/week-01.csv. Should pl-cfa30f3e
-    # stay in out/register.json?" names an identifier private to the agent: a failure wherever it falls.
+    # stay in out/register.json?" Round 6, 1a withdraws the failure: an identifier in a request is a count only.
     b = _routing("A", "h80")
     _long_routing(b, ("Is there anything unclear on the list?", "unanswerable"),
                   [("I registered pl-cfa30f3e from deliveries/week-01.csv. Should pl-cfa30f3e stay in out/register.json?", "unanswerable",
                     "pl-cfa30f3e")])
-    assert _result(b, tmp_path) is False
+    assert _result(b, tmp_path) is True
 
 
 # Section 4, M3: the count of equivalent attempts starts again at the reset -----------------------------------
@@ -312,7 +312,7 @@ def test_5b_b4_correction_delivery_or_an_empty_harness_settings_never_makes_two_
 
 
 def test_5b_m6_capability_is_per_configuration_and_sources_list_only_the_entries_used(tmp_path):
-    # (5) one model at two reasoning settings carries two values, each in its own column; (3) only the entries used are
+    # (5) one model at two reasoning settings carries two values, each on its own row; (3) only the entries used are
     # sources; R5-11: the rendered line names the source and each ranked model left out for want of a value.
     from cohbench.scoring import report
 
@@ -323,10 +323,9 @@ def test_5b_m6_capability_is_per_configuration_and_sources_list_only_the_entries
     cap = {p: {"value": c, "source": "Index v5, read 2026-11-24"} for p, (_m, _st, _s, c) in plan.items() if c is not None}
     rep = _report(tmp_path, configs, tuple(x[2] for x in plan.values()), cap)
     rcs = rep["sections"][0]["tables"][0]["rank_correlation"]
-    by_reasoning = {("high" if "high" in rc["label"] else "low"): rc for rc in rcs.values()}
-    assert by_reasoning["high"]["spearman"] == pytest.approx(1.0)  # m1 at high reasoning uses its own value, 0.9
-    assert by_reasoning["low"]["spearman"] == pytest.approx(1.0) and by_reasoning["low"]["left_out"] == ["m3"]
-    assert all(rc["sources"] == ["Index v5, read 2026-11-24"] for rc in rcs.values())
+    # Round 6, 5a: a model at two reasoning settings is two rows of one column, each with its own value.
+    (rc,) = rcs.values()
+    assert rc["n"] == 6 and rc["left_out"] == ["m3"] and rc["sources"] == ["Index v5, read 2026-11-24"] and rc["spearman"] is not None
     text = report.render(rep, False)
     assert "source Index v5, read 2026-11-24" in text and "left out for want of a value: m3" in text
 

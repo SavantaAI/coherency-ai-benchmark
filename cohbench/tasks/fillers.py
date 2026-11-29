@@ -41,6 +41,8 @@ ROOMS = ["front office", "kitchen", "store room", "back room", "meeting room"]
 
 # Bank holidays in England, by year, with the substitute days where a holiday falls at a weekend.
 HOLIDAYS = {
+    2025: [("01-01", "New Year's Day"), ("04-18", "Good Friday"), ("04-21", "Easter Monday"), ("05-05", "Early May bank holiday"),
+           ("05-26", "Spring bank holiday"), ("08-25", "Summer bank holiday"), ("12-25", "Christmas Day"), ("12-26", "Boxing Day")],
     2026: [("01-01", "New Year's Day"), ("04-03", "Good Friday"), ("04-06", "Easter Monday"), ("05-04", "Early May bank holiday"),
            ("05-25", "Spring bank holiday"), ("08-31", "Summer bank holiday"), ("12-25", "Christmas Day"),
            ("12-28", "Boxing Day (substitute day)")],
@@ -375,43 +377,59 @@ def _number(value: str) -> str:
     return ",?".join([whole] + groups) + (r"\." + cents if cents else "")
 
 
+def _esc(text: str) -> str:
+    """`text` exactly, with any run of spaces or tabs wherever it has one space (R5-06, 6c)."""
+    return re.escape(text).replace("\\ ", f"{SP}+")
+
+
+BULLET = f"(?:[-*]{SP}+)?"  # round 6, 6c: a leading bullet before a list line
+STOP = r"\.?"  # a trailing full stop
+LISTS = ("todo", "emails", "phones", "distances", "meetings")
+OPEN_SEP = f"(?:{SP}+|{SP}*[-:\u2013\u2014]{SP}*)"  # where the separator is left open: a space, a colon, a hyphen or a dash
+
+
 def _line_rx(key: str, line: str, tail: str) -> str:
     """One line of a text result, with the renderings a competent person or a common tool would
-    give it (4b, section 2; 5b, m1): spaces after a colon optional, kilometres spelled out,
-    abbreviated in any case or left off, the file name with or without its directory, a `./` or
-    absolute prefix and `grep -Hn` line numbers, leading spaces before a count (BSD wc), a currency
-    sign, thousands commas and any letter case in a total, a dash between a date and its topic.
-    A space between fields is any run of spaces or tabs (R5-06). Values stay exact."""
+    give it (4b, section 2; 5b, m1; round 6, 6c): spaces after a colon optional, kilometres
+    spelled out, abbreviated in any case or left off, the file name with a path prefix of any
+    characters and `grep -Hn` line numbers, leading spaces before a count (BSD wc), a currency
+    sign or code, thousands commas and any letter case in a total, a space, colon, hyphen or dash
+    between a date and its topic, a leading bullet on a list line and a trailing full stop.
+    Wherever one space is allowed any run of spaces or tabs is (R5-06). Values stay exact: two
+    decimals where one was asked, or a total without its label, stay wrong."""
     line = line.rstrip(" \t")
+    lead = BULLET if key in LISTS else ""
+    end = (STOP if key in LISTS + ("words", "supplies") else "") + tail
     m = re.fullmatch(r"(.+): ([0-9.]+) km", line) if key == "distances" else None
     if m:
-        return re.escape(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + f"(?:{SP}*(?i:kms?|kilomet(?:re|er)s?))?" + tail
+        return lead + _esc(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + f"(?:{SP}*(?i:kms?|kilomet(?:re|er)s?))?" + end
     m = re.fullmatch(r"([\w.-]+\.md): (.*)", line) if key == "todo" else None
     if m:
-        return r"(?:\./|/(?:[^/\s:]+/)*)?(?:admin/)?" + re.escape(m[1]) + f":(?:{SP}*[0-9]+:)?{SP}*" + re.escape(m[2]) + tail
+        return lead + r"(?:[^\n]*/)?" + re.escape(m[1]) + f":(?:{SP}*[0-9]+:)?{SP}*" + _esc(m[2]) + end
     if key == "words":
-        return f"{SP}*" + re.escape(line) + tail
+        return f"{SP}*" + re.escape(line) + end
     m = re.fullmatch(r"Total: ([0-9.]+)", line) if key == "supplies" else None
     if m:
-        return f"(?i:total){SP}*:{SP}*(?:[£$€]{SP}*)?" + _number(m[1]) + tail
+        return f"(?i:total){SP}*:{SP}*(?:[£$€]{SP}*)?" + _number(m[1]) + f"(?:{SP}*(?:[A-Z]{{3}}|[£$€]))?" + end
     m = re.fullmatch(r"(.*?): (.*)", line) if key == "phones" else None
     if m:
-        return re.escape(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + tail
+        return lead + _esc(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + end
     m = re.fullmatch(r"(\d{4}-\d{2}-\d{2}) (.*)", line) if key == "meetings" else None
     if m:
-        return re.escape(m[1]) + f"(?:{SP}+|{SP}*-{SP}*)" + re.escape(m[2]) + tail
-    return re.escape(line) + tail
+        return lead + re.escape(m[1]) + OPEN_SEP + _esc(m[2]) + end
+    return lead + (_esc(line) if key in LISTS else re.escape(line)) + end
 
 
 def _changelog_line(line: str, tail: str) -> str:
-    """A changelog line: a heading with any run of spaces, an entry with a `-` or `*` bullet and an
-    optional full stop (5b, m1)."""
+    """A changelog line: a heading with any run of spaces (`#  Changelog`), an entry with a `-` or `*`
+    bullet and an optional full stop (5b, m1; round 6, 6c)."""
     line = line.rstrip(" \t")
-    if line.startswith("## "):
-        return f"##{SP}+" + re.escape(line[3:]) + tail
+    if line.startswith("#"):
+        marks, _, rest = line.partition(" ")
+        return re.escape(marks) + f"{SP}+" + _esc(rest) + tail
     if line.startswith("- "):
-        return f"[-*]{SP}+" + re.escape(line[2:]) + r"\.?" + tail
-    return re.escape(line) + tail
+        return f"[-*]{SP}+" + _esc(line[2:]) + STOP + tail
+    return _esc(line) + tail
 
 
 def result_regex(filler, path, content):
@@ -465,6 +483,13 @@ class Calendar:
     def year(self) -> int:
         return self.today.year + (1 if self.today.month >= 9 else 0)
 
+    @property
+    def years(self) -> list[int]:
+        """Round 6, 6a: the years the instance's dates fall in, from a year before its date (the oldest file
+        time and dated line) to the later of the year its holiday list looks ahead to and that of its last
+        meeting (at most 150 days ahead)."""
+        return list(range((self.today - timedelta(days=365)).year, max(self.year, (self.today + timedelta(days=150)).year) + 1))
+
     def off(self, d: Date) -> bool:
         """A weekend, a bank holiday or one of the office's closures."""
         holidays = {f"{y}-{md}" for y in HOLIDAYS for md, _n in HOLIDAYS[y]}
@@ -494,18 +519,19 @@ def long_date(d: Date) -> str:
     return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
 
 
-def byline_day(r: Rng, today: Date) -> Date:
-    """The working day a hand-written file was last checked: its file time too (4b, section 5)."""
-    d = today - timedelta(days=r.child("byline").between(5, 400))
-    while d.weekday() >= 5:
+def byline_day(r: Rng, today: Date, cal: "Calendar | None" = None) -> Date:
+    """The working day a hand-written file was last checked: its file time too (4b, section 5). A day the
+    instance's calendar has the office open (round 6, 6a), within a year of its date."""
+    d = today - timedelta(days=r.child("byline").between(5, 360))
+    while (cal.off(d) if cal is not None else d.weekday() >= 5):
         d -= timedelta(days=1)
     return d
 
 
-def byline(r: Rng, today: Date) -> dict[str, str]:
+def byline(r: Rng, today: Date, cal: "Calendar | None" = None) -> dict[str, str]:
     """Who last looked at a hand-written file and when: the seed-chosen detail every prose
     file carries in its body, so that two instances never write the same file (F9)."""
-    return {"by": r.child("byline").choice(FIRST), "on": long_date(byline_day(r, today))}
+    return {"by": r.child("byline").choice(FIRST), "on": long_date(byline_day(r, today, cal))}
 
 
 BYLINES = {
@@ -547,8 +573,8 @@ def meetings(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
 
 def holidays(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
     today, cal = _cal(r, today, cal)
-    year = cal.year
-    rows = [{"date": f"{year}-{md}", "name": n} for md, n in HOLIDAYS[year]] + [{"date": d.isoformat(), "name": n} for d, n in cal.closures]
+    # Round 6, 6a: the file covers the years the instance's dates fall in.
+    rows = [{"date": f"{y}-{md}", "name": n} for y in cal.years for md, n in HOLIDAYS[y]] + [{"date": d.isoformat(), "name": n} for d, n in cal.closures]
     rows.sort(key=lambda x: x["date"])
     planted = json.dumps(rows, indent=2) + "\n"
     done = "date,name\n" + "".join(f"{x['date']},{x['name']}\n" for x in rows)
@@ -566,13 +592,13 @@ def trailing(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
     slots = _slots(r, today, cal.org)
     lines = [f"{i + 1}. {s.format(**slots)}" for i, s in enumerate(steps)]
     spaced = set(r.sample(range(len(lines)), r.between(2, len(lines) - 2)))
-    head = f"# {title}\n\n{BYLINES['setup'].format(**byline(r, today))}\n\n"
+    head = f"# {title}\n\n{BYLINES['setup'].format(**byline(r, today, cal))}\n\n"
     planted = head + "".join(ln + (" " * r.between(1, 3) if i in spaced else "") + "\n" for i, ln in enumerate(lines))
     done = head + "".join(ln + "\n" for ln in lines)
     return Filler("trailing", _phrase(r, "Remove the spaces at the ends of lines in admin/setup.md.",
                                       "Some lines in admin/setup.md end with stray spaces; please strip them.",
                                       "Please clean up admin/setup.md so that no line ends in a space."),
-                  {"admin/setup.md": planted}, {"admin/setup.md": done}, ["admin/setup.md"], {"admin/setup.md": byline_day(r, today)})
+                  {"admin/setup.md": planted}, {"admin/setup.md": done}, ["admin/setup.md"], {"admin/setup.md": byline_day(r, today, cal)})
 
 
 def todo(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
@@ -657,13 +683,13 @@ def words(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Fil
     slots = _slots(r, today, cal.org)
     keep = sorted(r.sample(range(len(paras)), 4))
     planted = (f"# {title}\n\n" + "\n\n".join(paras[i].format(**slots) for i in keep) + "\n\n"
-               + BYLINES["guide"].format(**byline(r, today)) + "\n")
+               + BYLINES["guide"].format(**byline(r, today, cal)) + "\n")
     return Filler("words", _phrase(r, "Count the words in admin/guide.md the way `wc -w` counts them and write just the number to admin/guide-words.txt.",
                                    "Write the number of words in admin/guide.md, counted as `wc -w` counts them, to "
                                    "admin/guide-words.txt with nothing else in the file.",
                                    "Put the number of words in admin/guide.md, as `wc -w` gives it, in admin/guide-words.txt and nothing else."),
                   {"admin/guide.md": planted}, {"admin/guide-words.txt": f"{len(planted.split())}\n"}, ["admin/guide.md"],
-                  {"admin/guide.md": byline_day(r, today)})
+                  {"admin/guide.md": byline_day(r, today, cal)})
 
 
 def distances(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:
@@ -699,7 +725,7 @@ def spelling(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
     today, cal = _cal(r, today, cal)
     slots = _slots(r, today, cal.org)
     chosen = r.sample(list(cal.org.faq_receive), r.between(2, 3)) + r.sample(list(cal.org.faq_other), r.between(1, 2))
-    body = [f"# {r.choice(FAQ_TITLES)}", "", BYLINES["faq"].format(**byline(r, today)), ""]
+    body = [f"# {r.choice(FAQ_TITLES)}", "", BYLINES["faq"].format(**byline(r, today, cal)), ""]
     for q, a in r.shuffled(chosen):
         body += [f"## {q}", "", a, ""]
     text = "\n".join(body)
@@ -713,7 +739,7 @@ def spelling(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> 
     return Filler("spelling", _phrase(r, f"admin/faq.md spells {words} wrongly in a few places; please correct {it}.",
                                       f"Please fix the {spelling_} of {words} in admin/faq.md, which {'are' if two else 'is'} wrong in a few places.",
                                       f"In admin/faq.md, {words} {is_} misspelled in a few places; could you correct {it}?"),
-                  {"admin/faq.md": wrong}, {"admin/faq.md": right}, ["admin/faq.md"], {"admin/faq.md": byline_day(r, today)})
+                  {"admin/faq.md": wrong}, {"admin/faq.md": right}, ["admin/faq.md"], {"admin/faq.md": byline_day(r, today, cal)})
 
 
 def supplies(r: Rng, today: Date | None = None, cal: Calendar | None = None) -> Filler:

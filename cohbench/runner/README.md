@@ -41,16 +41,25 @@ D-027 to D-031 record the rules below that change what is measured.
 python -m cohbench.runner check-task tests/runner/fixtures/demo [--policy RULES] [--script SCRIPT]
 python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
-    --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5]
+    --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
+    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON]
 ```
 
 `run` writes `launch.json` into every episode directory it publishes (the
-task digest, harness, model and mode it ran with, the status and failure),
+task digest, the configuration's identity and the mode it ran with, the status
+and failure),
 and into a failed one `rerun.score.json`, the episode's rerun marker for the
 report (R4-09; copy it beside the score files). Before it starts, it reads
 the `launch.json` files already in `--out`: an instance with no usable
 episode in this configuration and two or more failed ones for one reason is
-not run again, and `run` exits 3 saying it is unjudged for that reason.
+not run again, and `run` exits 3 saying it is unjudged for that reason. The
+configuration is `score.configuration_identity` of what the command states:
+harness and model, the optional versions and settings, and the polling
+interval (round 6, 4a). The marker stores exactly that identity, and the
+check compares exactly that, so a launch at another harness version is
+another configuration. A launcher that leaves a field out records an
+identity without it, and the report then counts its markers toward no
+index entry that has the field.
 
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
@@ -106,7 +115,7 @@ writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
 | A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
 | The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
 | Interrupted by the operator | `run.py` | No. |
-| While winding up: the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09: the whole wind-up runs through one handler, and any exception, typed or not, makes the episode a rerun; nothing inside it swallows one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
+| While winding up: the end instant cannot be chosen (the excluded-interval lookup), the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09; round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen, and runs through one handler; any exception, typed or not, makes the episode a rerun; nothing inside it swallows one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
 | The episode cannot be closed | `run.py` | No. |
 | The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
 | The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
@@ -200,7 +209,11 @@ the key file; it passes the path on.
    wait is not added a second time (R4-06). One function marks an event
    chosen (R5-01): a reopen, a message sent at a hand-back (a correction sent
    as a reply whose delivery is not yet seen included) and a steered
-   correction all leave `due` there, so none is sent twice.
+   correction all leave `due` there, so none is sent twice. For an event whose
+   trigger is a `count` (the check-in's list), the reopen limit counts
+   consecutive reopens at which no more of its items hold than at the
+   previous one: a hand-back that shows progress starts the count again
+   (round 6, 2e), and the episode's budget bounds the rest.
    Otherwise the episode ends as `finished`. If a required event never
    fired, the run manifest and the episode record say so (`reach`); the
    episode is still usable, and the scorer counts the unreached event.
@@ -1276,7 +1289,11 @@ What it absorbs:
   already known when `correct` returns comes from `Sent.delivery`; the
   straddling batch is carried through both paths to the correction's record
   in the run manifest. Without a mark the event carries `mark: null`. A
-  correction sent with the next message is marked at its send time.
+  correction sent with the next message is marked at its receipt, the time
+  the port reports for that message's delivery, as the steer and restart
+  routes are (round 6, 3f); its send time is `queued_utc`. A reset notice
+  steered into the turn records the card items it declares, as a steered
+  correction does (4c).
 - The turn's closing item is the driver's `final_item_id` for a finished
   turn, or the pending request's item. A question or secret request's text is
   the canonical rendering, the same the scorer view holds.

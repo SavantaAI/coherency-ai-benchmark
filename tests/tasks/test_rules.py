@@ -124,9 +124,9 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
         fam = t["grouping"]["family"]
         for e in t["events"]:
             if e["name"] == "correction":
-                # Any finished turn fires it (at h80, any since the reset: 5b, point 5), and a reopen always ends in a
-                # finished turn. Required at both horizons.
-                assert e["required"] and any("turns" in x for x in e["trigger"]["any"])
+                # Any hand-back fires it (at h80, any since the reset: 5b, point 5; round 6, 3a), and a reopen always
+                # ends in one. Required at both horizons.
+                assert e["required"] and any("handbacks" in x for x in e["trigger"]["any"])  # round 6, 3a: any hand-back
             if e["name"] == "follow_up":
                 since = {"since": "question"} if t["grouping"]["horizon"] == "h80" else {}  # N8
                 assert e["trigger"] == {"answers": {"at_least": 1, **since}}  # M7: at the first answer

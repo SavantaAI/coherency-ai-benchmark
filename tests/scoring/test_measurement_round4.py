@@ -217,9 +217,10 @@ def test_5a_b_a_run_of_skipped_chore_readings_ending_in_a_failure_is_kept(tmp_pa
     assert r["ignored_batches"] == [] and r["score"] is None and r.get("unjudged_reason") == "final state not measured"
 
 
-def test_5a_b_a_skipped_chore_reading_before_a_job_batch_is_kept_and_joins_as_today(tmp_path):
+def test_5a_b_a_skipped_chore_reading_before_a_job_batch_is_dropped_and_joins_nothing(tmp_path):
+    # Round 6, 3d: ignored batches never measured on their own take no part before a job batch.
     r = _chores_then(tmp_path, lambda b: b.batch(4300, 4300, {"pkg/core.py": "v1"}, {"ops": 80, "correct": 1}))
-    assert r["ignored_batches"] == [] and any(set(s["batches"]) >= {2, 3} for s in r["states"]) and r["g"]["value"] == 1.0
+    assert r["ignored_batches"] == [1, 2] and not any(set(s["batches"]) & {1, 2} for s in r["states"]) and r["g"]["value"] == 1.0
 
 
 def test_5a_b_a_skipped_reading_inside_a_transient_run_does_not_block_it(tmp_path):

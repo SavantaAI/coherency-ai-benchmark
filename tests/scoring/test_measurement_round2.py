@@ -70,6 +70,7 @@ def test_m10_an_unranked_harness_does_not_suppress_the_range(tmp_path):
     rep = S.calibrated_report(S.write(tmp_path / "r", scores, configs), resamples=100)
     e = rep["sections"][0]["harness_effect"][0]
     assert e["S"]["value"] == 0.5 and e["S"]["interval"] is None
+    assert "two are ranked" in e["S"]["note"]  # round 6, 5d: the note describes the two harnesses the range is over
     # F10, F11: each range names the harnesses it was formed over.
     assert e["S"]["range_over"] == [report.harness_label(configs["a"]), report.harness_label(configs["b"])] and e["S"]["harnesses_in_range"] == 2
     assert {x["reason"] for x in e["not_included"]} == {"not ranked for headline", "not ranked for R", "not ranked for E", "not ranked for S"}
@@ -277,7 +278,7 @@ def test_m2b_a_chore_file_left_behind_does_not_make_a_run_lasting(tmp_path):
 
 
 def test_m2b_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-24.measurement-10"  # moved again by rounds 3, 4 and 5
+    assert SCORING_RULES == "2026-11-29.measurement-11"  # moved again by rounds 3, 4 and 5
 
 
 # ---------------------------------------------------------------------------

@@ -144,6 +144,31 @@ def test_a_mid_turn_correction_delivers_its_declared_items(run_factory, monkeypa
     assert seen[0].ev["fix"].delivery == "mid_turn"
 
 
+def test_6_4c_a_notice_steered_into_the_turn_delivers_its_declared_items(run_factory, monkeypatch):
+    # The reviewer's case: `_notice_delivered` left out the notice's declared items, unlike `_deliver`.
+    seen = []
+    original = Runner.run
+
+    def capture(self):
+        seen.append(self)
+        return original(self)
+
+    monkeypatch.setattr(Runner, "run", capture)
+
+    def edit(doc):
+        no_events(doc)
+        doc["user"]["card"] = {k: [dict(x) for x in v] for k, v in CARD.items()}
+        doc["events"] = [{"name": "handoff", "trigger": {"elapsed_ms": {"at_least": 2000}}, "required": False,
+                          "action": {"type": "reset", "notice": "You may test it. I'm closing this session now.",
+                                     "continuation": "Picking this back up.", "states": ["test"]}}]
+
+    run = run_factory([Act(duration_s=8, final="Notes left."), Act(final="Done."), Act()], edit=edit, poll_s=1)
+    run.go()
+    assert run.outcome.status == "usable", run.outcome
+    lines = [x for x in seen[0].ordered() if x.entry.role == "user" and x.entry.text.startswith("You may test it")]
+    assert lines and lines[0].meta["delivered_ids"] == ("test",), [(x.entry.text, x.meta.get("delivered_ids")) for x in lines]
+
+
 def test_a_scripted_policy_run_is_unchanged_by_a_declaration(run_factory, tmp_path):
     """Scripted policies read no delivery facts: the same verdicts and messages."""
     def edit_with(states):

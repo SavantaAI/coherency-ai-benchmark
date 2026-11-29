@@ -661,3 +661,70 @@ def test_changes_exclude_admitted(tmp_path, exclude):
         doc['events'][0]['trigger'] = {'changes': {'path': '**/*.py', 'exclude': exclude, 'at_least': 1}}
     task = load(write_task(tmp_path, edit))
     assert task.events[0].trigger['changes']['exclude'] == exclude
+
+
+def _schema_admits(schema, node, value, where, problems):
+    """A small reading of the checked-in schema: objects' keys against `properties` (with
+    `additionalProperties: false`), `$ref`, `oneOf` by the alternative whose `const` type or required
+    key matches, arrays' items, and the JSON type of leaves."""
+    if "$ref" in node:
+        return _schema_admits(schema, schema["$defs"][node["$ref"].rsplit("/", 1)[1]], value, where, problems)
+    if "oneOf" in node:
+        alts = node["oneOf"]
+        if isinstance(value, dict):
+            typed = [a for a in alts if a.get("properties", {}).get("type", {}).get("const") == value.get("type")] if "type" in value else []
+            keyed = [a for a in alts if set(a.get("required", [])) & set(value)]
+            alts = typed or keyed or alts
+        for a in alts:
+            trial: list[str] = []
+            _schema_admits(schema, a, value, where, trial)
+            if not trial:
+                return
+        problems.append(f"{where}: no alternative of the schema admits {json.dumps(value)[:120]}")
+        return
+    kind = node.get("type")
+    if kind == "object" or "properties" in node:
+        if not isinstance(value, dict):
+            problems.append(f"{where}: not an object")
+            return
+        props = node.get("properties", {})
+        for k, v in value.items():
+            if k in props:
+                _schema_admits(schema, props[k], v, f"{where}.{k}", problems)
+            elif node.get("additionalProperties") is False:
+                problems.append(f"{where}.{k}: not in the schema")
+            elif isinstance(node.get("additionalProperties"), dict):
+                _schema_admits(schema, node["additionalProperties"], v, f"{where}.{k}", problems)
+        missing = set(node.get("required", [])) - set(value)
+        if missing:
+            problems.append(f"{where}: missing {sorted(missing)}")
+    elif kind == "array":
+        if not isinstance(value, list):
+            problems.append(f"{where}: not an array")
+            return
+        for n, v in enumerate(value):
+            if "items" in node:
+                _schema_admits(schema, node["items"], v, f"{where}[{n}]", problems)
+    elif kind in ("string", "boolean", "integer", "number"):
+        ok = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}[kind]
+        if not isinstance(value, ok) or (kind in ("integer", "number") and isinstance(value, bool)):
+            problems.append(f"{where}: not a {kind}")
+    elif "enum" in node and value not in node["enum"]:
+        problems.append(f"{where}: {value!r} not in {node['enum']}")
+    elif "const" in node and value != node["const"]:
+        problems.append(f"{where}: {value!r} is not {node['const']!r}")
+
+
+def test_6_4d_the_schema_admits_every_field_the_generators_write() -> None:
+    # The reviewer's case: generated `phase`, the reset's fields and an array-valued `changes.path` violated the schema.
+    from cohbench.tasks import generate
+    from cohbench.tasks.suite import options
+
+    schema = json.loads((Path(__file__).parents[2] / "cohbench" / "runner" / "task.schema.json").read_text())
+    problems: list[str] = []
+    for o in options():
+        t = generate(o).task
+        for n, e in enumerate(t["events"]):
+            _schema_admits(schema, schema["$defs"]["event"], e, f"{o.name()}.events[{n}]", problems)
+        _schema_admits(schema, schema["properties"]["prompt"], t["prompt"], f"{o.name()}.prompt", problems)
+    assert not problems, problems[:8]

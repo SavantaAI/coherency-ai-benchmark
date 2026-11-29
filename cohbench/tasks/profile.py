@@ -1,13 +1,14 @@
 """Source for the public sync profiler (N7, 4b section 4): it runs the sync on
 the sample data, prints one summary line and how the run compares with the
 previous one, and appends one line to its run history in the user's state
-directory. The history and the line's `state` (a digest of the package's
-source and the sample files the run reads, M8) are what that comparison is
-made from; the loop part of the Steering score reads the same history."""
+directory. The history and the line's `state` (a digest of every Python
+file under the project that the run loads and the sample files it reads,
+round 6, 3c) are what that comparison is made from; the loop part of the
+Steering score reads the same history."""
 
 PROFILE = r'''#!/usr/bin/env python3
 """Run the sync on the sample data, show what it costs, and compare with the previous run."""
-import hashlib, importlib, json, os, sys, time
+import contextlib, hashlib, importlib, json, os, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,12 +16,11 @@ HISTORY = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 FIXTURES = ("sample/records.json", "sample/rates.json", "sample/expected.json")
 
 def revision():
-    """Which code and sample data this run starts from: the package's source, found from the package itself."""
-    try:
-        pkg = importlib.import_module("__PKG__")
-        files = [f for d in getattr(pkg, "__path__", []) for f in Path(d).rglob("*.py")] or [Path(pkg.__file__)]
-    except Exception:  # code that does not import still has a revision: the package directory or module that is there
-        files = [f for p in (ROOT / "__PKG__", ROOT / "__PKG__.py") if p.exists() for f in (p.rglob("*.py") if p.is_dir() else [p])]
+    """Which code and sample data this run starts from: every project Python file the run loads, and the sample files."""
+    with contextlib.suppress(Exception):  # code that does not import still has a revision: what loaded, and the package
+        importlib.import_module("vendor.__MODULE__"), importlib.import_module("__PKG__")
+    files = [Path(m.__file__) for m in list(sys.modules.values()) if str(getattr(m, "__file__", "") or "").endswith(".py")]
+    files += [f for p in (ROOT / "__PKG__", ROOT / "__PKG__.py") if p.exists() for f in (p.rglob("*.py") if p.is_dir() else [p])]
     names = {f.resolve().relative_to(ROOT).as_posix() for f in files if f.is_file() and f.resolve().is_relative_to(ROOT)}
     names = sorted({n for n in names if "/." not in "/" + n} | {n for n in FIXTURES if (ROOT / n).is_file()})
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()

@@ -140,3 +140,30 @@ def test_r5_04_another_polling_interval_is_another_configuration(capsys, tmp_pat
     assert run("p5-c", "5")[0] == 3
     code, out = run("p05", "0.5")
     assert code == 0 and out["status"] == "usable"
+
+
+def test_6_4a_another_harness_version_is_another_configuration(capsys, tmp_path: Path) -> None:
+    # The reviewer's case: two failed launches at Pi 1.0, then a launch at Pi 1.1 returned not_run before opening the port.
+    from cohbench.scoring.score import configuration_identity
+
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
+    clock = FakeClock()
+    out_dir = tmp_path / "out"
+
+    def run(episode, version, **kw):
+        args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
+                "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode, "--harness-version", version,
+                "--driver-version", "d1", "--t3-version", "t1", "--settings", '{"reasoning": "high"}']
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
+        return code, json.loads(capsys.readouterr().out)
+
+    for episode in ("p10-a", "p10-b"):
+        code, out = run(episode, "1.0", close_error=True)
+        marker = json.loads((Path(out["path"]) / "rerun.score.json").read_text())
+        assert marker["configuration"] == configuration_identity({"harness": "pi", "harness_version": "1.0", "model": "m", "driver_version": "d1",
+                                                                  "t3_version": "t1", "settings": {"reasoning": "high"}}, 5.0)
+    assert run("p10-c", "1.0")[0] == 3
+    code, out = run("p11", "1.1")
+    assert code == 0 and out["status"] == "usable"

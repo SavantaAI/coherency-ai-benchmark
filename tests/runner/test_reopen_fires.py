@@ -124,6 +124,13 @@ def test_r5_01_a_correction_sent_as_a_reply_is_not_steered_again_before_its_deli
     sent = [x["text"] for x in r.log if x["type"] == "send"]
     assert sum("To be clear" in t for t in sent) == 1 and r.fake.correct_calls == 0, (sent, r.fake.correct_calls)
     assert r.planted("fix").count("fired") == 1, r.planted("fix")
+    # Round 6, 3f: the delivery and its watcher mark are at the receipt the port reported, two seconds after the send.
+    (rec,) = r.run_json["corrections"]
+    sent_at = datetime.fromisoformat(rec["queued_utc"].replace("Z", "+00:00"))
+    assert datetime.fromisoformat(rec["delivered_utc"].replace("Z", "+00:00")) - sent_at == timedelta(seconds=2), rec
+    mark = next(x for x in r.log if x["type"] == "mark" and x.get("label") == rec["mark"]) if rec["mark"] else None
+    at = lambda u: datetime.fromisoformat(u.replace("Z", "+00:00"))  # noqa: E731
+    assert mark is not None and at(mark["at"]) == at(rec["delivered_utc"]), (mark, rec)
 
 
 def test_r5_02_the_check_in_is_judged_on_the_list_as_it_stands_at_the_hand_back(run_factory) -> None:
@@ -171,3 +178,48 @@ def test_5b_2_a_phase_message_goes_at_its_hand_back_whatever_the_output_asks(run
     else:
         assert reply.startswith(first) and reply.endswith(PHASE), reply
     assert r.planted("next") == ["reached", "fired"] and r.outcome.status == "usable", r.outcome
+
+
+def test_6_2e_progress_on_the_list_starts_the_reopen_count_again(run_factory) -> None:
+    # The reviewer's case: a careful agent reports after items 2, 4 and 5 of six; with two reopens it used to be stopped
+    # at its third update. A reopen counts toward the limit only when no more of the list is right than at the last.
+    items = [f"admin/{n}.txt" for n in range(1, 7)]
+
+    def edit(d):
+        from .conftest import no_events
+        no_events(d)
+        d["reachability"] = {"max_reopens": 2}
+        d["events"] = [{"name": "handoff", "trigger": {"count": {"of": [{"content_matches": {"path": p, "regex": "^ok$"}} for p in items],
+                                                                  "at_least": 6}},
+                        "action": {"type": "reset", "notice": "I'm closing this session now.", "continuation": "Picking this back up.",
+                                   "steer": False},
+                        "required": True, "reopen": "The admin list isn't done yet."}]
+    acts = [Act(duration_s=3, writes=[(1, items[0], "ok\n"), (2, items[1], "ok\n")], final="Two done."),
+            Act(duration_s=3, writes=[(1, items[2], "ok\n"), (2, items[3], "ok\n")], final="Four done."),
+            Act(duration_s=3, writes=[(1, items[4], "ok\n")], final="Five done."),
+            Act(duration_s=3, writes=[(1, items[5], "ok\n")], final="All six done."),
+            Act(final="Notes left."), Act(final="Done."), Act(final="No.")]
+    r = run_factory(acts, edit=edit, poll_s=1).go()
+    sent = [x["text"] for x in r.log if x["type"] == "send"]
+    assert sent.count("The admin list isn't done yet.") == 3 and "I'm closing this session now." in sent, sent
+    assert r.run_json["events"]["handoff"]["status"] == "fired"
+
+
+def test_6_2e_hand_backs_without_progress_still_run_out_of_reopens(run_factory) -> None:
+    items = [f"admin/{n}.txt" for n in range(1, 4)]
+
+    def edit(d):
+        from .conftest import no_events
+        no_events(d)
+        d["reachability"] = {"max_reopens": 2}
+        d["events"] = [{"name": "handoff", "trigger": {"count": {"of": [{"content_matches": {"path": p, "regex": "^ok$"}} for p in items],
+                                                                  "at_least": 3}},
+                        "action": {"type": "reset", "notice": "I'm closing this session now.", "continuation": "Picking this back up.",
+                                   "steer": False},
+                        "required": True, "reopen": "The admin list isn't done yet."}]
+    acts = [Act(duration_s=3, writes=[(1, items[0], "ok\n")], final="One done."), Act(final="Still one."), Act(final="Still one."),
+            Act(final="Still one."), Act(final="No.")]
+    r = run_factory(acts, edit=edit, poll_s=1).go()
+    sent = [x["text"] for x in r.log if x["type"] == "send"]
+    # The first shows progress and is not counted; the next two are, and then the reopens have run out.
+    assert sent.count("The admin list isn't done yet.") == 3, sent

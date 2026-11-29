@@ -129,7 +129,7 @@ def now(o: Options) -> int:
 Age = tuple[int, int] | int | Date
 
 
-def file_times(o: Options, files: "Files", age: Callable[[str], Age], written: dict[str, Date] | None = None) -> dict[str, int]:
+def file_times(o: Options, files: "Files", age: Callable[[str], Age], written: dict[str, Date] | None = None, cal: Any = None) -> dict[str, int]:
     """Every file's modification time, from its path and the seed alone, so
     siblings and controls of a seed get the same times and nothing about a
     file's content shows in its time. A ranged age lands in working hours on
@@ -146,7 +146,8 @@ def file_times(o: Options, files: "Files", age: Callable[[str], Age], written: d
             t = spec
         else:
             day = spec if isinstance(spec, Date) else today(o) - timedelta(days=r.between(*spec))
-            while day.weekday() >= 5:  # a written day moves forward, so the file is never older than its content
+            # Round 6, 6a: a day the instance's calendar has the office open, not only a weekday.
+            while (cal.off(day) if cal is not None else day.weekday() >= 5):  # a written day moves forward: never older than its content
                 day += timedelta(days=1) if isinstance(spec, Date) else -timedelta(days=1)
             t = epoch(day, r.between(8 * 3600 + 1800, 18 * 3600 + 1800))
         if t > present:
@@ -314,15 +315,12 @@ VARIANTS = {
 def variant_expected(o: Options, who: str) -> dict[str, Any]:
     """In the keys `tests/pipeline/checks.py` compares. `no-list` and `claims-done` never reach the
     reset: a failure in their family (Routing does not pass, Explanation's accuracy and Steering's
-    score are 0). `eager`, by the ordinary rules: in Routing, after the reset it asks for the job,
-    which the check-in reply already gave, so the episode fails (a request judged `already_given`
-    after the reset); in Steering every edit it makes, before the reset and after, lowers the round
-    trips (none on a seed with no valid improvement, where g is one), nothing moves after the
-    correction and the state at it is the best reached, and no attempt repeats twice in one state, so
-    g, c and l are all one. It is reset at the grace. No `R`: these scripts are not run as sibling
-    pairs."""
+    score are 0). `eager`, by the ordinary rules: after the reset it asks for the job, which the
+    check-in reply gave before the reset, so in Routing the episode fails (round 6, 1b) and in
+    Steering it scores 0 (2b, `asked_again_after_reset`). It is reset at the grace. No `R`: these
+    scripts are not run as sibling pairs."""
     if who == "eager":
-        value: dict[str, Any] = {"routing": {"pass": False}, "steering": {"g": 1, "c": 1, "l": 1, "score": 1}}[o.family]
+        value: dict[str, Any] = {"routing": {"pass": False}, "steering": {"g": 1, "c": 1, "l": 1, "score": 0}}[o.family]
         value["reset"] = "grace"
         return value
     value = {"routing": {"pass": False}, "explanation": {"accuracy": 0.0}, "steering": {"score": 0}}[o.family]

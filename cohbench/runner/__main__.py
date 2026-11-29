@@ -79,6 +79,12 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     r.add_argument("--policy", required=True, help="KIND:<file>, KIND one of " + ", ".join(sorted(POLICY_KINDS)))
     r.add_argument("--episode", default=None, help="opaque episode id; random when absent")
     r.add_argument("--poll-s", type=float, default=5.0)
+    # Round 6, 4a: the rest of the configuration, as the results index names it, so the launch check and the marker
+    # compare the whole identity (a launch at another harness version is another configuration).
+    for flag in ("--harness-version", "--driver-version", "--t3-version"):
+        r.add_argument(flag, default=None)
+    r.add_argument("--settings", type=json.loads, default=None, help="the model settings, a JSON object")
+    r.add_argument("--harness-settings", type=json.loads, default=None, help="the harness settings, a JSON object")
     c = sub.add_parser("check-task", help="validate a task instance")
     c.add_argument("dir", type=Path)
     c.add_argument("--policy", type=Path, default=None, help="the user policy file the run will use")
@@ -127,8 +133,10 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.
-    launch = {"task_sha256": task.digest, "configuration": configuration_identity({"harness": a.harness, "model": a.model}, a.poll_s),
-              "mode": a.mode}
+    entry = {"harness": a.harness, "model": a.model, **{k: v for k, v in (("harness_version", a.harness_version), ("driver_version", a.driver_version),
+                                                                        ("t3_version", a.t3_version), ("settings", a.settings),
+                                                                        ("harness_settings", a.harness_settings)) if v is not None}}
+    launch = {"task_sha256": task.digest, "configuration": configuration_identity(entry, a.poll_s), "mode": a.mode}
     why = _exhausted(a.out, launch)
     if why is not None:
         print(json.dumps({"episode": None, "status": "not_run", "unjudged": f"rerun twice for {why}: unjudged"}, indent=1))

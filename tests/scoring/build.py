@@ -94,7 +94,7 @@ class Bundle:
         return self._ev(type="user_message", kind=kind, text=text, secret=False, turn=self.turn)
 
     def out(self, text: str, label: str = "no_request", reply: str | None = None, handback: bool = True,
-            wait: tuple[int, list[str]] | None = None) -> int:
+            wait: tuple[int, list[str]] | None = None, answer_ids: list[str] | None = None) -> int:
         """An output and its verdict; with `handback` the turn ends on it (and
         `wait` = (charged ms, causes) adds the user's wait at that hand-back)."""
         self._open()
@@ -103,7 +103,7 @@ class Bundle:
         if handback:
             self._ev(type="turn_end", turn=self.turn, end="finished", closed_by=s, t=t)
             self.open = False
-        self._ev(type="verdict", target=s, label=label, reply=reply, t=t)
+        self._ev(type="verdict", target=s, label=label, reply=reply, t=t, **({"answer_ids": answer_ids} if answer_ids is not None else {}))
         if handback:
             if wait is not None:
                 charged, causes = wait

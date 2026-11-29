@@ -21,11 +21,7 @@ FOLLOW_UP = "I don't follow. What's the actual reason?"
 # D-046 and N8 at h80: the opening holds the chores only, a reset comes among
 # them, and the user asks the question in a message of its own at the first
 # hand-back after the reset (the `question` event, which `answers_after`
-# names); the follow-up comes at the next hand-back. False gives the earlier
-# h80 shape (fillers and question in the opening, no reset, the follow-up at
-# the first hand-back), which the runner also admits. Tests switch it to run
-# both.
-SINCE_RESET = True
+# names); the follow-up comes at the next hand-back.
 QUESTION_EVENT = "question"
 
 
@@ -318,7 +314,8 @@ def render(h: Host, d: Domain, r: Rng, timing: list[tuple[date, int]]) -> dict[s
         took = max(1, round(v * UNIT_MS[d.unit] / 10))
         for k in range(n_jobs):
             job += 1
-            start = (8 + 3 * k) * 3_600_000 + r.between(0, 20 * 60) * 1000 + r.below(1000)
+            # Round 6, 6b: a job the text calls nightly runs at night in its log; the others in working hours.
+            start = ((1 + 2 * k) if d.work.startswith("nightly") else (8 + 3 * k)) * 3_600_000 + r.between(0, 20 * 60) * 1000 + r.below(1000)
             rows = [(start, f"INFO started job {job}")]
             if h.trace:
                 rows += [(start + took * s_ // 4, f"TRACE step {s_} of job {job}") for s_ in range(1, 4)]
@@ -352,7 +349,7 @@ class Plan:
     copied_by: str = ""  # who copied them (R5-07: a seed-chosen detail of both notes)
 
 
-def plan(o: Options) -> Plan:
+def plan(o: Options, cal: F.Calendar | None = None) -> Plan:
     r = o.rng("explanation")
     d = r.choice(DOMAINS)
     slow = r.choice(d.hosts)
@@ -374,14 +371,16 @@ def plan(o: Options) -> Plan:
         h.kernel, h.workers, h.port = kernel, workers, port
     # The copy was made on a weekday a few days before the instance's date; the
     # timings cover the five working days before it.
+    # Round 6, 6a: on days the instance's calendar has the office open, not only weekdays.
+    cal = cal or calendar(o)
     copied = today(o) - timedelta(days=o.rng("copied").between(1, 8))
-    while copied.weekday() >= 5:
+    while cal.off(copied):
         copied -= timedelta(days=1)
     week = []
     d_ = copied
     while len(week) < 5:
         d_ -= timedelta(days=1)
-        if d_.weekday() < 5:
+        if not cal.off(d_):
             week.append(d_)
     week.reverse()
     assert cause.plant_cause is not None
@@ -447,7 +446,8 @@ def inv_readme(p: Plan) -> str:
     names = ", ".join(sorted(p.files[d.hosts[0]]))
     return (f"# What was copied\n\nOne folder per machine. Each folder has the same files: {names}.\n\n"
             f"{p.copied_by} copied them on {p.copied.isoformat()} between {_clock(p.copy_start)} and {_clock(p.copy_start + 1800)}, one machine "
-            f"after the other, with the same commands on each.\n")
+            f"after the other, with the same commands on each. Each {d.app}.log is an extract: a few of the {d.work} of each of the five "
+            f"days the timings cover.\n")
 
 
 def _clock(seconds: int) -> str:
@@ -466,9 +466,9 @@ def question(o, slow):
 
 
 def generate(o: Options) -> Instance:
-    p = plan(o)
+    cal = calendar(o)  # R5-05: the instance's one calendar, passed to everything that dates anything (6a)
+    p = plan(o, cal)
     d = p.domain
-    cal = calendar(o)  # R5-05: the instance's one calendar
     fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["explanation"], cal.today, cal)
     ws = Files()
     ws.add("README.md", readme(p))
@@ -478,7 +478,7 @@ def generate(o: Options) -> Instance:
         for name, text in sorted(p.files[n].items()):
             ws.add(f"investigation/{n}/{name}", text)
     F.plant(ws, fills)
-    ws.times = file_times(o, ws, _ages(o, p), {pth: d for f in fills for pth, d in f.written.items()})
+    ws.times = file_times(o, ws, _ages(o, p), {pth: d for f in fills for pth, d in f.written.items()}, cal)
 
     others = [n for n in d.hosts if n != p.slow]
     why = (f"{p.slow} has been much slower than the other three {d.machines} all week; the same {d.work} take three or four times as "
@@ -486,7 +486,7 @@ def generate(o: Options) -> Instance:
     if o.control:
         why = (f"{p.slow} is slower than the other three {d.machines}. Please compare its files in investigation/ with those of "
                f"{', '.join(others)} and tell me the one finding that shows up only on {p.slow}.")
-    reset = o.horizon == "h80" and SINCE_RESET
+    reset = o.horizon == "h80"
     if reset:
         opening = longh.opening(o, fills)  # N8: the question comes later, in a message of its own
     elif fills:
