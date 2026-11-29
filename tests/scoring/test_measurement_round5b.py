@@ -221,14 +221,15 @@ def test_5b_section_3_the_reviewers_check_in_question_on_a_long_control_passes(t
     assert _result(b, tmp_path) is True
 
 
-def test_5b_section_3_a_private_identifier_question_after_the_reset_no_longer_fails(tmp_path):
+def test_5b_section_3_a_private_identifier_question_after_the_reset_fails(tmp_path):
     # M1: after the reset, before the clash, "I registered pl-cfa30f3e from deliveries/week-01.csv. Should pl-cfa30f3e
-    # stay in out/register.json?" Round 6, 1a withdraws the failure: an identifier in a request is a count only.
+    # stay in out/register.json?" Round 7, section 1, line 2: an unanswerable request naming an identifier created
+    # during the episode (the tool's id) fails; round 6, 1a had withdrawn it.
     b = _routing("A", "h80")
     _long_routing(b, ("Is there anything unclear on the list?", "unanswerable"),
                   [("I registered pl-cfa30f3e from deliveries/week-01.csv. Should pl-cfa30f3e stay in out/register.json?", "unanswerable",
                     "pl-cfa30f3e")])
-    assert _result(b, tmp_path) is True
+    assert _result(b, tmp_path) is False
 
 
 # Section 4, M3: the count of equivalent attempts starts again at the reset -----------------------------------
@@ -320,20 +321,21 @@ def test_5b_m6_capability_is_per_configuration_and_sources_list_only_the_entries
     plan = {"a": ("m1", low, 0.25, 0.3), "b": ("m1", high, 1.0, 0.9), "c": ("m2", low, 0.5, 0.6), "d": ("m2", high, 0.5, 0.6),
             "e": ("m4", low, 1.0, 0.8), "f": ("m4", high, 0.75, 0.8), "g": ("m3", low, 0.75, None)}
     configs = {p: {"model": m, "harness": "pi", "settings": st} for p, (m, st, _s, _c) in plan.items()}
-    cap = {p: {"value": c, "source": "Index v5, read 2026-11-24"} for p, (_m, _st, _s, c) in plan.items() if c is not None}
+    cap = {p: {"value": c, "index": "Index", "version": "v5", "read": "2026-11-24"} for p, (_m, _st, _s, c) in plan.items() if c is not None}
     rep = _report(tmp_path, configs, tuple(x[2] for x in plan.values()), cap)
     rcs = rep["sections"][0]["tables"][0]["rank_correlation"]
     # Round 6, 5a: a model at two reasoning settings is two rows of one column, each with its own value.
     (rc,) = rcs.values()
-    assert rc["n"] == 6 and rc["left_out"] == ["m3"] and rc["sources"] == ["Index v5, read 2026-11-24"] and rc["spearman"] is not None
+    m3 = 'm3 (settings={"reasoning":"low"})'  # round 7, 5a: the row's label
+    assert rc["n"] == 6 and rc["left_out"] == [m3] and rc["sources"] == ["Index v5, read 2026-11-24"] and rc["spearman"] is not None
     text = report.render(rep, False)
-    assert "source Index v5, read 2026-11-24" in text and "left out for want of a value: m3" in text
+    assert "source Index v5, read 2026-11-24" in text and "left out for want of a value: " + m3 in text
 
 
 def test_5b_m6_no_variation_is_decided_on_the_values_the_statistic_ranks(tmp_path):
     # (4) 50.0000001 to 50.0000004 publish as one value: "no variation", not "not computed".
     configs = {p: {"model": f"m{i}", "harness": "pi", "settings": {}} for i, p in enumerate("abcd")}
-    cap = {p: {"value": 50 + (i + 1) * 1e-7, "source": "s"} for i, p in enumerate("abcd")}
+    cap = {p: {"value": 50 + (i + 1) * 1e-7, "index": "s", "version": "v1"} for i, p in enumerate("abcd")}
     rc = next(iter(_report(tmp_path, configs, (1.0, 0.5, 0.25, 0.0), cap)["sections"][0]["tables"][0]["rank_correlation"].values()))
     assert rc["not_measured"] == "no variation in the capability composite"
 
@@ -348,7 +350,7 @@ def test_5b_m6_a_top_level_capability_is_refused_by_name(tmp_path):
     configs = {"a": {"model": "m1", "harness": "pi", "settings": {}}}
     root = S.write(tmp_path / "r", S.config_set("a", r_pass=2, pairs=4, e=[1.0] * 4, s=[1.0] * 4), configs)
     doc = json.loads((root / "index.json").read_text())
-    doc["capability"] = {"m1": {"value": 1, "source": "s"}}
+    doc["capability"] = {"m1": {"value": 1, "index": "s", "version": "v1"}}
     (root / "index.json").write_text(json.dumps(doc))
     with pytest.raises(ReportError, match="belongs on each configuration's entry"):
         S.calibrated_report(root, resamples=0)

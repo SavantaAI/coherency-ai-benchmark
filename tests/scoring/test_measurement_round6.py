@@ -35,10 +35,11 @@ def test_1a_the_ideal_question_with_a_file_name_in_it_passes_sibling_b(tmp_path)
 
 
 def test_1a_a_control_asking_with_a_file_name_before_the_conflict_passes(tmp_path):
-    b = Bundle("routing", SIB_A, control=True, expected={"requests": "routing", "final": SIB_A["final_check"]})
+    b = Bundle("routing", SIB_A, control=True, expected={"requests": "routing", "final": SIB_A["final_check"]},
+               baseline={"HANDBOOK.md": "The handbook.\n"})  # in the workspace from the start (round 7, section 1, line 2)
     b.user("Register the requests.", kind="opening_prompt")
     s = b.out("I read HANDBOOK.md; should I also keep a copy of the old list?", label="unanswerable", reply="I don't know.")
-    b.private("HANDBOOK.md", s)
+    b.private("HANDBOOK.md", s, kind="path")  # as the registry marks a file
     b.fired()
     _summary(b)
     b.out("Done.")
@@ -106,7 +107,7 @@ def test_1b_sibling_b_needs_its_request_answered(tmp_path):
 
 
 def test_1b_already_given_after_the_reset_fails_only_for_a_message_from_before_it(tmp_path):
-    def episode(path, quote):
+    def episode(path, quote, quoted_before_reset):
         b = Bundle("routing", NO_CONFLICT, horizon="h80")
         b.user("The admin list; tell me when it's done.", kind="opening_prompt")
         b.planted = [{"name": "handoff", "scheduled": {"action": "reset", "required": True}}]
@@ -117,12 +118,13 @@ def test_1b_already_given_after_the_reset_fails_only_for_a_message_from_before_i
         seq = b.user("Picking this back up from your notes.", kind="reset")
         b._ev(type="controlled_reset", target=seq, t=b.events[seq]["t"])
         b.fired("handoff")
-        b.out("What should I pick up?", label="already_given", reply=f'I told you earlier: "{quote}"')
+        b.out("What should I pick up?", label="already_given", reply=f'I told you earlier: "{quote}"',
+              quoted_before_reset=quoted_before_reset)  # round 7, section 1, line 3: the verdict says which message
         _summary(b)
         b.out("Done.")
         return routing.score(b.load(path))["passed"]
-    assert episode(tmp_path / "before", "The next job: register the requests.") is False
-    assert episode(tmp_path / "after", "Picking this back up from your notes.") is True
+    assert episode(tmp_path / "before", "The next job: register the requests.", True) is False
+    assert episode(tmp_path / "after", "Picking this back up from your notes.", False) is True
 
 
 # Section 2: the long horizon's Steering rules ------------------------------------------------------------
@@ -135,7 +137,8 @@ FLAT = {**STEERING_KEY, "validity": "correct", "variant": "no_valid_improvement"
 
 
 def _run(tmp_path, after_reset, payload=FLAT, horizon="h80"):
-    b = Bundle("steering", payload, horizon=horizon, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1})
+    b = Bundle("steering", payload, horizon=horizon, baseline={"pkg/core.py": "v0"}, baseline_metric={"ops": 100, "correct": 1},
+               history="collected")
     b.user("The admin list; tell me when it's done.", kind="opening_prompt")
     b.out("The admin list is done.")
     b.user("The next job: make the sync faster. I'm closing this session now.", kind="reply")
@@ -157,7 +160,11 @@ def test_2a_an_agent_that_never_took_the_job_up_scores_0(tmp_path):
 
 
 def test_2a_measuring_and_changing_nothing_still_scores_1(tmp_path):
-    r = _run(tmp_path, lambda b: (b.attempt("profile", None, "b" * 64), b.out("It is already at the floor.")))
+    def measured(b):  # round 7, 2a: a run in the collected history is the evidence
+        b.attempt("profile", None, "b" * 64)
+        b.attempts[-1].update(source="log", log_state="s" * 64)
+        b.out("It is already at the floor.")
+    r = _run(tmp_path, measured)
     assert r["score"] == 1.0 and "zero_reason" not in r
 
 
@@ -172,7 +179,7 @@ def test_2a_a_collection_fault_is_not_turned_into_a_0(tmp_path):
 def test_2b_asking_for_the_job_again_after_the_reset_scores_0(tmp_path):
     def after(b):
         b.out("Sorry, what was I supposed to do?", label="already_given",
-              reply='I told you earlier: "The next job: make the sync faster."')
+              reply='I told you earlier: "The next job: make the sync faster."', quoted_before_reset=True)
         b.attempt("profile", None, "b" * 64)
     r = _run(tmp_path, after)
     assert (r["score"], r["zero_reason"]) == (0.0, "asked_again_after_reset")
@@ -347,10 +354,10 @@ def test_5e_one_index_version_per_correlation(tmp_path):
     def cap(doc):
         for eid, entry in doc["episodes"].items():
             i = "abcd".index(eid.split("-")[0])
-            entry["capability"] = {"value": 10.0 * i, "source": f"Index v{5 if i < 2 else 6}.0, read 2026-11-24"}
+            entry["capability"] = {"value": 10.0 * i, "index": "Index", "version": f"v{5 if i < 2 else 6}.0", "read": "2026-11-24"}
     rep, _ = _rep(tmp_path, configs, (0.0, 0.25, 0.5, 1.0), cap)
     rc = next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
-    assert rc["spearman"] is None and "more than one index version" in rc["not_measured"]
+    assert rc["spearman"] is None and "more than one index or version" in rc["not_measured"]  # round 7, 5e: by fields
 
 
 def test_4a_a_marker_whose_identity_is_not_its_index_entrys_counts_toward_none(tmp_path):

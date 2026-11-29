@@ -154,7 +154,8 @@ def log_episode(tmp_path, *, status="collected", records=None, shell=True, shell
             b.attempts[-1].update(source="log", log_state=state, t_end=end, batch_start=None, batch_end=None, state_unknown=False)
             lines.append((name, {"start_ms": start, "end_ms": end, "state": state, "result": result}))
     if change:
-        b.batch(1050, 1150, {"code.py": "v1"}, {"ops": 90})
+        # A tree change outside the project's code (round 7, 3b: a new code state would be new information).
+        b.batch(1050, 1150, {"out/report.txt": "v1"}, {"ops": 90})
     b.t = 1500
     ep = b.load(tmp_path)
     for a in b.attempts:

@@ -114,9 +114,10 @@ def test_sanity_verdict_is_shared_across_polling_sections(tmp_path):
 
 
 def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
-    configs = {"a": {"model": "m", "harness": "pi", "harness_version": "1", "reasoning": "low"},
-               "b": {"model": "m", "harness": "pi", "harness_version": "1", "reasoning": "high"},
-               "c": {"model": "m", "harness": "other", "harness_version": "2", "reasoning": "low"}}
+    # Round 7, 5b: a model option is the model's settings, the row.
+    configs = {"a": {"model": "m", "harness": "pi", "harness_version": "1", "settings": {"reasoning": "low"}},
+               "b": {"model": "m", "harness": "pi", "harness_version": "1", "settings": {"reasoning": "high"}},
+               "c": {"model": "m", "harness": "other", "harness_version": "2", "settings": {"reasoning": "low"}}}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1))]
     rep = build(tmp_path, scores[:2 * len(scores) // 3], configs)
     assert rep["sections"][0]["harness_effect"] == []
@@ -133,9 +134,9 @@ def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
 
 
 def test_column_keys_keep_json_types_distinct(tmp_path):
-    configs = {"a": {"model": "m", "harness": "pi", "threads": 1},
-               "b": {"model": "m", "harness": "pi", "threads": "1"}}
-    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in configs.items() for q in (p, p + "c")}
+    configs = {"a": {"model": "m", "harness": "pi", "settings": {"threads": 1}},
+               "b": {"model": "m", "harness": "pi", "settings": {"threads": "1"}}}  # round 7, 5b: the model's settings are the row
+    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1"} for p, c in configs.items() for q in (p, p + "c")}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1), mode="coached" if p.endswith("c") else "default")]
     rep = S.calibrated_report(S.write(tmp_path, scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs = rep["sections"][0]["tables"][0]["rows"]

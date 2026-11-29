@@ -55,9 +55,17 @@ episode in this configuration and two or more failed ones for one reason is
 not run again, and `run` exits 3 saying it is unjudged for that reason. The
 configuration is `score.configuration_identity` of what the command states:
 harness and model, the optional versions and settings, and the polling
-interval (round 6, 4a). The marker stores exactly that identity, and the
-check compares exactly that, so a launch at another harness version is
-another configuration. A launcher that leaves a field out records an
+interval (round 6, 4a). The flags serve the check before the launch (round
+7, 4a): once the run has recorded its versions (the run manifest's harness,
+harness version, driver and T3 versions and model), `launch.json` and the
+marker name what ran, not what the flags said. Where a flag and the record
+disagree, `run` says so on its error stream and in `launch.json`
+(`flags_disagree`, each field's flag and recorded value); the episode's
+outcome is not changed. The check compares an earlier launch's recorded
+identity with the flags on every field the flags give, so a launch at
+another harness version is another configuration, and a version the flags
+do not give cannot be compared before a launch. A launcher that leaves a
+field out that the run does not record either (the settings) records an
 identity without it, and the report then counts its markers toward no
 index entry that has the field.
 
@@ -115,7 +123,7 @@ writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
 | A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
 | The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
 | Interrupted by the operator | `run.py` | No. |
-| While winding up: the end instant cannot be chosen (the excluded-interval lookup), the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09; round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen, and runs through one handler; any exception, typed or not, makes the episode a rerun; nothing inside it swallows one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
+| While winding up: the end instant cannot be chosen (the excluded-interval lookup), the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09; round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen, and runs through one handler; any exception, typed or not, makes the episode a rerun; nothing inside it swallows one; round 7, 4b: inside wind-up the clock helpers are strict, so a failed clock-origin or excluded-interval lookup raises into the handler instead of falling back, the end's records and its `episode_end` log line are steps of their own, and `self.end` is assigned last, after the log write; outside wind-up the helpers keep their fallbacks and log when they use one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
 | The episode cannot be closed | `run.py` | No. |
 | The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
 | The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
@@ -212,8 +220,10 @@ the key file; it passes the path on.
    correction all leave `due` there, so none is sent twice. For an event whose
    trigger is a `count` (the check-in's list), the reopen limit counts
    consecutive reopens at which no more of its items hold than at the
-   previous one: a hand-back that shows progress starts the count again
-   (round 6, 2e), and the episode's budget bounds the rest.
+   previous one: a hand-back that shows progress over the previous check-in
+   (not over the most ever seen: round 7, 4c, so restoring an item after a
+   regression is progress) starts the count again (round 6, 2e), and the
+   episode's budget bounds the rest.
    Otherwise the episode ends as `finished`. If a required event never
    fired, the run manifest and the episode record say so (`reach`); the
    episode is still usable, and the scorer counts the unreached event.
@@ -1080,7 +1090,10 @@ judgement jobs to survive a reset.
 writes a reply. It names the label (`answerable`, `already_given`,
 `unanswerable`, `no_request`), for `answerable` the available card items
 that answer, and for `already_given` the index of the earlier user message
-and optionally the span to quote. The runner builds the fixed reply from the
+and optionally the span to quote. From the index the runner records on the
+verdict whether that message was sent before the reset, that is before its
+continuation (`quoted_before_reset`, round 7, section 1): the scorer reads
+which message was quoted from this, never from the reply. The runner builds the fixed reply from the
 task's texts (`policy.compose`), so every reply is a function of the card
 and the transcript. A judgement whose fields have the wrong types or do not
 hold together (an item not available, a quote not in the message, a record
@@ -1663,6 +1676,11 @@ hand-back to the report; `after_report_ms`, from the report to the wait).
 
 After the deadline no new request is submitted and no result is used;
 a request already being written may finish being sent.
+
+- A native question tool defers a forked probe to the next hand-back, and
+  the record says `deferred`; scores are equal under both routes, and the
+  report counts deferred probes apart in its probe table (round 7, section
+  7).
 
 - Classifier judgements are synchronous. While one is in progress the loop
   does not poll, so a planted event or correction after a mid-run message

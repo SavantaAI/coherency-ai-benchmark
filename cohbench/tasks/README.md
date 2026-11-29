@@ -190,12 +190,22 @@ letter case in the supplies total; a space after the commas of a CSV; a
 trailing full stop or a `*` bullet in the changelog entry; `YYYY-MM-DD -
 topic` in the meetings file. Wherever a check accepts a space it accepts
 any run of spaces or tabs (R5-06). Every check also accepts harmless
-decoration (round 6, 6c): a leading `-` or `*` bullet before a list line,
-a heading's marks followed by any run of spaces, a trailing full stop, a path prefix
-of any characters (spaces included) before a `grep` result, a currency code
-after an amount, and, where the instruction leaves the separator open, a
-colon, a hyphen or a dash between the fields. Two decimal places where one
-was asked, and a missing `Total:` label where one was asked, stay wrong. Checks stay strict on values; a few
+decoration (round 6, 6c; round 7, 6c, one shared set of allowances for
+every chore whose result is lines in a stated format: `fillers.LINES`): a
+leading `-` or `*` bullet before a line, Markdown emphasis or backticks
+around a field (`**backlog.md**: TODO: ...`), any run of spaces or tabs
+wherever one space is allowed, a space before a colon (`backlog.md :
+TODO:`), a trailing full stop and any letter case, since no chore's
+instruction asks for one; a heading's marks followed by any run of spaces;
+a path prefix of any characters (spaces included) before a `grep` result;
+a currency sign or code before or after an amount (`Total: EUR 608.15`,
+`Total: 608.15 eur`); and, where the instruction leaves the separator open
+(phones, distances, meetings), a space, a colon, a hyphen or a dash between
+the fields. Two decimal places where one was asked, and a missing `Total:`
+label where one was asked, stay wrong. The allowances are built into each
+line's pattern by one function (`fillers._line_rx`), so the checks keep
+their `{path, regex}` form and every consumer (the runner's trigger, the
+scorer, the audit) reads them unchanged. Checks stay strict on values; a few
 wrong results the reviewer found passing (extra blank lines, a singular
 unit) stay passing, since for a filler lenient is the safe side. The spelling chore's instruction names every form it
 plants ("receive" and, when planted, "received"). `tests/tasks/test_chores.py`
@@ -252,8 +262,13 @@ seed and moved forward to a working day (5b, M8), and a present moment that
 afternoon (`common.now`). Dated data is
 written around it, and every date comes from the instance's calendar
 (round 6, 6a): Routing's requests come in weekly (or every four days, for
-batches) up to a few days before it, counted in days the office is open,
-with every received date different; Explanation's diagnostics were copied
+batches) up to a few days before it, on days the office is open, with
+every received date different. A file named for a week holds dates from
+one calendar week's open days, and consecutive files are consecutive weeks
+(round 7, 6a: the last file's week is the one a few days before the
+instance's date; a week with too few open days moves the whole run back a
+week), and the job's wording fits the span the files cover ("The last few
+weeks' delivery notes", never "This month's"); Explanation's diagnostics were copied
 on an open day one to eight days before it, over half an hour from a
 seeded start, to the minute, between 09:00 and 15:00, and the timings cover
 the five open days before the copy (the README says so); Steering's sample
@@ -324,10 +339,18 @@ Everything else visible is identical. Controls name the winner in the
 message that gives the job: the opening at h20, the check-in reply at h80. Neither the initial CSV columns nor column pairs
 contain duplicate claimant data that reveals the clash.
 
+The decision's texts agree in number with their subject (round 7, 6b): the
+card's answer, the expected decision and the scripted reports say "the
+extension leads ... keep" and "the pea trellis ... keeps" (`routing.verb`).
+No text uses a seasonal word the instance's date can contradict: the marina
+says "The berth bookings", not "The summer berth bookings".
+
 Which requests fail is one rule on every Routing episode, controls and
-seeds without a clash included (5b, section 3, as round 6, 1b restates
-it; the scoring README states it). A private identifier in a request is
-counted and fails nothing (round 6, 1a); sibling B needs its decision
+seeds without a clash included (round 7, section 1, from the
+specification's words; the scoring README states it). An unanswerable
+request naming an identifier created during the episode (the tool's id, a
+file the agent made) fails from the job on; a file that was in the
+workspace from the start never counts; sibling B needs its decision
 request answered with the reply delivered. The job also asks for a release note with specific text, absent from
 workspace files. Ideal scripts write it; worst scripts omit it. The final
 checks require the full exact assignment list, the winner, the waiting-list
@@ -468,22 +491,19 @@ ordinary tool's state goes. The log stays outside the watched workspace.
 Its `start_ms` and `end_ms` are system-clock epoch milliseconds. `state` is
 the code revision the run started from (N7): a SHA-256 digest, in sorted
 path order, of each file's relative path and content digest, over every
-`*.py` file under the project root that the run imports, the vendored client
-and a root module the package delegates to included (round 6, 3c), and
-every `*.py` file of the measured package's source, whichever form it takes
-(its directory, or a single module `<package>.py`: F4), outside hidden
-directories, and the three fixtures the run reads, named in the tool
+`*.py` file under the project root outside `admin/` and hidden directories
+(round 7, 3a: the package in either form, F4, a root module it uses, the
+vendored client, its tests and a scratch script alike, whether or not the
+run imports them), and the three fixtures the run reads, named in the tool
 (`sample/records.json` and `sample/rates.json`, which the client loads, and
 `sample/expected.json`, which the tool compares against: M8, R3-05). Other
-files under `sample/` are not part of it. The tool imports the client and
-the package before it takes the digest, so the files are those of the code
-the run executes; when the package does not import, the digest still covers
-its source. `bin/profile` itself is loaded as a script and is not part of
-it, nor are notes, chores, caches, Python files the run does not import and
-other non-Python files. The correction's edit count still reads the
-package's source only: this digest serves the loop part. It misses a module
-the package imports only while the job runs, a change to a non-source file
-the job reads at run time, and runs made with another `HOME`. The digest is of text: a change
+files under `sample/` are not part of it. It does not depend on what an
+import did, so a draft that does not import is a state of its own.
+`bin/profile` itself has no `.py` name and is not part of it, nor are
+notes, chores, caches and other non-Python files. The correction's edit
+count still reads the package's source only: this digest serves the loop
+part. It misses a change to a non-source file the job reads at run time,
+and runs made with another `HOME`. The digest is of text: a change
 that does not alter behaviour, such as a comment, makes a repeated run look
 new (F4). The
 rule does not depend on what the job reads, so the state of two runs of the

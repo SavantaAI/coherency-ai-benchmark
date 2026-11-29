@@ -91,7 +91,7 @@ def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instanc
     def run(episode, **kw):
         args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
                 "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode]
-        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, recorded={"model": "m"}, **kw)  # noqa: E731
         code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
         return code, json.loads(capsys.readouterr().out)
 
@@ -101,7 +101,9 @@ def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instanc
     marker = json.loads((failed / "rerun.score.json").read_text())
     launch = json.loads((failed / "launch.json").read_text())
     assert marker["format"] == FORMAT and marker["rerun_required"] and marker["rerun_reason"] == first["failure"]
-    assert marker["configuration"] == {"harness": "pi", "model": "m", "poll_s": launch["configuration"]["poll_s"]}
+    # Round 7, 4a: the marker names what ran, the versions the run recorded among it.
+    assert marker["configuration"] == {"harness": "pi", "model": "m", "harness_version": "1.6.0", "driver_version": "driver-1",
+                                       "t3_version": "0.1.12-nightly.20261121.5051", "poll_s": launch["configuration"]["poll_s"]}
     assert marker["grouping"]["mode"] == "default" and marker["poll_s"] == launch["configuration"]["poll_s"] is not None
     assert marker["task"]["sha256"] == launch["task_sha256"] and launch["status"] == "failed"
     assert json.loads((failed / "run.json").read_text())["scorer_episode"] == marker["episode"]
@@ -128,7 +130,7 @@ def test_r5_04_another_polling_interval_is_another_configuration(capsys, tmp_pat
     def run(episode, poll, **kw):
         args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
                 "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode, "--poll-s", poll]
-        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, recorded={"model": "m"}, **kw)  # noqa: E731
         code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
         return code, json.loads(capsys.readouterr().out)
 
@@ -136,7 +138,8 @@ def test_r5_04_another_polling_interval_is_another_configuration(capsys, tmp_pat
         code, out = run(episode, "5", close_error=True)
         assert code == 1
         marker = json.loads((Path(out["path"]) / "rerun.score.json").read_text())
-        assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "m"}, 5.0) and marker["poll_s"] == 5.0
+        ran = {"harness": "pi", "model": "m", "harness_version": "1.6.0", "driver_version": "driver-1", "t3_version": "0.1.12-nightly.20261121.5051"}
+        assert marker["configuration"] == configuration_identity(ran, 5.0) and marker["poll_s"] == 5.0  # round 7, 4a: what ran
     assert run("p5-c", "5")[0] == 3
     code, out = run("p05", "0.5")
     assert code == 0 and out["status"] == "usable"
@@ -155,7 +158,8 @@ def test_6_4a_another_harness_version_is_another_configuration(capsys, tmp_path:
         args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key", "--mode", "default",
                 "--out", str(out_dir), "--policy", f"scripted:{rules}", "--episode", episode, "--harness-version", version,
                 "--driver-version", "d1", "--t3-version", "t1", "--settings", '{"reasoning": "high"}']
-        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock, **kw)  # noqa: E731
+        factory = lambda spec: FakeEpisode([Act(final="Done.")], tmp_path / f"drv-{episode}", clock,  # noqa: E731
+                                           recorded={"model": "m", "harness_version": version, "driver_version": "d1", "t3_version": "t1"}, **kw)
         code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
         return code, json.loads(capsys.readouterr().out)
 

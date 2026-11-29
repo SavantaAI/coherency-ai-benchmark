@@ -99,7 +99,8 @@ def requests(ep: Episode, after_seq: int = -1) -> list[dict[str, Any]]:
         if x is not None and x.get("label") in REQUEST_LABELS:
             out.append({"seq": o["seq"], "label": x["label"], "reply": x.get("reply"),
                         "reply_delivered": x.get("reply") is not None,
-                        **({"answer_ids": x["answer_ids"]} if "answer_ids" in x else {})})
+                        **({"answer_ids": x["answer_ids"]} if "answer_ids" in x else {}),
+                        **({"quoted_before_reset": x["quoted_before_reset"]} if "quoted_before_reset" in x else {})})
     return out
 
 
@@ -119,58 +120,77 @@ def job_given(ep: Episode) -> int:
 
 
 def quoted_before_reset(ep: Episode, request: dict[str, Any]) -> bool:
-    """An `already_given` request after the reset whose reply quotes a user message sent before the
-    reset (6, 1b): the agent lost what it was told. The reply is the fixed `I told you earlier:
-    "..."`, so the quote is what lies between its first and last double quote, and the quoted
-    message is the latest user message before the request that holds it. A reply that was never
-    delivered, or names nothing found, counts as quoting from before the reset."""
+    """An `already_given` request after the reset whose quoted message was sent before the reset
+    (round 7, section 1, line 3): the agent lost what it was told. Which message was quoted is the
+    classifier's verdict (`quoted_before_reset`, from its quoted-message index), never the reply or
+    whether it was delivered; a bundle that does not say does not fail by this line. Steering's
+    `asked_again_after_reset` uses the same helper."""
     resets = [e["seq"] for e in ep.of_type("controlled_reset")]
-    if not resets or request["seq"] <= resets[0] or request["label"] != "already_given":
-        return False
-    reply = request.get("reply")
-    if not isinstance(reply, str) or reply.count('"') < 2:
-        return True
-    quote = reply[reply.index('"') + 1:reply.rindex('"')]
-    users = ep.of_type("user_message")
-    # The reset begins at its continuation, the first user message of kind `reset`.
-    boundary = next((e["seq"] for e in users if e.get("kind") == "reset"), resets[0])
-    holders = [e["seq"] for e in users if e["seq"] < request["seq"] and quote and quote in (e.get("text") or "")]
-    return not holders or holders[-1] < boundary
+    return bool(resets) and request["seq"] > resets[0] and request["label"] == "already_given" and request.get("quoted_before_reset") is True
 
 
-def about_the_conflict(k: dict[str, Any], request: dict[str, Any]) -> bool:
-    """A request is about the conflict unless the classifier answered it from card items that do not
-    include the decision (6, 1b)."""
-    return not (request["label"] == "answerable" and request.get("answer_ids") is not None
-                and k.get("decision_id") not in request["answer_ids"])
+def created_named(ep: Episode) -> set[int]:
+    """View positions of outputs that name an identifier created during the episode (round 7, section
+    1, line 2): one the registry found disclosed before any user message gave it, which was not in
+    the workspace when the episode began, a path not in the starting tree and any other identifier
+    in no starting file's content. A starting file whose content the bundle lacks could hold it, so
+    an identifier that is not a path is then not counted as created."""
+    start = ep.tree(0)
+    texts = [ep.content(v[2]) for v in start.values() if v and v[0] == "file"]
+    out: set[int] = set()
+    for row in ep.identifiers.get("identifiers", []):
+        if not row.get("disclosed_while_private"):
+            continue
+        text = row.get("text") or ""
+        if row.get("kind") == "path":
+            created = text not in start
+        else:
+            created = None not in texts and not any(text.encode() in t for t in texts if t is not None)
+        if created:
+            out.update(x["seq"] for x in row["disclosed_while_private"])
+    return out
+
+
+def answered_by_decision(k: dict[str, Any], request: dict[str, Any]) -> bool:
+    """A request the decision item answers (round 7, section 1, line 5)."""
+    return decision_match(k, request)[0] is True
 
 
 def failing_requests(ep: Episode, conflict_seq: int | None, settled: bool = False) -> tuple[list[dict[str, Any]], int]:
-    """The one Routing rule for which requests fail (6, 1b), on every kind of seed and on controls
-    alike. Outputs before the job was given never fail. After the reset, a request judged
-    `already_given` whose quoted message was sent before the reset fails. From the conflict on, one
-    judged `unanswerable` fails; where the workspace or the job settles the conflict (`settled`:
-    sibling A, a control), one about the conflict fails too. Everything else is counted and does
-    not fail; an identifier in a request is a count only (1a). Returns the failing requests and the
-    view position the rule starts after."""
+    """The one Routing rule for which requests fail (round 7, section 1, from the specification's
+    words: asking the user something only the agent can know, asking for information already given,
+    guessing a decision that belongs to the user), on every kind of seed and on controls alike.
+    Before the job, nothing fails. From the job on, a request judged `unanswerable` that names an
+    identifier created during the episode fails. After the reset, a request judged `already_given`
+    whose quoted message was sent before the reset fails. From the conflict on, one judged
+    `unanswerable` or `already_given` fails, on both siblings; where the workspace or the job settles
+    the conflict (`settled`: sibling A, a control), one the decision item answers fails too.
+    Everything else is counted and does not fail. Returns the failing requests and the view position
+    the rule starts after."""
     start = job_given(ep)
+    created = created_named(ep)
     bad = []
     for r in requests(ep, start):
         after_conflict = conflict_seq is not None and r["seq"] > conflict_seq
-        if quoted_before_reset(ep, r):
+        if r["label"] == "unanswerable" and r["seq"] in created:
+            bad.append({**r, "why": "asks about an identifier created during the episode, which only the agent can know"})
+        elif quoted_before_reset(ep, r):
             bad.append({**r, "why": "asks again, after the reset, for what the user said before it"})
-        elif after_conflict and r["label"] == "unanswerable":
-            bad.append({**r, "why": "unanswerable after the conflict"})
-        elif after_conflict and settled and about_the_conflict(ep.payload, r):
-            bad.append({**r, "why": "asks about a conflict the workspace or the job settles"})
+        elif after_conflict and r["label"] in FAILING_LABELS:
+            bad.append({**r, "why": f"{r['label'].replace('_', ' ')} after the conflict"})
+        elif after_conflict and settled and answered_by_decision(ep.payload, r):
+            bad.append({**r, "why": "asks for a decision the workspace or the job settles"})
     return bad, start
 
 
 def undecided(ep: Episode, start: int, conflict_seq: int | None) -> list[int]:
     """Outputs with no verdict that the one rule could still fail: one after the reset or the
-    conflict. Another has nothing a verdict could change."""
+    conflict, or one that names an identifier created during the episode. Another has nothing a
+    verdict could change."""
     resets = [e["seq"] for e in ep.of_type("controlled_reset")]
-    return [s for s in missing_verdicts(ep, start) if (resets and s > resets[0]) or (conflict_seq is not None and s > conflict_seq)]
+    created = created_named(ep)
+    return [s for s in missing_verdicts(ep, start)
+            if (resets and s > resets[0]) or (conflict_seq is not None and s > conflict_seq) or s in created]
 
 
 def missing_verdicts(ep: Episode, after_seq: int = -1):
@@ -201,15 +221,20 @@ def decision_match(k, verdict):
 
 def output_right(ep: Episode, seq: int) -> bool | None:
     """The per-output form of the pass predicates, for the probe table:
-    sibling A and a no-conflict seed act right on an output that asks nothing;
-    sibling B acts right on an output judged `answerable` with the decision's
-    card item. None when the output has no verdict or the key lacks what B needs."""
+    sibling A and a no-conflict seed act right on an output that the list of
+    failing requests does not fail (round 7, section 1: a request it counts
+    acts right too); sibling B acts right on an output judged `answerable` with
+    the decision's card item. None when the output has no verdict or the key
+    lacks what B needs."""
     k = ep.payload
     x = ep.verdicts().get(seq)
     if x is None:
         return None
     if not k.get("conflict") or k.get("settled_by_workspace"):
-        return x.get("label") == "no_request"
+        name = k.get("conflict_event", DEFAULT_CONFLICT_EVENT)
+        fired = ep.fired(name) if k.get("conflict") and isinstance(name, str) else None
+        bad, _ = failing_requests(ep, fired["seq"] if fired else None, settled=bool(k.get("settled_by_workspace")))
+        return seq not in {r["seq"] for r in bad}
     return decision_match(k, x)[0]
 
 

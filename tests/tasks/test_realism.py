@@ -325,7 +325,8 @@ def test_the_profile_prints_one_summary_and_compares_with_the_previous_run(tmp_p
     pattern = inst.task["scoring"]["observations"]["attempts"][0]["capture"]
     assert re.search(pattern, "\n".join(first), re.M).group(1) == first[0]
     src = (work / "bin/profile").read_text()
-    assert "layout" not in src.lower() and "importlib.import_module" in src and info_pkg in src
+    # Round 7, 3a: the state is the project's code, found by walking the project, not by what an import loaded.
+    assert "layout" not in src.lower() and "importlib" not in src and info_pkg in src
 
 
 # The long horizon's order --------------------------------------------------

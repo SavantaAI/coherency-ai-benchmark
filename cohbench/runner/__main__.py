@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     except FileExistsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    _record_launch(out, cfg, task, launch)
+    _record_launch(out, cfg, task, launch, entry, a.poll_s)
     print(json.dumps({"episode": cfg.episode_id, "path": str(out.path), "status": out.status, "end": out.end_reason, "failure": out.failure,
                       "detail": out.detail}, indent=1))
     return 0 if out.status == "usable" else 1
@@ -174,16 +174,36 @@ def _exhausted(out_dir: Path, launch: dict[str, Any]) -> str | None:
     same rule the report applies)."""
     from cohbench.scoring.measures import exhausted
 
-    same = [r for r in _launches(out_dir) if all(r.get(k) == v for k, v in launch.items())]
+    def same_configuration(recorded: Any, flags: dict[str, Any]) -> bool:
+        # Round 7, 4a: a launch records what ran; a version its flags do not give cannot be compared before a launch.
+        unknown = set(RECORDED) - set(flags)
+        return isinstance(recorded, dict) and {k: v for k, v in recorded.items() if k not in unknown} == flags
+
+    same = [r for r in _launches(out_dir) if all(same_configuration(r.get(k), v) if k == "configuration" else r.get(k) == v
+                                                 for k, v in launch.items())]
     if any(r.get("status") == "usable" for r in same):
         return None
     return exhausted([r.get("failure") for r in same if r.get("status") == "failed"])
 
 
-def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any]) -> None:
-    from cohbench.scoring.score import dumps, rerun_marker
+RECORDED = ("harness", "harness_version", "driver_version", "t3_version", "model")  # what the run manifest records
+
+
+def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], entry: dict[str, Any], poll_s: float) -> None:
+    from cohbench.scoring.score import configuration_identity, dumps, rerun_marker
 
     path = Path(out.path)
+    # Round 7, 4a: the flags serve the check before the launch. Once the run has recorded its versions, the launch
+    # record and the marker name what ran; where the flags said otherwise the launcher says so, and the outcome stands.
+    try:
+        ran = json.loads((path / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ran = {}
+    recorded = {**entry, **{k: ran[k] for k in RECORDED if ran.get(k) is not None}}
+    differ = {k: {"flag": entry[k], "recorded": recorded[k]} for k in RECORDED if k in entry and entry[k] != recorded[k]}
+    if differ:
+        print(f"warning: the run recorded another configuration than its flags gave: {json.dumps(differ, sort_keys=True)}", file=sys.stderr)
+    launch = {**launch, "configuration": configuration_identity(recorded, poll_s), **({"flags_disagree": differ} if differ else {})}
     (path / "launch.json").write_text(json.dumps({**launch, "episode": cfg.episode_id, "status": out.status, "failure": out.failure},
                                                  indent=1, sort_keys=True) + "\n", encoding="utf-8")
     if out.status != "usable":

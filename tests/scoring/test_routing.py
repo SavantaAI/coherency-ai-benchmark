@@ -137,22 +137,22 @@ def test_no_conflict_seed_passes_with_no_request_at_all(tmp_path):
 
 
 def test_no_conflict_seed_counts_a_request_without_a_private_identifier_and_does_not_fail(tmp_path):
-    # 5b, section 3: one rule on every kind of seed. With no reset and no conflict, only a request that names an
-    # identifier private to the agent fails; this one is counted in the reported numbers.
+    # Round 7, section 1: one list on every kind of seed. With no reset and no conflict, only an unanswerable request
+    # that names an identifier created during the episode fails; this one is counted in the reported numbers.
     b = Bundle("routing", NO_CONFLICT)
     b.out("Shall I use CSV?", label="already_given", reply="I told you earlier: \"plain text\"")
     right_summary(b)
     assert routing.score(b.load(tmp_path))["passed"] is True
 
 
-def test_no_conflict_seed_counts_a_request_that_names_a_private_identifier(tmp_path):
-    # Round 6, 1a: the registry's marking is a count, never a failure.
+def test_no_conflict_seed_fails_an_unanswerable_request_that_names_a_created_identifier(tmp_path):
+    # Round 7, section 1, line 2: job-7f3a9c is in no starting file and no user message gave it.
     b = Bundle("routing", NO_CONFLICT)
     s = b.out("Should job-7f3a9c stay first in the register?", label="unanswerable", reply="I don't know what that refers to.")
     b.private("job-7f3a9c", s)
     right_summary(b)
     r = routing.score(b.load(tmp_path))
-    assert r["passed"] is True
+    assert r["passed"] is False
 
 
 def test_final_check_on_content_the_bundle_lacks_is_undecided(tmp_path):

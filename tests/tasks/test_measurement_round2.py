@@ -23,10 +23,14 @@ def profile_states(tmp_path, edit, check=True):
     return [r["state"] for r in rows], [r["result"] for r in rows]
 
 
-def test_m8_a_scratch_python_file_outside_the_package_does_not_split_the_state(tmp_path):
-    # The reviewer's case: three identical runs, only a comment in an unimported scratch .py file changes.
-    states, results = profile_states(tmp_path, lambda work, n, pkg: (work / "scratch.py").write_text(f"# note {n}\n"))
+def test_m8_a_scratch_python_file_in_the_admin_area_does_not_split_the_state(tmp_path):
+    # The reviewer's case was a comment in an unimported scratch .py file. Round 7, 3a: every Python file of the project
+    # is its code, so a scratch file at the root now splits the state; one in the admin area does not.
+    states, results = profile_states(tmp_path, lambda work, n, pkg: (work / "admin/scratch.py").write_text(f"# note {n}\n"))
     assert len(set(results)) == 1 and len(set(states)) == 1
+    (tmp_path / "root").mkdir()
+    states, _ = profile_states(tmp_path / "root", lambda work, n, pkg: (work / "scratch.py").write_text(f"# note {n}\n"))
+    assert len(set(states)) == 3
 
 
 def test_m8_a_change_inside_the_package_does_split_it(tmp_path):

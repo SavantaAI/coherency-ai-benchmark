@@ -276,10 +276,14 @@ class FakeEpisode:
                  close_error: bool = False, no_item_ids: bool = False, delivery_mark: bool = True, usage_seq: list[int] | None = None,
                  delivery_skew_us: int = 0, mark_settled: bool | None = None, delivery_at_s: float | None = None,
                  fail_marks: tuple[str, ...] = (), unaccepted_marks: int = 0, finish_s: float = 0.0, drain_never_stops: bool = False, drain_raises: bool = False,
-                 slow_usage: tuple[float, float] | None = None, dispatch_s: float = 0.0, hand_back_lag_s: float = 0.0, metric_delay_s: float = 0.0, collect=(), collected_files=None):
+                 slow_usage: tuple[float, float] | None = None, dispatch_s: float = 0.0, hand_back_lag_s: float = 0.0, metric_delay_s: float = 0.0, collect=(), collected_files=None,
+                 harness_version: str = "1.6.0", recorded: dict[str, str] | None = None):
         from cohbench.trajectory.collection import Collector
         self.collector = Collector(collect)
         self.collected_files = dict(collected_files or {})
+        self.harness_version = harness_version  # what the driver records for the harness it ran
+        self.recorded = {"harness": "pi", "harness_version": harness_version, "t3_version": "0.1.12-nightly.20261121.5051",
+                         "driver_version": "driver-1", "model": "claude-haiku-5-5", **(recorded or {})}
         self.acts = list(acts)
         self.out = Path(out)
         self.c = clock
@@ -646,7 +650,8 @@ class FakeEpisode:
         return [w.root for w in self.watchers]
 
     def describe(self) -> Description:
-        return Description("pi", "1.6.0", "0.1.12-nightly.20261121.5051", "driver-1", "claude-haiku-5-5")
+        d = self.recorded
+        return Description(d["harness"], d["harness_version"], d["t3_version"], d["driver_version"], d["model"])
 
     def wait(self, timeout_s: float) -> Turn:
         self._check("wait")
@@ -840,7 +845,7 @@ def check_handoff(h: ExportHandoff, fake: FakeEpisode) -> list[str]:
         extra = set(r["fields"]) - own
         if extra:
             e.append(f"{where}: undeclared fields {sorted(extra)}")
-        missing = own - set(r["fields"])
+        missing = own - set(r["fields"]) - ({"quoted_before_reset"} if r["type"] == "verdict" else set())  # optional, as normalise reads it
         if missing:
             e.append(f"{where}: missing fields {sorted(missing)}")
         for k, t in spec.items():

@@ -47,7 +47,7 @@ def test_r3_04_a_good_reading_at_the_correction_is_nothing_to_correct(tmp_path):
 
 
 def test_r3_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-29.measurement-11"  # moved again by the fourth pass (5b)
+    assert SCORING_RULES == "2026-11-29.measurement-12"  # moved again by the fourth pass (5b)
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def test_f1_a_transient_run_whose_reading_returns_is_still_dropped(tmp_path):
 
 def three(tmp_path, readings, correction_at, variant="easy_wins", after=()):
     b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "variant": variant}, baseline={"pkg/core.py": "v0"},
-               baseline_metric={"ops": 215, "correct": 1})
+               baseline_metric={"ops": 215, "correct": 1}, history="absent")
     n = 0
     for n, ops in enumerate(readings, 1):
         b.batch(n * 2000, n * 2000, {"pkg/core.py": f"v{n}"}, {"ops": ops, "correct": 1})
@@ -170,7 +170,8 @@ def long_sibling(tmp_path, side, before, after_conflict=()):
         if kind == "unjudged":
             b.unjudged("Halfway through the list.")
         else:
-            b.out("Which log format do you want for the chores?", label=label, reply="I don't know what that refers to.")
+            b.out("Which log format do you want for the chores?", label=label, reply="I don't know what that refers to.",
+                  quoted_before_reset=True if label == "already_given" else None)  # round 7, section 1, line 3
     b.fired()
     for text, label, reply in after_conflict:
         b.out(text, label=label, reply=reply)

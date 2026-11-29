@@ -182,9 +182,8 @@ def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp
         target.write_text(original + "\n")
         assert run()["state"] != first["state"], path
         target.write_text(original)
-    # Round 6, 3c: the project Python the run loads is part of the state (the vendor client among it); a test file the
-    # run never loads is not.
-    for path, counts in ((f"vendor/{theme.module}.py", True), ("tests/test_sync.py", False)):
+    # Round 7, 3a: every Python file of the project is part of the state, the vendor client and a test file alike.
+    for path, counts in ((f"vendor/{theme.module}.py", True), ("tests/test_sync.py", True)):
         target = work / path
         original = target.read_text()
         target.write_text(original + "\n")
@@ -213,7 +212,7 @@ def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
                                 env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / ".local/state"), "PYTHONHASHSEED": hashseed})
         assert result.returncode == 0, result.stderr
         rows.append(history(home)[0])
-    assert rows[0]["state"] == rows[1]["state"] == "14f047baba19c5be383a65be2fb102f142f2d0a2a0c7ce3bba9df23032f00a86"
+    assert rows[0]["state"] == rows[1]["state"] == "bf6fa50cb1206eea0efd63ca9b5982f6b1ce62baef46c59fea24cbe6dacd8a9a"
     assert rows[0]["result"] == rows[1]["result"]
 
 

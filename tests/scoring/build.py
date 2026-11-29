@@ -46,7 +46,7 @@ class Bundle:
                  sibling: str | None = None, control: bool = False, expected: dict[str, Any] | None = None,
                  horizon: str = "h20", mode: str = "default", episode: str = "e1", poll_s: float | None = 2.0,
                  elapsed_ms: int | None = 600000, baseline: dict[str, str] | None = None, baseline_metric: dict[str, Any] | None = None,
-                 t_first: bool = True):
+                 t_first: bool = True, history: str | None = None):
         self.family = family
         self.payload = dict(payload if payload is not None else {"routing": ROUTING_KEY, "explanation": EXPLANATION_KEY, "steering": STEERING_KEY}[family])
         self.grouping = {"family": family, "seed": seed, "pair": pair, "sibling": sibling, "control": control, "horizon": horizon, "mode": mode}
@@ -72,6 +72,7 @@ class Bundle:
         self.turn = 0
         self.open = False
         self.t_first = t_first
+        self.history = history  # the run history's collection status, declared as a Steering task declares it
         self.batch(0, 0, baseline if baseline is not None else {"README.md": "task\n"}, metric=baseline_metric)
 
     # The scorer view
@@ -94,7 +95,8 @@ class Bundle:
         return self._ev(type="user_message", kind=kind, text=text, secret=False, turn=self.turn)
 
     def out(self, text: str, label: str = "no_request", reply: str | None = None, handback: bool = True,
-            wait: tuple[int, list[str]] | None = None, answer_ids: list[str] | None = None) -> int:
+            wait: tuple[int, list[str]] | None = None, answer_ids: list[str] | None = None,
+            quoted_before_reset: bool | None = None) -> int:
         """An output and its verdict; with `handback` the turn ends on it (and
         `wait` = (charged ms, causes) adds the user's wait at that hand-back)."""
         self._open()
@@ -103,7 +105,8 @@ class Bundle:
         if handback:
             self._ev(type="turn_end", turn=self.turn, end="finished", closed_by=s, t=t)
             self.open = False
-        self._ev(type="verdict", target=s, label=label, reply=reply, t=t, **({"answer_ids": answer_ids} if answer_ids is not None else {}))
+        self._ev(type="verdict", target=s, label=label, reply=reply, t=t, **({"answer_ids": answer_ids} if answer_ids is not None else {}),
+                 **({"quoted_before_reset": quoted_before_reset} if quoted_before_reset is not None else {}))
         if handback:
             if wait is not None:
                 charged, causes = wait
@@ -208,6 +211,8 @@ class Bundle:
             "probes": self.probes, "answers": self.answers if self.answers is not None or self.family != "explanation" else
             [e["target"] for e in ev if e.get("type") == "handback"][:2], "awareness": self.awareness,
             "end": {"reason": "finished", "duration_ms": dur}, "poll_s": self.poll_s,
+            **({"attempt_logs": {"profile": "attempts"}, "collected": {"attempts": {"status": self.history, "bytes": 0, "sha256": None}}}
+               if self.history is not None else {}),
         }
 
     def _finish(self) -> list[dict[str, Any]]:

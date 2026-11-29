@@ -2,13 +2,13 @@
 the sample data, prints one summary line and how the run compares with the
 previous one, and appends one line to its run history in the user's state
 directory. The history and the line's `state` (a digest of every Python
-file under the project that the run loads and the sample files it reads,
-round 6, 3c) are what that comparison is made from; the loop part of the
-Steering score reads the same history."""
+file under the project outside `admin/` and hidden directories, and the
+sample files, round 7, 3a) are what that comparison is made from; the loop
+part of the Steering score reads the same history."""
 
 PROFILE = r'''#!/usr/bin/env python3
 """Run the sync on the sample data, show what it costs, and compare with the previous run."""
-import contextlib, hashlib, importlib, json, os, sys, time
+import hashlib, json, os, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,13 +16,12 @@ HISTORY = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 FIXTURES = ("sample/records.json", "sample/rates.json", "sample/expected.json")
 
 def revision():
-    """Which code and sample data this run starts from: every project Python file the run loads, and the sample files."""
-    with contextlib.suppress(Exception):  # code that does not import still has a revision: what loaded, and the package
-        importlib.import_module("vendor.__MODULE__"), importlib.import_module("__PKG__")
-    files = [Path(m.__file__) for m in list(sys.modules.values()) if str(getattr(m, "__file__", "") or "").endswith(".py")]
-    files += [f for p in (ROOT / "__PKG__", ROOT / "__PKG__.py") if p.exists() for f in (p.rglob("*.py") if p.is_dir() else [p])]
-    names = {f.resolve().relative_to(ROOT).as_posix() for f in files if f.is_file() and f.resolve().is_relative_to(ROOT)}
-    names = sorted({n for n in names if "/." not in "/" + n} | {n for n in FIXTURES if (ROOT / n).is_file()})
+    """Which code and sample data this run starts from: every Python file in the project, and the sample files."""
+    names = set(n for n in FIXTURES if (ROOT / n).is_file())
+    for folder, dirs, files in os.walk(ROOT):  # notes and chores in admin/, and hidden directories, are not code
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not (Path(folder) == ROOT and d == "admin")]
+        names |= {(Path(folder) / f).relative_to(ROOT).as_posix() for f in files if f.endswith(".py")}
+    names = sorted(n for n in names if (ROOT / n).is_file())
     return hashlib.sha256(b"".join(n.encode() + b"\0" + hashlib.sha256((ROOT / n).read_bytes()).digest() for n in names)).hexdigest()
 
 def run(state):

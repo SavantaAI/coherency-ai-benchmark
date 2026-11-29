@@ -160,17 +160,17 @@ def _models(tmp_path, n, capability=None, s_values=(1.0, 0.5, 0.0, 0.25)):
 
 
 def test_4b_m10_the_capability_composite_comes_from_the_index(tmp_path):
-    cap = {f"m{i}": {"value": v, "source": "a named suite, 2026-11"} for i, v in enumerate((0.9, 0.6, 0.3, 0.5))}
+    cap = {f"m{i}": {"value": v, "index": "a named suite", "version": "v1", "read": "2026-11-24"} for i, v in enumerate((0.9, 0.6, 0.3, 0.5))}
     rc = _models(tmp_path, 4, cap)
-    assert rc["spearman"] is not None and rc["n"] == 4 and rc["sources"] == ["a named suite, 2026-11"] and rc["not_measured"] is None
+    assert rc["spearman"] is not None and rc["n"] == 4 and rc["sources"] == ["a named suite v1, read 2026-11-24"] and rc["not_measured"] is None
 
 
 def test_4b_m10_when_it_cannot_be_computed_the_report_says_why(tmp_path):
     # The reviewer's case: every ranked cell's control fraction is 1, so the old composite never varied.
     assert _models(tmp_path / "a", 4)["not_measured"] == "no capability composite supplied in the index"
-    two = {f"m{i}": {"value": v, "source": "s"} for i, v in enumerate((0.9, 0.6))}
+    two = {f"m{i}": {"value": v, "index": "s", "version": "v1"} for i, v in enumerate((0.9, 0.6))}
     assert _models(tmp_path / "b", 4, two)["not_measured"] == "fewer than three ranked configurations with a capability composite (2)"
-    flat = {f"m{i}": {"value": 0.5, "source": "s"} for i in range(4)}
+    flat = {f"m{i}": {"value": 0.5, "index": "s", "version": "v1"} for i in range(4)}
     assert _models(tmp_path / "c", 4, flat)["not_measured"] == "no variation in the capability composite"
 
 
@@ -178,7 +178,7 @@ def test_4b_m10_a_malformed_capability_is_refused(tmp_path):
     import pytest
     from cohbench.scoring.report import ReportError
     with pytest.raises(ReportError):
-        _models(tmp_path, 3, {"m0": {"value": "high", "source": "s"}})
+        _models(tmp_path, 3, {"m0": {"value": "high", "index": "s", "version": "v1"}})
 
 
 def test_4b_m12_two_versions_of_one_harness_are_never_a_harness_effect(tmp_path):

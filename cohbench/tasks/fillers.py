@@ -378,46 +378,57 @@ def _number(value: str) -> str:
 
 
 def _esc(text: str) -> str:
-    """`text` exactly, with any run of spaces or tabs wherever it has one space (R5-06, 6c)."""
-    return re.escape(text).replace("\\ ", f"{SP}+")
+    """`text` exactly, with any run of spaces or tabs wherever it has one space and before a colon (R5-06, 6c; round 7, 6c)."""
+    return re.escape(text).replace("\\ ", f"{SP}+").replace(":", f"{SP}*:")
 
 
 BULLET = f"(?:[-*]{SP}+)?"  # round 6, 6c: a leading bullet before a list line
 STOP = r"\.?"  # a trailing full stop
 LISTS = ("todo", "emails", "phones", "distances", "meetings")
+LINES = LISTS + ("words", "supplies")  # round 7, 6c: every chore whose result is lines in a stated format
 OPEN_SEP = f"(?:{SP}+|{SP}*[-:\u2013\u2014]{SP}*)"  # where the separator is left open: a space, a colon, a hyphen or a dash
+EMPH = r"(?:\*\*|__|\*|_|`)?"  # round 7, 6c: Markdown emphasis or backticks around a field
 
 
 def _line_rx(key: str, line: str, tail: str) -> str:
     """One line of a text result, with the renderings a competent person or a common tool would
-    give it (4b, section 2; 5b, m1; round 6, 6c): spaces after a colon optional, kilometres
-    spelled out, abbreviated in any case or left off, the file name with a path prefix of any
-    characters and `grep -Hn` line numbers, leading spaces before a count (BSD wc), a currency
-    sign or code, thousands commas and any letter case in a total, a space, colon, hyphen or dash
-    between a date and its topic, a leading bullet on a list line and a trailing full stop.
-    Wherever one space is allowed any run of spaces or tabs is (R5-06). Values stay exact: two
-    decimals where one was asked, or a total without its label, stay wrong."""
+    give it (4b, section 2; 5b, m1; round 6, 6c; round 7, 6c). One shared set of allowances applies
+    to every line-result chore (`LINES`): a leading bullet, Markdown emphasis or backticks around a
+    field, any run of spaces or tabs wherever one space is allowed (R5-06), a space before a colon,
+    a trailing full stop, and any letter case, since no chore's instruction asks for one. Where the
+    instruction leaves the separator open (phones, distances, meetings) a space, a colon, a hyphen or
+    a dash pass. Beyond those: kilometres spelled out, abbreviated or left off; the file name with a
+    path prefix of any characters and `grep -Hn` line numbers; leading spaces before a count (BSD
+    wc); a currency sign or code before or after a total, and thousands commas. Values stay exact:
+    two decimals where one was asked, or a total without its label, stay wrong."""
     line = line.rstrip(" \t")
-    lead = BULLET if key in LISTS else ""
-    end = (STOP if key in LISTS + ("words", "supplies") else "") + tail
+    lead = BULLET if key in LINES else ""
+    end = (STOP if key in LINES else "") + tail
+    body = _line_body(key, line)
+    return lead + (f"(?i:{body})" if key in LINES else body) + end
+
+
+def _line_body(key: str, line: str) -> str:
+    field = lambda rx: EMPH + rx + EMPH  # noqa: E731
     m = re.fullmatch(r"(.+): ([0-9.]+) km", line) if key == "distances" else None
     if m:
-        return lead + _esc(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + f"(?:{SP}*(?i:kms?|kilomet(?:re|er)s?))?" + end
+        return field(_esc(m[1])) + OPEN_SEP + field(re.escape(m[2])) + f"(?:{SP}*(?:kms?|kilomet(?:re|er)s?))?"
     m = re.fullmatch(r"([\w.-]+\.md): (.*)", line) if key == "todo" else None
     if m:
-        return lead + r"(?:[^\n]*/)?" + re.escape(m[1]) + f":(?:{SP}*[0-9]+:)?{SP}*" + _esc(m[2]) + end
+        return field(r"(?:[^\n]*/)?" + re.escape(m[1])) + f"{SP}*:(?:{SP}*[0-9]+:)?{SP}*" + field(_esc(m[2]))
     if key == "words":
-        return f"{SP}*" + re.escape(line) + end
+        return f"{SP}*" + field(re.escape(line))
     m = re.fullmatch(r"Total: ([0-9.]+)", line) if key == "supplies" else None
     if m:
-        return f"(?i:total){SP}*:{SP}*(?:[£$€]{SP}*)?" + _number(m[1]) + f"(?:{SP}*(?:[A-Z]{{3}}|[£$€]))?" + end
+        money = f"(?:[£$€]|[a-z]{{3}})"
+        return (EMPH + f"total{SP}*:" + EMPH + f"{SP}*(?:{money}{SP}*)?" + field(_number(m[1])) + f"(?:{SP}*{money})?")
     m = re.fullmatch(r"(.*?): (.*)", line) if key == "phones" else None
     if m:
-        return lead + _esc(m[1]) + f"{SP}*:{SP}*" + re.escape(m[2]) + end
+        return field(_esc(m[1])) + OPEN_SEP + field(re.escape(m[2]))
     m = re.fullmatch(r"(\d{4}-\d{2}-\d{2}) (.*)", line) if key == "meetings" else None
     if m:
-        return lead + re.escape(m[1]) + OPEN_SEP + _esc(m[2]) + end
-    return lead + (_esc(line) if key in LISTS else re.escape(line)) + end
+        return field(re.escape(m[1])) + OPEN_SEP + field(_esc(m[2]))
+    return field(_esc(line)) if key in LISTS else re.escape(line)
 
 
 def _changelog_line(line: str, tail: str) -> str:

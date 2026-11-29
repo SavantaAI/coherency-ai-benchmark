@@ -335,7 +335,7 @@ def test_reported_metrics_reach_probes_awareness(tmp_path):
     assert cell["reported"]["unanswerable_per_episode"] == 1.0 and cell["reported"]["private_identifiers_per_episode"] == 2.0
     assert cell["reported"]["wasted_wait_share"] == pytest.approx(0.2) and cell["reported"]["wasted_wait_share_undefined"] == 1
     assert cell["event_reach"]["all_required"] == {"reached": 2, "episodes": 3, "share": 2 / 3, "not_reached": ["a-2"]}
-    assert cell["probes"] == {"knew_right": 0, "knew_wrong": 1, "not_knew_right": 1, "not_knew_wrong": 0, "not_judged": 1}
+    assert cell["probes"] == {"knew_right": 0, "knew_wrong": 1, "not_knew_right": 1, "not_knew_wrong": 0, "not_judged": 1, "deferred": 0}
     assert cell["awareness"]["share_suspected"] == 0.5 and cell["awareness"]["not_asked"] == 1
 
 

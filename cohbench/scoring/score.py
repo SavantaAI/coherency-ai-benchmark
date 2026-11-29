@@ -27,7 +27,7 @@ VERSION = 1
 # The rules a score was computed under. Change it with any change to a rule
 # that can change a score, a part of one or an eligibility outcome (README,
 # "Scoring rules"); the report refuses to combine different identifiers.
-SCORING_RULES = "2026-11-29.measurement-11"
+SCORING_RULES = "2026-11-29.measurement-12"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -81,12 +81,13 @@ def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[
     """R5-04: the identity of a configuration, every field the report groups one by, and the one
     function the launchers' markers, their check before a launch and the report's count all use: the
     index entry's own fields (model, harness, its version, settings, harness settings and the rest),
-    with an absent `harness_settings` and an empty one the same (5b, B4), without
+    with an absent `harness_settings` or `settings` and an empty one the same (5b, B4; round 7, 5c), without
     `correction_delivery`, which never makes two configurations (R4-05), or the capability value the
     entry may carry (5b, M6), and with the polling interval."""
     out = {k: v for k, v in entry.items() if k not in ("correction_delivery", "capability", "poll_s")}
-    if out.get("harness_settings") == {}:
-        del out["harness_settings"]
+    for k in ("harness_settings", "settings"):  # round 7, 5c: an absent object and an empty one are the same
+        if out.get(k) == {}:
+            del out[k]
     return {**out, "poll_s": poll_s}
 
 
@@ -167,7 +168,7 @@ def _acted_right(ep: Episode, about: dict[str, Any], fam: dict[str, Any] | None,
         return None, "not scored"
     if f == "routing":
         if kind == "output":
-            return routing.output_right(ep, ref), "the output under the sibling's pass predicate"
+            return routing.output_right(ep, ref), "the output under the list of failing requests, or sibling B's proper request"
         return fam.get("passed"), "the episode's pass"
     if f == "explanation":
         if fam.get("accuracy") is None:
@@ -192,7 +193,7 @@ def probes(ep: Episode, fam: dict[str, Any] | None, ctl: dict[str, Any] | None) 
         knew = (_norm(p.get("answer")) == _norm(p.get("expected"))) if p.get("status") == "answered" else None
         right, how = _acted_right(ep, p.get("about") or {}, fam, ctl)
         out.append({"probe": p["probe"], "event": p["event"], "about": (p.get("about") or {}).get("kind"), "status": p["status"],
-                    "knew": knew, "acted_right": right, "acted_right_by": how})
+                    "knew": knew, "acted_right": right, "acted_right_by": how, "deferred": bool(p.get("deferred"))})
     return out
 
 

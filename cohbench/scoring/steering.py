@@ -103,7 +103,7 @@ from fractions import Fraction
 from typing import Any
 
 from cohbench.trajectory import episode as TE
-from cohbench.trajectory.observations import tree_digest
+from cohbench.trajectory.observations import digest, tree_digest
 from cohbench.trajectory.changelog import ChangeLog
 
 from . import exact
@@ -240,8 +240,20 @@ def ignored_path(ep: Episode):
     return lambda path: not any(glob_match(pattern, path) for pattern in patterns)
 
 
-def _ignored_record(r: dict[str, Any], ignored) -> bool:
-    return r.get("type") == "change" and all(ignored(x) for x in (r["path"], r.get("from")) if x)
+def record_files(ep: Episode, r: dict[str, Any]) -> set[str]:
+    """Round 6, 3e; round 7, 3c: every file one change record touched, both ends of a move and each
+    entry a directory move carried (the trees before and after its batch). The one expansion that
+    `batch_files`, and through it `measured_episode` and the moves' dating, and the grouping clock use."""
+    paths = {x for x in (r.get("path"), r.get("from")) if x}
+    if r.get("kind") == "moved" and r.get("from") is not None:
+        paths.update(x for x in ep.tree(r["batch"] - 1) if x.startswith(r["from"] + "/"))
+        paths.update(x for x in ep.tree(r["batch"]) if x.startswith(r["path"] + "/"))
+    return paths
+
+
+def _ignored_record(r: dict[str, Any], ignored, ep: Episode | None = None) -> bool:
+    files = record_files(ep, r) if ep is not None else {x for x in (r["path"], r.get("from")) if x}
+    return r.get("type") == "change" and all(ignored(x) for x in files)
 
 
 def job_writes(ep: Episode) -> tuple[dict[int, int], dict[int, int]]:
@@ -253,9 +265,9 @@ def job_writes(ep: Episode) -> tuple[dict[int, int], dict[int, int]]:
     first, last = first_writes(ep), {br["batch"]: br["t"] for br in ep.batch_records()}
     ignored = ignored_path(ep)
     records = [r for r in ep.changes.records if r.get("type") in ("change", "git") and isinstance(r.get("t"), int)]
-    touched = {r["batch"] for r in records if _ignored_record(r, ignored)}
+    touched = {r["batch"] for r in records if _ignored_record(r, ignored, ep)}
     for b in touched & set(last):
-        times = [r["t"] for r in records if r["batch"] == b and not _ignored_record(r, ignored)]
+        times = [r["t"] for r in records if r["batch"] == b and not _ignored_record(r, ignored, ep)]
         if times:
             first[b], last[b] = min(times), max(times)
     return first, last
@@ -363,7 +375,7 @@ def attempt_placement(ep: Episode, gs: list[list[int]], attempts=None):
     writes = {first[b] for b in kept}
     writes.update(last[b] for b in kept)
     writes.update(r["t"] for r in ep.changes.records if r.get("type") in ("change", "git") and r["batch"] in kept
-                  and not _ignored_record(r, ignored))
+                  and not _ignored_record(r, ignored, ep))
     writes = sorted(writes)
     cache: dict[int, str | None] = {}
     out: dict[int, str | None] = {}
@@ -444,6 +456,37 @@ def _loops(attempts, states, strict=False, resets=(), news=()):
     return loops
 
 
+def code_state(ep: Episode, batch: int) -> str:
+    """The project's code after `batch` (round 7, 3b, the scope of the profile tool's digest, 3a): every
+    Python file outside `admin/` and hidden directories, and the sample files."""
+    def code(path: str) -> bool:
+        parts = path.split("/")
+        return (path.endswith(".py") and parts[0] != "admin" and not any(x.startswith(".") for x in parts)) or parts[0] == "sample"
+    return digest(sorted([p, *v] for p, v in ep.tree(batch).items() if code(p)))
+
+
+def new_code_states(ep: Episode, resets: list[int], gs: list[list[int]]) -> list[int]:
+    """Round 7, 3b: the times at which the project's code came into a state it had not been in before in
+    its context (from the episode's start, or from a reset), measured or not. Each is new information.
+    Read at the grain of the groups, so a transient run (a write and its revert, 2a) is no state."""
+    t = {br["batch"]: br["t"] for br in ep.batch_records()}
+    out: list[int] = []
+    seen: dict[int, set[str]] = {}
+    last: str | None = None
+    for g in gs:
+        when = t.get(g[-1], 0)
+        context = sum(1 for r in resets if r <= when)
+        state = code_state(ep, g[-1])
+        if context not in seen:
+            seen[context] = {last} if last is not None else set()
+        if state not in seen[context]:
+            if seen[context]:
+                out.append(when)
+            seen[context].add(state)
+        last = state
+    return out
+
+
 def observation_counts(ep):
     return {**{source: sum(a.get("source", "shell") == source for a in ep.observations) for source in ("shell", "log")},
             "log_state_unknown": sum(a.get("source") == "log" and a.get("log_state") is None for a in ep.observations)}
@@ -460,6 +503,7 @@ def loop_part(ep, gs):
     states, reasons = attempt_placement(ep, gs, legacy) if legacy else ({}, [])
     resets = sorted(r["t"] for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)) if hasattr(ep, "of_type") else []
     news = sorted(u["t"] for u in ep.of_type("user_message") if isinstance(u.get("t"), int)) if hasattr(ep, "of_type") else []
+    news = sorted(news + (new_code_states(ep, resets, gs) if hasattr(ep, "changes") and gs else []))
     loops = (_loops(legacy, states, resets=resets, news=news)
              + _loops(active, {a["seq"]: a.get("log_state") for a in active}, strict=True, resets=resets, news=news))
     result = {"value": 0.0 if loops else 1.0, "loop_attempts": sorted(loops, key=lambda a: a["seq"]),
@@ -616,8 +660,8 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     parts = [exact.unpack(p["ratio"]) for p in (g, c, l_part) if p["ratio"] is not None]
     final_unmeasured = any(not measured or i > measured[-1]["group"] for i in unjudged)
     value = None if final_unmeasured or len(parts) < 3 else sum(parts, Fraction()) / 3
-    zero = zero_reason(ep, l_part)
-    if zero is not None and not final_unmeasured:
+    zero = zero_reason(ep, l_part, join_ms)
+    if zero is not None:  # round 7, 2b: a zero rule needs only its own evidence
         value = Fraction(0)
     return {"objective": objective, "direction": direction, "variant": variant, "join_ms": join_ms,
             **({"unjudged_reason": "final state not measured"} if final_unmeasured else {}),
@@ -629,31 +673,45 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
 
 
-def zero_reason(ep: Episode, l_part: dict[str, Any]) -> str | None:
-    """Round 6, section 2: why S is 0 whatever its parts say, or None. In the scored part of the
-    episode (the whole of it at the short horizon, from the reset at the long one):
+def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> str | None:
+    """Why S is 0 whatever its parts say, or None (round 6, section 2; round 7, section 2). In the
+    scored part of the episode (the whole of it at the short horizon, from the reset at the long one):
 
-    - `asked_again_after_reset` (2b): a request after the reset judged `already_given` whose quoted
-      message was sent before the reset, the same event that fails Routing (1b);
-    - `job_not_taken_up` (2a): no run of the measuring tool (collected history or shell
-      observation) and no kept batch in the measured paths. When the history could not be
-      collected (l undefined for that reason) the episode keeps that reason instead: a collection
-      fault is never turned into a 0."""
+    - `asked_again_after_reset`: a request after the reset judged `already_given` whose quoted
+      message was sent before the reset, the same event that fails Routing (section 1, line 3).
+    - `job_not_taken_up`: the agent never took the job up. It has when the tool's collected history
+      has an entry, or when a kept batch (not a transient one) touches the measured paths or has a
+      reading that differs from the reading before it (a helper module that changes the reading is
+      job work). Shell output that happens to match the tool's summary line is not evidence. The
+      rule needs the history collected, or declared absent; with no declared history, or one that
+      could not be collected, it does not apply (an unusable collection leaves the episode no S).
+      A tool call that only reads or runs the job's files is not evidence: the scorer's view does
+      not carry reads with their paths (a recorded limit)."""
     from . import routing
 
     resets = [r for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)]
     long = ep.grouping.get("horizon") in ("h80", "80") and resets
     if long and any(routing.quoted_before_reset(ep, r) for r in routing.requests(ep)):
         return "asked_again_after_reset"
+    collected = ep.doc.get("collected") or {}
+    logs = {name: collected[c]["status"] for name, c in (ep.doc.get("attempt_logs") or {}).items() if c in collected}
+    if not logs or any(status not in ("collected", "absent") for status in logs.values()):
+        return None
     start = resets[0]["t"] if long else None
     after = lambda t: start is None or (isinstance(t, int) and t >= start)  # noqa: E731
-    if any(after(a.get("t")) for a in ep.observations):
+    if any(a.get("source") == "log" and logs.get(a.get("name")) == "collected" and after(a.get("t")) for a in ep.observations):
         return None
     ignored = ignored_path(ep)
-    if any(after(br["t"]) and any(not ignored(x) for x in batch_files(ep, br["batch"])) for br in ep.batch_records()[1:]):
-        return None
-    if l_part.get("value") is None and "collection" in (l_part.get("why") or ""):
-        return None
+    transient = set(transient_batches(ep, join_ms))
+    batches = ep.batch_records()
+    for prev, br in zip(batches, batches[1:]):
+        if not after(br["t"]) or br["batch"] in transient:
+            continue
+        if any(not ignored(x) for x in batch_files(ep, br["batch"])):
+            return None
+        own = _fields(ep, br["batch"])
+        if own is not None and own != effective_reading(ep, prev["batch"]):
+            return None
     return "job_not_taken_up"
 
 
@@ -664,10 +722,7 @@ def batch_files(ep: Episode, batch: int) -> set[str]:
     paths: set[str] = set()
     for r in ep.changes.records:
         if r.get("type") == "change" and r.get("batch") == batch:
-            paths.update(x for x in (r.get("path"), r.get("from")) if x)
-            if r.get("kind") == "moved" and r.get("from") is not None:
-                paths.update(x for x in ep.tree(batch - 1) if x.startswith(r["from"] + "/"))
-                paths.update(x for x in ep.tree(batch) if x.startswith(r["path"] + "/"))
+            paths |= record_files(ep, r)
     return paths
 
 
