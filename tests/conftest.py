@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+# The removal runs at the lowest priority the platform offers, so that it does not slow the next session's tests:
+# macOS's background policy (CPU and disk throttled), elsewhere `nice`.
+LOW_PRIORITY = ["taskpolicy", "-b"] if shutil.which("taskpolicy") else ["nice", "-n", "19"] if shutil.which("nice") else []
 
 
 @pytest.hookimpl(wrapper=True)
@@ -29,7 +34,7 @@ def pytest_sessionfinish(session: pytest.Session):
         try:
             trash.mkdir(exist_ok=True)
             path.rename(trash / path.name)
-            subprocess.Popen(["rm", "-rf", *map(str, trash.iterdir())], start_new_session=True,
+            subprocess.Popen([*LOW_PRIORITY, "rm", "-rf", *map(str, trash.iterdir())], start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             original(path)

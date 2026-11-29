@@ -249,7 +249,10 @@ def _build(builder: str, entry: Path, patterns: tuple[str, ...], root: Path, *, 
     if it imported or opened a file under the repository that the key does
     not cover (a persisted artefact's key must cover everything it read)."""
     entry.mkdir(parents=True)
-    proc = subprocess.Popen([sys.executable, "-m", "tests.artefacts", builder, str(entry), json.dumps(list(patterns) if check else None)],
+    # Niced: a build started in the background by `prefetch` yields the processor to the tests that run meanwhile,
+    # some of which time real deadlines.
+    nice = ["nice", "-n", "10"] if shutil.which("nice") else []
+    proc = subprocess.Popen([*nice, sys.executable, "-m", "tests.artefacts", builder, str(entry), json.dumps(list(patterns) if check else None)],
                             cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, pass_fds=(lock_fd,))
     _children.add(proc)
     try:

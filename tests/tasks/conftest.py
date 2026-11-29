@@ -135,7 +135,7 @@ def _one_run(kind: str, d: Path, who: str, t: Path) -> bytes:
     return dumps(D046Run(d, who, t).run())
 
 
-BUILD_WORKERS = os.cpu_count() or 8
+BUILD_WORKERS = max(2, (os.cpu_count() or 8) // 2)  # half the processors: the build runs beside the tests
 
 
 def _run_in_processes(kind: str, dirs: list[Path], base: Path, whos: tuple[str, ...]) -> dict[tuple[str, str], Any]:
