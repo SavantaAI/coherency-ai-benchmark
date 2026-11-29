@@ -445,6 +445,26 @@ profile.
   `LoginRefused` (`login_refused`). Each is a `DriverFailure` with its
   `end_reason` (cohbench/runner/README.md, "What is not the agent's doing").
 
+  An approval request is approved at once (round 8). At T3's full access
+  (the runtime mode every episode runs in) T3 sends Codex a granular
+  approval policy (every category off but MCP elicitations) and the
+  `dangerFullAccess` sandbox, and Codex 0.171.0 still asks before a command
+  it judges dangerous: the pilot's `routing-h80-s3-A` asked for one with
+  `trap 'rm -rf "$replay"' EXIT` and sat an hour. Neither an execpolicy
+  allow rule for `rm` nor `approval_policy = "never"` in
+  `~/.codex/config.toml` stops the request (tried under the scripted model;
+  T3 sends the policy with every thread), and T3's only other modes ask
+  more or have a model review the action. So the container is the sandbox
+  and the driver clicks: every `approval_request` whose runtime request is
+  pending (`turns.pending_approvals`) is answered `accept` through T3's
+  `runtime-request.respond`, once, and recorded in `Episode.approvals`
+  (when, its kind, its request and item), on the main episode and on a
+  probe copy alike. It is never a hand-back and never makes the tree idle.
+  One that cannot be answered ends the episode at once with
+  `ApprovalUnanswered` (`approval_unanswered`, a rerun). What the agent can
+  do is unchanged: it is what the command would have done had a person
+  approved it.
+
   A run T3 starts on its own is not modelled (round 3, B-4): when a command
   started in a turn ends after it, T3 wakes Codex with a message of its own
   ("Background command completed ..."), and that run was launched neither

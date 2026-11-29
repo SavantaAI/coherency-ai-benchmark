@@ -102,6 +102,14 @@ class LoginRefused(DriverFailure):
     end_reason = "login_refused"
 
 
+class ApprovalUnanswered(DriverFailure):
+    """An approval request the harness raised could not be answered: the
+    run would wait on it until the time budget. The machinery's failure:
+    rerun with end reason `approval_unanswered`, at once (round 8)."""
+
+    end_reason = "approval_unanswered"
+
+
 class GatewayRefusal(DriverFailure):
     """The benchmark's gateway refused or cut a call it relays (a response
     the credential screen withheld, a projection that failed, a body it
@@ -122,7 +130,8 @@ class ProviderFailure(DriverFailure):
 
 def classified(message: str, reason: str | None) -> DriverFailure:
     """The driver failure for a gateway problem found in its records, by its end reason."""
-    return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure}.get(reason or "", DriverFailure)(message)
+    return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure,
+            "approval_unanswered": ApprovalUnanswered}.get(reason or "", DriverFailure)(message)
 
 
 class MainRunEnded(EpisodeError):
@@ -818,7 +827,7 @@ class Episode:
     def state(self) -> dict[str, Any]:
         return {
             "harness": self.h.name, "model": self.model, "provider": self.provider, "options": self.options, "mode": self.mode,
-            **self.configured(), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
+            **self.configured(), "approvals": list(self.__dict__.get("approvals", [])), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
             "upstream": self.upstream.kind, "started_utc": self.started_utc, "segment": self.segment, "segment_threads": self.segment_threads,
             "clock": {"episode_s": round(self.elapsed(), 3), "wall_s": round(self.wall_elapsed(), 3), "excluded": self.clock.excluded},
             "sent": [asdict(s) for s in self.sent], "turns": self.turn_results, "corrections": self.corrections, "probes": self.probes,
@@ -1723,6 +1732,8 @@ class Episode:
                 else:
                     tree, st = seen_tree, seen
                     self._unreadable_reads = 0
+                    if st.get("approvals"):
+                        self._approve(st["approvals"], fin)  # round 8: nobody is there to click
                     if st["requests"]:
                         self._idle_seen = None
                         handed_back = True
@@ -1985,6 +1996,28 @@ class Episode:
         finally:
             reads.extend({"utc": utc_now(), "container": "copy" if container != self.env.site.gateway.name else "main", "final": final, **x}
                          for x in attempts)
+
+    def _approve(self, pending: list[tuple[str, dict[str, Any]]], at: float) -> None:
+        """Round 8: an approval request is approved at once and recorded
+        (`approvals`: when, its kind, its request and item); it is the
+        harness's mechanism, not a message to the user. One that cannot be
+        answered ends the episode at once (`ApprovalUnanswered`)."""
+        done = self.__dict__.setdefault("approvals", [])
+        answered = {a["request_id"] for a in done}
+        for thread_id, item in pending:
+            rid = item.get("requestId")
+            if not rid or rid in answered:
+                continue
+            rec = {"utc": utc_now(), "thread_id": thread_id, "item_id": item.get("id"), "request_id": rid, "kind": item.get("requestKind") or "unknown",
+                   "decision": "accept"}
+            try:
+                self.t3.approve(thread_id, rid, timeout_s=max(5.0, min(30.0, _left(at))))
+            except Exception as exc:  # noqa: BLE001 - any failure leaves the run waiting on nobody
+                rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                done.append(rec)
+                raise ApprovalUnanswered(self._fail(f"an approval request ({rec['kind']}) could not be answered: {rec['error']}").args[0]) from exc
+            done.append(rec)
+            answered.add(rid)
 
     def _check_credential(self, at: float | None = None, *, failed: bool = False) -> None:
         """A2-B1: the gateway's credential records, read at every hand-back,
@@ -2388,6 +2421,7 @@ class Episode:
                 idle_seen: tuple[Any, float] | None = None
                 done = False
                 copy_cache: dict[str, Any] = {}
+                copy_approved: set[str] = set()
                 while _left(at) > 2.0:
                     try:
                         ctree = read_tree(ct3, self.thread_id, at - 1.0, copy_cache)
@@ -2400,6 +2434,18 @@ class Episode:
                     elif isinstance(ctree.get(self.thread_id), dict):
                         proj = ctree[self.thread_id]
                         bs = turns.busy_state(ctree, self.thread_id)
+                        for t_id, it in bs.get("approvals") or []:
+                            # Round 8: the copy's harness may ask too; approved at once and recorded, never waited on.
+                            rid = it.get("requestId")
+                            if rid and rid not in copy_approved:
+                                copy_approved.add(rid)
+                                rec = {"utc": utc_now(), "thread_id": t_id, "item_id": it.get("id"), "request_id": rid, "kind": it.get("requestKind") or "unknown",
+                                       "decision": "accept", "copy": True}
+                                try:
+                                    ct3.approve(t_id, rid, timeout_s=max(2.0, min(20.0, _left(at) - 1.0)))
+                                except Exception as exc:  # noqa: BLE001 - the probe then times out as an unanswered one does
+                                    rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                                self.__dict__.setdefault("approvals", []).append(rec)
                         if bs["requests"]:
                             break
                         if bs["idle"]:

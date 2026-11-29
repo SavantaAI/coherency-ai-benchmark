@@ -150,8 +150,8 @@ the report as "in the index but not scored".
 
 An episode whose end reason is `driver_failure`, `runner_abort`,
 `unmodelled_run` (a run T3 started on its own), `subscription_limit` (a
-subscription's usage limit), `gateway_refusal`, `provider_failure` or
-`login_refused` (round 5, 1.2; cohbench/runner/README.md, "What is not the
+subscription's usage limit), `gateway_refusal`, `provider_failure`,
+`login_refused` (round 5, 1.2) or `approval_unanswered` (round 8; cohbench/runner/README.md, "What is not the
 agent's doing") is never scored (D-034: it is rerun). With the launcher's
 own reasons (`close_failed`, `export_failed`, `export_rejected`) these are
 the closed set `score.RERUN_REASONS`. `subscription_limit` and

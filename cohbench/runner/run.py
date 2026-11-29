@@ -224,7 +224,8 @@ def run_episode(task: Task, cfg: RunConfig, factory: Factory, policy: tuple[str,
         _write_json(d.path("run.json"), record.run_manifest(task, cfg, r, s.desc, started_utc=started_utc, ended_utc=utc_iso(utcnow()),
                                                               wall_s=time.monotonic() - t0, excluded=s.excluded, status=status, failure=s.failure,
                                                               detail=s.detail, export=s.export_info, close=s.close_info,
-                                                              observed=record.observed_models(d.path("export"), cfg.model)))
+                                                              observed=record.observed_models(d.path("export"), cfg.model),
+                                                              approvals=record.approvals_recorded(d.path("driver"))))
         index = d.write_index(s.export_files)
         log.write("published", status=status, failure=s.failure, detail=s.detail, missing=[i["item"] for i in index["items"] if not i["present"]])
         log.close()

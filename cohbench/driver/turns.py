@@ -98,6 +98,16 @@ def pending_requests(proj: dict[str, Any], items: list[dict[str, Any]] | None = 
     return questions, secrets_
 
 
+def pending_approvals(proj: dict[str, Any]) -> list[dict[str, Any]]:
+    """Approval requests the harness raised and nobody has answered yet (T3
+    item type `approval_request` whose runtime request is pending; Codex asks
+    before a command it judges dangerous, even at full access). The
+    container is the sandbox and nobody is there to click, so the driver
+    approves each at once (round 8): never a hand-back, never busy."""
+    pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending" and r.get("kind") != "user_input"}
+    return [i for i in proj.get("turnItems", []) if i.get("type") == "approval_request" and i.get("requestId") in pending]
+
+
 def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Questions that do not block the agent: T3 answers them with a message
     (the request's `responseCapability` is `message`; Codex's
@@ -311,6 +321,7 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     unreadable = [(t, f"{type(p).__name__}: {p}"[:200]) for t, p in tree.items() if not isinstance(p, dict)]
     live, queued, conts, background, requests = [], [], [], [], []
     non_blocking: list[tuple[str, Question, dict[str, Any]]] = []
+    approvals: list[tuple[str, dict[str, Any]]] = []
     sig = []
     for t in [root] + sorted(t for t in tree if t != root):
         p = tree.get(t)
@@ -328,6 +339,7 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
         qs, ss = pending_requests(p)
         requests += [("question", t, question_of(i, t), i) for i in qs] + [("secret", t, secret_of(i, t), i) for i in ss]
         non_blocking += [(t, question_of(i, t), i) for i in non_blocking_questions(p)]
+        approvals += [(t, i) for i in pending_approvals(p)]
         sig.append((t, tuple((r["id"], r.get("status")) for r in p.get("runs", [])), len(p.get("turnItems", [])), len(p.get("messages", []))))
     requests.sort(key=lambda x: (str(x[3].get("startedAt") or ""), x[3].get("ordinal") or 0))
     non_blocking.sort(key=lambda x: (str(x[2].get("startedAt") or ""), x[2].get("ordinal") or 0))
@@ -335,7 +347,9 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     latest = runs[-1] if runs else None
     idle = (isinstance(rp, dict) and latest is not None and latest.get("status") in TERMINAL and not requests and not live and not queued
             and not conts and not background and not unreadable)
-    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "non_blocking": [(t, q) for t, q, _ in non_blocking], "live": live, "queued": queued, "continuations": conts, "background": background,
+    approvals.sort(key=lambda x: (str(x[1].get("startedAt") or ""), x[1].get("ordinal") or 0))
+    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "non_blocking": [(t, q) for t, q, _ in non_blocking], "approvals": approvals,
+            "live": live, "queued": queued, "continuations": conts, "background": background,
             "unreadable": unreadable, "latest": latest, "root_runs": runs, "idle": idle, "signature": tuple(sig)}
 
 

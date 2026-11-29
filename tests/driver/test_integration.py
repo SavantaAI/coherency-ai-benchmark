@@ -969,3 +969,27 @@ def test_export_at_an_elapsed_cutoff_straddled_by_a_batch(images, workspace, tmp
         out = ep.export(end_mark="end", end_utc=end, end_reason="budget_cutoff")
         assert ok_export(out), out["report"]
         assert json.loads((Path(out["dest"]) / "manifest.json").read_text())["shutdown_mark"]["straddled"] is not None
+
+
+def test_round8_codex_s_approval_request_is_approved_at_once_and_mapped(workspace, tmp_path):
+    """The pilot's `routing-h80-s3-A`: Codex, at T3's full access, asked to
+    approve a command with an `rm -rf` trap, nobody answered, and the
+    episode sat to its time budget; export then refused the unmapped item.
+    Under the scripted model the same command now runs: the driver approves
+    the request at once, records it, and the export maps it."""
+    from cohbench.env import provision
+    from cohbench.env.site import CHATGPT
+
+    images = provision("codex")[0]
+    cmd = 'set -eu; replay=$(mktemp -d); trap \'rm -rf "$replay"\' EXIT; cp README.md "$replay/"; echo copied'
+    script = {"version": 1, "handlers": [{"steps": [{"do": "bash", "command": cmd}], "final": "Ran it."}]}
+    with Episode("codex", model="gpt-6-luna", upstream=Upstream.scripted(script, provider=CHATGPT), workspace=workspace, manifest=manifest_for(workspace),
+                 out_dir=tmp_path / "ep", images=images) as ep:
+        ep.start("Run the check.")
+        t = ep.wait(timeout_s=120)
+        assert t.state == "finished" and t.final_text == "Ran it."
+        assert [(a["kind"], a["decision"], a.get("error")) for a in ep.approvals] == [("command", "accept", None)]
+        out = ep.export()
+        assert ok_export(out)
+        traj = [json.loads(line) for line in (Path(out["dest"]) / "trajectory" / "trajectory.jsonl").read_text().splitlines()]
+        assert [(e["kind"], e["status"]) for e in traj if e.get("type") == "approval"] == [("command", "ok")]

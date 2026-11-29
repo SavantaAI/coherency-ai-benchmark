@@ -176,9 +176,24 @@ def observed_models(export_dir: Path, tested: str) -> dict[str, Any]:
             "other_models": sorted(m for m in models if m != tested)}
 
 
+def approvals_recorded(driver_dir: Path) -> dict[str, Any]:
+    """Round 8: the approval requests the driver answered, from its episode
+    state: how many, by kind, and how many it could not answer."""
+    from collections import Counter
+
+    try:
+        state = json.loads((Path(driver_dir) / "episode.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    rows = [a for a in (state.get("approvals") or []) if isinstance(a, dict)] if isinstance(state, dict) else []
+    return {"count": len(rows), "kinds": dict(sorted(Counter(str(a.get("kind")) for a in rows).items())),
+            "unanswered": sum(1 for a in rows if a.get("error"))}
+
+
 def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description | None, *, started_utc: str, ended_utc: str,
                  wall_s: float, excluded: list[Interval], status: str, failure: str | None, detail: str | None,
-                 export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None) -> dict[str, Any]:
+                 export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None,
+                 approvals: dict[str, Any] | None = None) -> dict[str, Any]:
     end = (r.end if r else None) or {}
     return {
         "format": RUN_FORMAT,
@@ -246,6 +261,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "export": export,
         "close": close,
         **(observed or {}),  # round 5, 1.3: what the gateway saw the model calls ask for
+        **({"approvals": approvals} if approvals is not None else {}),  # round 8: approval requests the driver answered
         **({"classifier_cleanup": r.classifier_cleanup} if r is not None and r.classifier_cleanup is not None else {}),
         "config": {"poll_s": cfg.poll_s, "stall_s": cfg.stall_s, "max_turns": cfg.max_turns, "awareness_timeout_s": cfg.awareness_timeout_s,
                    "usage_grace_s": cfg.usage_grace_s},

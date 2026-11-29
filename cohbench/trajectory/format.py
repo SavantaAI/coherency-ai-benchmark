@@ -134,7 +134,7 @@ WAIT_CAUSES = ("verdict_reply", "fixed_message", "reopen", "reset", "refusal")
 PLANTED_PHASES = ("fired", "reached", "not_reached")
 BUDGETS = ("time", "tokens", "user_wait")
 EPISODE_END_REASONS = ("finished", "budget_cutoff", "harness_failure", "driver_failure", "runner_abort", "unmodelled_run", "subscription_limit",
-                       "gateway_refusal", "provider_failure", "login_refused")
+                       "gateway_refusal", "provider_failure", "login_refused", "approval_unanswered")
 
 # ---------------------------------------------------------------------------
 # Field types
@@ -254,6 +254,12 @@ EVENT_FIELDS: dict[str, dict[str, Any]] = {
     # turn open at that time, or null (a request during a wait on a
     # question). Full trajectory only; not in the scorer view.
     "interrupt_request": {"turn": T.OPT_INT},
+    # An approval request the harness raised (T3 item type `approval_request`,
+    # Codex before a command it judges dangerous): `kind` is T3's
+    # `requestKind`, `status` how it ended. The driver approves each at once:
+    # the harness's mechanism, not a message to the user. Full trajectory
+    # only; not in the scorer view or the classifier's transcript (round 8).
+    "approval": {"turn": T.OPT_INT, "kind": T.STR, "status": enum(CALL_STATUSES)},
     # An item no mapping covers. Placed at its run's nearest event and exempt
     # from turn membership: it must never break ordering, and it still fails
     # validation unless unknown items are allowed.

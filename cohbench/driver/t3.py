@@ -116,6 +116,15 @@ class T3:
         self.api.dispatch({"type": "runtime-request.respond", "commandId": cmd, "threadId": tid, "requestId": request_id, "answers": answers}, timeout_s=timeout_s)
         return {"command_id": cmd, "request_id": request_id}
 
+    def approve(self, tid: str, request_id: str, *, cmd: str | None = None, timeout_s: float = 90) -> dict[str, Any]:
+        """`runtime-request.respond` with the decision `accept`: an approval
+        request answered once, for this action only (round 8)."""
+        assert self.api is not None
+        cmd = cmd or new_id()
+        self.api.dispatch({"type": "runtime-request.respond", "commandId": cmd, "threadId": tid, "requestId": request_id, "decision": "accept"},
+                          timeout_s=timeout_s)
+        return {"command_id": cmd, "request_id": request_id}
+
     def answer_secret(self, tid: str, item_id: str, answer: dict[str, Any], *, timeout_s: float = 90) -> dict[str, Any]:
         """`secrets.answerRequest` has no command id, so it is sent once; the
         caller reconciles a lost answer by the item's `secretStatus`."""

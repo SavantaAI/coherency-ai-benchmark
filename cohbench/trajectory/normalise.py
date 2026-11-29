@@ -652,6 +652,17 @@ class _Builder:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": "T3 checkpoint record"})
         elif typ in T3_RECORDS:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": T3_RECORDS[typ]})
+        elif typ == "approval_request":
+            # Round 8: audit only; what was asked is kept in the event's notes, never shown to the user.
+            kind = item.get("requestKind")
+            st = item.get("status")
+            status = (ITEM_STATUS[st] if st in ITEM_STATUS else "open" if st in ITEM_OPEN
+                      else "ok" if st in ("accepted", "approved", "resolved") else "cancelled" if st in ("denied", "rejected", "expired") else None)
+            if status is None:
+                raise NormaliseError(f"item {item['id']}: unknown approval status {st!r}")
+            e = self.ev("approval", agent, ts, item, turn=turn, kind=kind if isinstance(kind, str) and CLASS_RE.match(kind) else "other", status=status)
+            if item.get("prompt") is not None:
+                self.note(e, "prompt", item.get("prompt"))
         elif typ == "run_interrupt_request":
             # The driver's own interrupt request: audit only. Its turn is set
             # after sorting, from the turn open at its time.
