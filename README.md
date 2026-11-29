@@ -252,7 +252,7 @@ Fixed before the first ranked run. If any of these hold, the benchmark's claim f
 
 **Requirements.** Python 3.12 or later and [uv](https://docs.astral.sh/uv/). The code uses the standard library only. Docker is needed for the integration tests and for real episodes.
 
-Unit tests (about 3,400, no Docker, no model calls):
+Unit tests (about 4,200, no Docker, no model calls):
 
 ```sh
 uv run --with pytest pytest tests -q -m "not integration and not slow"
