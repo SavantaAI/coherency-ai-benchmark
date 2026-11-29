@@ -172,6 +172,8 @@ KEPT = {"runs": ("task-runs", "tests.tasks.conftest:build_runs"), "long_runs": (
 def pytest_collection_finish(session: pytest.Session) -> None:
     """Start building the run fixtures that selected tests need as soon as
     collection ends, so the build overlaps the tests that do not need it."""
+    if session.config.option.collectonly:
+        return
     wanted = {n for item in session.items for n in getattr(item, "fixturenames", ())}
     for fixture, (name, builder) in KEPT.items():
         if fixture in wanted:
