@@ -143,13 +143,29 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   gateway only refuses (a token refresh endpoint, also resolved to the
   gateway), the upstream URL, the credential kind and its path in the
   gateway, how the harness finds the gateway's CA, and the placeholder in
-  the harness container. Three are defined (`site.PROVIDERS`):
+  the harness container. Four are defined (`site.PROVIDERS`):
 
   | Provider | Gateway route | Credential | Placeholder in the harness container | Exercised |
   |---|---|---|---|---|
   | `ANTHROPIC` | `anthropic` | an API key file | `ANTHROPIC_API_KEY` | Pi, live and scripted |
   | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | the harness user's `~/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
   | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
+  | `EXPLABS` | `explabs` | an API key file for Experiential Labs' OpenAI-compatible endpoint (`api.experientiallabs.ai`) | a provider entry in the harness user's `~/.pi/agent/models.json` with a placeholder `apiKey` | Pi, scripted, and one live check on `kimi-k3.1-pro` |
+
+  The `EXPLABS` entry is Pi's provider configuration as a user who set the
+  endpoint up has it (`openai-completions`, base URL
+  `https://api.experientiallabs.ai/v1`, the models `kimi-k3.1-pro`,
+  `glm-5.3-flash-uncensored` and `deepseek-v4.1-flash-uncensored` with their
+  context windows and output limits), read from the owner's Pi config for
+  its settings only, never for the key. Its `apiKey` is a placeholder of the
+  key's shape (44 characters), made from the episode's `Login` seed so every
+  container of the episode holds the same one and episodes differ. Pi makes
+  `~/.pi` at its first run, so the image has no such directory yet: the
+  file goes in with its directories under the harness user's home
+  (`docker.tree_tar`). The file and directories belong to the harness user
+  and carry the image's modification time. A run names its model API account
+  with `RunConfig.provider` (the runner's `--provider`), else the harness's
+  default (`anthropic` for Pi).
 
   The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
   `env/placeholder.py`) is an `auth.json` with the form of an ordinary

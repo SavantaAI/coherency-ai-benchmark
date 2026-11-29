@@ -120,7 +120,7 @@ HARNESSES: dict[str, Harness] = {
         name="pi",
         profile="pi",
         provider_instance="pi",
-        model_formats={"anthropic": "anthropic/{model}"},
+        model_formats={"anthropic": "anthropic/{model}", "explabs": "explabs/{model}"},
         # The reference harness runs without extended thinking, set by the
         # benchmark: a model option, so the model's `settings` hold it as
         # `reasoning: off` (round neon, m2; ruling b).

@@ -373,6 +373,7 @@ The shipped [config.json](config.json) allows only these:
 | chatgpt | GET | `/backend-api/codex/models` (any query) |
 | chatgpt | GET | `/backend-api/wham/accounts/check` (projected) |
 | anthropic_oauth | the four anthropic paths | |
+| explabs | POST | `/v1/chat/completions` |
 
 `{id}` matches one path segment of letters, digits, `_` or `-`, up to 128
 characters. Every entry is an exact match otherwise. A `prefix` match also
@@ -393,6 +394,15 @@ these on `chatgpt.com`, and nothing on any other host:
 | `GET /backend-api/wham/usage`, `GET /backend-api/wham/rate-limit-reset-credits` | no, 403 | T3's rate-limit display |
 | `POST /backend-api/codex/analytics-events/events`, `/backend-api/ps/plugins/*`, `POST /backend-api/ps/mcp` | no, 403 | Analytics, plugin catalog and ChatGPT apps (the owner's connectors). Seen only before the config turned them off |
 | anything on `auth.openai.com` | no, 403 | Token refresh, blocked by design |
+
+Pi 1.6.0 on an OpenAI-compatible provider (`openai-completions`, route
+`explabs`, `api.experientiallabs.ai`, an API key) calls only `POST
+/v1/chat/completions`, streamed, with `stream_options.include_usage` so the
+last event carries usage (the gateway meters it as `openai_chat`). That one
+path is the route's allowlist: the model calls are all Pi sends on that host,
+in the scripted runs and the live check of 2026-11-24. The route takes the key
+on stdin, like every route, and sends it as `Authorization: Bearer`; the
+container holds a placeholder key in Pi's `models.json`.
 
 Claude Code 2.1.330 calls the two `/api/claude_code/*` paths before each turn
 in transparent mode. Pi 1.6.0 calls only `/v1/messages`. One-shot turns and

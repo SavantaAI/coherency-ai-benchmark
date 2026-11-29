@@ -25,6 +25,8 @@ def test_the_gateway_records_the_reasoning_a_call_asked_for():
     from gateway.usage import declared_reasoning
 
     assert declared_reasoning({"model": "m", "reasoning": {"effort": "medium", "summary": "auto"}, "input": []}) == "medium"
+    assert declared_reasoning({"model": "m", "messages": [], "reasoning_effort": "high"}) == "high"
+    assert declared_reasoning({"model": "m", "messages": [], "reasoning_effort": "none"}) == "off"
     assert declared_reasoning({"model": "m", "messages": []}) == "off"
     assert declared_reasoning({"model": "m", "messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}) == "enabled"
     assert declared_reasoning({"model": "m", "input": []}) is None

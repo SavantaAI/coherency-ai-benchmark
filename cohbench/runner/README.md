@@ -43,7 +43,7 @@ python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
     [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON] \
-    [--model-option ID=VALUE ...]
+    [--model-option ID=VALUE ...] [--provider NAME]
 ```
 
 `run` writes `launch.json` into every episode directory it publishes (the
@@ -124,6 +124,15 @@ steered into the running turn (T3 reports `supportsActiveSteering`). Codex
 takes the steer between commands and yields a command that is running. With
 no run to steer, every harness gets the correction at the hand-back as the
 next message.
+
+`--provider explabs` selects the Experiential Labs chat-completions route for
+Pi. Use `--model kimi-k3.1-pro` to select that model and
+`--upstream scripted:SCRIPT` to exercise the route without a hosted call.
+The provider is recorded in the export manifest.
+The driver checks the gateway log at hand-back and again when the gateway
+stops. If the gateway refuses a call because of its own checks or failure,
+the episode gets a `gateway_refusal` rerun. A failed turn whose last model
+call ends in an upstream 5xx or a transport error gets `provider_failure`.
 
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
@@ -1581,6 +1590,12 @@ driver's `Episode`.
 ```sh
 uv run --isolated --python 3.12 --with pytest pytest -m integration tests/runner -v -p no:cacheprovider
 ```
+
+`COHBENCH_PROVIDER=explabs` runs the Pi integration episodes with
+`kimi-k3.1-pro` on the scripted Chat Completions front. The demo checks the
+provider, reasoning setting and gateway model counts in the run and export.
+On 2026-11-24, a live run of the short integration task on this route also
+produced a valid export (`runs/pi-explabs-live-2026-11-24`).
 
 `COHBENCH_HARNESS=codex` runs every integration episode under Codex 0.171.0
 instead of Pi, on the same scripted model API (its Responses front,

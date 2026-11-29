@@ -100,6 +100,11 @@ taking 90.0, 103.7, 107.6, 218.8 and 303.3 seconds in case order; the live
 Steering ideal and worst bundles held 4 and 9 log attempts, and both long
 cases recorded the reset at the hand-back.
 
+`--provider explabs` runs the five cases under Pi on the open-weight route
+(model `kimi-k3.1-pro`), on the scripted model API's chat-completions front.
+On 2026-11-23 all five were usable and matched their expected scores
+(`runs/pipeline-live-pi-explabs`).
+
 Each harness's run writes its own output directory (`runs/pipeline-live-pi-...`,
 `runs/pipeline-live-codex-...`), so the score files of two harnesses never
 share one; a report over both reads the two directories apart (round 2,

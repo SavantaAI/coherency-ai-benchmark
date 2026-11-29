@@ -17,7 +17,14 @@ ALLOW = [{"method": "POST", "path": "/v1/messages"}]
 def test_shipped_config():
     cfg = load_config(DEFAULT_CONFIG_PATH, env={})
     routes = {r.prefix: r for r in cfg.routes}
-    assert set(routes) == {"/anthropic", "/anthropic-oauth", "/chatgpt", "/openai"}
+    assert set(routes) == {"/anthropic", "/anthropic-oauth", "/chatgpt", "/openai", "/explabs"}
+    # The open-weight chat-completions API Pi runs on: one path, Bearer key, chat usage.
+    x = routes["/explabs"]
+    assert (x.upstream, x.hosts, x.credential_header, x.credential_format, x.usage_format) == (
+        "https://api.experientiallabs.ai", ["api.experientiallabs.ai"], "authorization", "Bearer {key}", "openai")
+    assert x.allows("POST", "/v1/chat/completions")
+    for method, path in [("GET", "/v1/models"), ("POST", "/v1/completions"), ("POST", "/v1/responses"), ("POST", "/v1/embeddings")]:
+        assert not x.allows(method, path), (method, path)
     a, o = routes["/anthropic"], routes["/openai"]
     assert (a.upstream, a.credential_header, a.hosts) == ("https://api.anthropic.com", "x-api-key", ["api.anthropic.com"])
     assert (o.upstream, o.credential_header, o.credential_format) == ("https://api.openai.com", "authorization", "Bearer {key}")

@@ -54,6 +54,10 @@ class RunConfig:
     # defaults ((id, value) pairs, e.g. ("reasoningEffort", "low")); recorded
     # in the export's run settings by the driver. Empty: the defaults.
     model_options: tuple[tuple[str, str], ...] = ()
+    # The model API account (cohbench/env/site.py PROVIDERS) when not the
+    # harness's own, e.g. "explabs" for Pi on the open-weight API. None: the
+    # harness's (`Harness.provider`).
+    provider: str | None = None
 
     def __post_init__(self):
         import re

@@ -48,14 +48,19 @@ SERVER_TOOL_FIELDS = ("mcp_servers", "web_search_options")
 
 
 def declared_reasoning(body: object) -> str | None:
-    """The reasoning setting a model call asks for (round 5, 1.3): OpenAI's
-    `reasoning.effort`, or Anthropic's `thinking.type` (`off` when the call
-    asks for none); None when the body says nothing either way."""
+    """The reasoning setting a model call asks for.
+
+    Read Responses' `reasoning.effort`, Chat Completions' `reasoning_effort`,
+    or Messages' `thinking.type`. Use `off` for disabled reasoning.
+    """
     if not isinstance(body, dict):
         return None
     reasoning = body.get("reasoning")
     if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
         return reasoning["effort"]
+    effort = body.get("reasoning_effort")
+    if isinstance(effort, str):
+        return "off" if effort == "none" else effort
     thinking = body.get("thinking")
     if isinstance(thinking, dict) and isinstance(thinking.get("type"), str):
         return "off" if thinking["type"] == "disabled" else thinking["type"]

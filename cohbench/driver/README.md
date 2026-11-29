@@ -390,6 +390,16 @@ profile.
   configured with a model and the driver proof showed a delegated child
   otherwise ran on Pi's own default; the setting is recorded in the export
   manifest (`harness_default_model`, `settings_written`). Exercised.
+
+  Pi also runs on an open-weight model behind an OpenAI-compatible
+  chat-completions API (provider `explabs`, `cohbench/env/site.py`): model
+  `explabs/<model>` (`kimi-k3.1-pro`, `glm-5.3-flash-uncensored`,
+  `deepseek-v4.1-flash-uncensored`), reached through Pi's own provider
+  configuration (`~/.pi/agent/models.json`, kind `openai-completions`) with
+  a placeholder key; the gateway holds the real one. `thinking: off` maps to
+  the API's `reasoning_effort: none` (the entry's `thinkingLevelMap`).
+  The export manifest records the provider and `settings.reasoning`.
+
 - **Claude Code 2.1.330**, a native harness: nothing is written and no
   option is sent (no `effort`); it runs at its own defaults (SPEC section
   2). A caller's `options` is an explicit override, recorded in the export. Unexercised (every turn was refused by the model API in the

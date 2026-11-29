@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         r.add_argument(flag, default=None)
     r.add_argument("--settings", type=json.loads, default=None, help="the model settings, a JSON object")
     r.add_argument("--harness-settings", type=json.loads, default=None, help="the harness settings, a JSON object")
+    r.add_argument("--provider", default=None, help="the model API account, e.g. explabs for Pi")
     r.add_argument("--model-option", action="append", default=[], metavar="ID=VALUE",
                    help="a model option sent to T3 as an explicit override of the harness's defaults (repeatable), e.g. reasoningEffort=low")
     c = sub.add_parser("check-task", help="validate a task instance")
@@ -138,7 +139,8 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
             print("error: --model-option takes ID=VALUE", file=sys.stderr)
             return 2
         opts.append((k, v))
-    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s, model_options=tuple(opts))
+    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s,
+                    model_options=tuple(opts), provider=a.provider)
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.

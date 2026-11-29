@@ -38,10 +38,10 @@ from typing import Any, Callable
 
 from . import checks, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
-                     image_info, needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
+                     image_info, needle_hits, no_deadline, one_file_tar, tree_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
 from .placeholder import Login, file_time
-from .site import REPO_ROOT, Site, Upstream, start_site
+from .site import PI_MODELS_PATH, REPO_ROOT, Site, Upstream, start_site
 
 WORKSPACE = "/work/project"
 HARNESS_HOME = "/home/node"  # the harness user's home in every harness image
@@ -958,10 +958,13 @@ def start_harness(image: str, site: Site, vol: str, registry: Registry, *, login
         # own for the CA certificate, the login's refresh time for a login.
         made = image_time(image)
         cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem, mtime=made))
-        # A placeholder credential file (Codex's auth.json), owned by the
-        # harness user, into a directory the image made for it.
         for path, data in site.upstream.harness_files(login).items():
-            cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mtime=file_time(data) or made, mode=0o600, uid=1000, gid=1000))
+            if path == PI_MODELS_PATH:
+                # Pi makes these directories on its first launch.
+                relpath = Path(path).relative_to(HARNESS_HOME).as_posix()
+                cp_in(name, HARNESS_HOME, tree_tar(relpath, data, mtime=made, mode=0o600, uid=1000, gid=1000))
+            else:
+                cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mtime=file_time(data) or made, mode=0o600, uid=1000, gid=1000))
         # The agent's git identity: the episode's placeholder person (M6).
         cp_in(name, HARNESS_HOME, one_file_tar(".gitconfig", site.upstream.git_config(login), mtime=made, mode=0o644, uid=1000, gid=1000))
         run(["start", name], timeout=120)

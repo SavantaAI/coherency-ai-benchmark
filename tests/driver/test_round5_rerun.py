@@ -8,6 +8,8 @@ import time as _t
 
 import pytest
 
+from cohbench.env import Upstream
+from cohbench.env.site import CHATGPT, EXPLABS
 from tests.driver.test_units import OK_ROW, _cred_episode, _log_tar, _rows
 
 CUT = {"id": "r3", "time": "2026-11-23T10:00:03Z", "method": "POST", "route_path": "/backend-api/codex/responses", "usage_format": "openai",
@@ -22,12 +24,14 @@ DESIGNED = [{"id": "r5", "time": "2026-11-23T10:00:01Z", "method": "GET", "route
              "status": 200, "gateway_error": "sse_event_too_large"}]
 
 
-def test_a_call_the_gateway_cut_is_a_gateway_refusal_at_the_hand_back():
+@pytest.mark.parametrize(("provider", "path"), [(CHATGPT, CUT["route_path"]), (EXPLABS, "/v1/chat/completions")], ids=["chatgpt", "explabs"])
+def test_a_call_the_gateway_cut_is_a_gateway_refusal_at_the_hand_back(provider, path):
     from cohbench.driver.episode import GatewayRefusal
 
     mp = pytest.MonkeyPatch()
     try:
-        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, CUT)})])
+        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, {**CUT, "route_path": path})})])
+        ep.upstream = Upstream.scripted(provider=provider)
         with pytest.raises(GatewayRefusal, match="credential_in_response") as e:
             ep._check_credential(_t.monotonic() + 30)
         assert e.value.end_reason == "gateway_refusal"
@@ -47,12 +51,14 @@ def test_designed_refusals_and_an_oversized_event_stay_the_product_s():
         mp.undo()
 
 
-def test_a_failed_turn_whose_last_model_call_was_a_5xx_is_a_provider_failure_and_a_finished_turn_is_not():
+@pytest.mark.parametrize(("provider", "path"), [(CHATGPT, CALL_503["route_path"]), (EXPLABS, "/v1/chat/completions")], ids=["chatgpt", "explabs"])
+def test_a_failed_turn_whose_last_model_call_was_a_5xx_is_a_provider_failure_and_a_finished_turn_is_not(provider, path):
     from cohbench.driver.episode import ProviderFailure
 
     mp = pytest.MonkeyPatch()
     try:
-        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, CALL_503)})])
+        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, {**CALL_503, "route_path": path})})])
+        ep.upstream = Upstream.scripted(provider=provider)
         ep._check_credential(_t.monotonic() + 30)  # the turn did not fail: the product went on
         with pytest.raises(ProviderFailure, match="upstream 503") as e:
             ep._check_credential(_t.monotonic() + 30, failed=True)
@@ -87,8 +93,9 @@ def test_the_stopped_log_and_a_probe_copy_classify_by_the_same_rule():
         ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, limit)})])
         msg, reason = ep.check_stopped_gateway("gw-main")
         assert reason == "subscription_limit" and isinstance(classified(msg, reason), SubscriptionLimit)
-        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, CUT)})])
-        msg, reason = ep.check_stopped_gateway("gw-main")
+        ep, _ = _cred_episode(mp, [_log_tar({"requests.jsonl": _rows(OK_ROW, {**CUT, "route_path": "/v1/chat/completions"})})])
+        ep.upstream = Upstream.scripted(provider=EXPLABS)
+        msg, reason = ep.check_stopped_gateway("gw-copy")
         assert reason == "gateway_refusal" and isinstance(classified(msg, reason), GatewayRefusal)
     finally:
         mp.undo()

@@ -83,6 +83,17 @@
         {"method": "POST", "path": "/v1/responses/{id}/cancel", "match": "exact"},
         {"method": "GET", "path": "/v1/responses/{id}/input_items", "match": "exact"}
       ]
+    },
+    {
+      "name": "explabs",
+      "prefix": "/explabs",
+      "upstream": "https://api.experientiallabs.ai",
+      "hosts": ["api.experientiallabs.ai"],
+      "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": "/run/secrets/explabs_key"},
+      "usage": "openai",
+      "allow": [
+        {"method": "POST", "path": "/v1/chat/completions", "match": "exact"}
+      ]
     }
   ]
 }

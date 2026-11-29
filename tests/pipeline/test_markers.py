@@ -90,11 +90,11 @@ def test_r5_04_run_live_writes_a_marker_for_every_rerun_reason(tmp_path, monkeyp
     monkeypatch.setattr(real, "check_reference", lambda ref: {(o.name(), "ideal"): {"score_file": "ideal.score.json"}})
     monkeypatch.setattr(real, "observed", lambda score: None)
     monkeypatch.setattr(real, "run_episode", lambda task, config, factory, policy, out: Outcome(Path(out), "failed", None, reason, "injected"))
-    rows = real.run_live(suite, reference, tmp_path / "live")
+    rows = real.run_live(suite, reference, tmp_path / "live", provider="explabs")
     marker = json.loads(Path(rows[0]["marker"]).read_text())
     assert marker["rerun_reason"] == reason and marker["poll_s"] == 5.0
     # Ruling b: Pi's forced thinking is the model's `reasoning: off`, part of the identity.
-    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker",
+    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "kimi-k3.1-pro", "execution": "docker",
                                                               "settings": {"reasoning": "off"}}, 5.0)
 
 

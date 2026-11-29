@@ -21,7 +21,7 @@ RUN groupadd --system --gid 10002 app \
 
 WORKDIR /app
 # Only this package: the rest of cohbench belongs to other components.
-COPY cohbench/scripted/__init__.py cohbench/scripted/__main__.py cohbench/scripted/codex.py cohbench/scripted/engine.py \
+COPY cohbench/scripted/__init__.py cohbench/scripted/__main__.py cohbench/scripted/chat.py cohbench/scripted/codex.py cohbench/scripted/engine.py \
      cohbench/scripted/ids.py cohbench/scripted/script.py cohbench/scripted/server.py \
      cohbench/scripted/wire.py \
      /app/cohbench/scripted/

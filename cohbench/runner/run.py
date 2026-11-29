@@ -123,7 +123,7 @@ def spec_for(task: Task, cfg: RunConfig, out_dir: Path, metric_dir: Path | None 
         metric_dir=(metric_dir or m.dir) if m else None,
         metric_manifest=copy.deepcopy(m.manifest_doc) if m else None, metric_timeout_s=m.timeout_s if m else None, out_dir=out_dir, collect=task.collect,
         time_budget_s=task.budgets["elapsed_ms"] / 1000 if task.budgets.get("elapsed_ms") is not None else None,
-        model_options=tuple(cfg.model_options),
+        model_options=tuple(cfg.model_options), provider=cfg.provider,
     )
 
 

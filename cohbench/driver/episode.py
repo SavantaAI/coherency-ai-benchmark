@@ -1985,6 +1985,10 @@ class Episode:
         upstream = getattr(self, "upstream", None)
         return upstream is not None and upstream.provider.credential != "api_key"
 
+    def _checks_gateway(self) -> bool:
+        upstream = getattr(self, "upstream", None)
+        return self._subscription() or (upstream is not None and getattr(upstream.provider, "check_gateway_at_handback", False))
+
     def _gateway_records(self, container: str, *, final: bool = False, dest: Path | None = None) -> list[dict[str, Any]]:
         """A gateway's request log, read by the one function for credential
         records (`gateway_log.read`, round 4, A-6), each attempt noted in
@@ -2029,10 +2033,10 @@ class Episode:
         account limit is `SubscriptionLimit`, a call the gateway itself
         refused or cut is `GatewayRefusal`, and a failed turn (`failed`)
         whose last model call ended in an upstream 5xx or a transport failure
-        is `ProviderFailure`. An API key route reads the records only when a
-        turn failed."""
+        is `ProviderFailure`. The open-weight route checks every hand-back.
+        Other API key routes check when a turn fails."""
         env = getattr(self, "env", None)
-        if env is None or getattr(env, "site", None) is None or not (self._subscription() or failed):
+        if env is None or getattr(env, "site", None) is None or not (self._checks_gateway() or failed):
             return
         seen = self.__dict__.setdefault("_credential_seen", set())
         try:
@@ -2077,7 +2081,7 @@ class Episode:
         copy's before the copy goes. The problem and its end reason, or None:
         a credential record, an account limit, a call the gateway refused,
         or a log that could not be read (round 4, A-6; round 5, 1.2)."""
-        if not self._subscription():
+        if not self._checks_gateway():
             return None
         try:
             records = self._gateway_records(container, final=True)

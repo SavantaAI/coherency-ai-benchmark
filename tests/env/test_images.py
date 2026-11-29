@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -387,3 +388,15 @@ def test_the_host_log_directory_has_the_narrowest_writable_mode(tmp_path):
     d = _host_dir(tmp_path / "log")
     mode = stat.S_IMODE(d.stat().st_mode)
     assert mode == HOST_DIR_MODE == 0o1733 and mode & stat.S_ISVTX and not mode & stat.S_IROTH
+
+
+def test_the_scripted_image_carries_every_module_of_its_package():
+    """The scripted image copies and sends an explicit file list; a module
+    left off it (the chat-completions front, once) fails the server at start."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    modules = {p.name for p in (root / "cohbench" / "scripted").glob("*.py")}
+    copied = set(re.findall(r"cohbench/scripted/(\w+\.py)", (root / "docker" / "scripted" / "Dockerfile").read_text()))
+    sent = set(re.findall(r"^!cohbench/scripted/(\w+\.py)$", (root / "docker" / "scripted" / "Dockerfile.dockerignore").read_text(), re.M))
+    assert modules == copied == sent, (modules ^ copied, modules ^ sent)
