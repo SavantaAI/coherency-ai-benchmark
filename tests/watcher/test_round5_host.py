@@ -12,6 +12,7 @@ from cohbench.watcher import inotify as I
 from cohbench.watcher import replay
 from cohbench.watcher.inotify import RawEvent
 from cohbench.watcher.manifest import ReplayError
+from tests.watcher.conftest import SIMULATED
 from tests.watcher.helpers import kinds
 from tests.watcher.test_core_host import Rig
 from tests.watcher.test_round3_host import root_wd
@@ -234,6 +235,7 @@ class Sim:
         self.w = Watcher(Config(root=str(self.root), out=str(tmp_path / "out"), quiet_ms=100, max_delay_ms=2000, **cfg), backend=self.backend)
         self.w.core.clock = self.w.core.wallclock = lambda: self.t
         self.w.start()
+        SIMULATED.append(self.w)  # shut down after the test (conftest.py)
         self.rwd = root_wd(self.w.core)
         self.n = 0
         self.recs: list[dict] = []
