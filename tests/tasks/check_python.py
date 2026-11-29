@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,10 +73,14 @@ def outputs(python: str) -> dict[str, str]:
         subprocess.run([sys.executable, "-m", "cohbench.tasks", "suite", "--out", str(suite)], cwd=ROOT, check=True, capture_output=True)
         work = Path(tmp) / "work"
         work.mkdir()
-        res = {}
-        for inst in sorted(p for p in suite.iterdir() if p.is_dir() and not p.name.startswith("explanation-")):
-            res[inst.name] = hashlib.sha256("\0".join(instance_outputs(inst, python, work)).encode()).hexdigest()
-        return res
+        insts = sorted(p for p in suite.iterdir() if p.is_dir() and not p.name.startswith("explanation-"))
+
+        def digest(inst: Path) -> str:
+            return hashlib.sha256("\0".join(instance_outputs(inst, python, work)).encode()).hexdigest()
+
+        # Each instance runs in its own copy and home, so they run at once.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return dict(zip((inst.name for inst in insts), pool.map(digest, insts)))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -222,9 +222,14 @@ from cohbench.scoring import report
 from cohbench.scoring.score import dumps
 print(dumps(S.calibrated_report(sys.argv[1], plan=sys.argv[2], require_plan=True)), end='')
 """
+    # The four processes run at once; each output is checked as check_output would.
+    procs = [subprocess.Popen([executable, "-S", "-c", code, str(root), str(plan)], stdout=subprocess.PIPE,
+                              cwd=Path(__file__).resolve().parents[2], env={**os.environ, "PYTHONHASHSEED": seed})
+             for executable in executables for seed in ("1", "777")]
     outputs = []
-    for executable in executables:
-        for seed in ("1", "777"):
-            outputs.append(subprocess.check_output([executable, "-S", "-c", code, str(root), str(plan)],
-                           cwd=Path(__file__).resolve().parents[2], env={**os.environ, "PYTHONHASHSEED": seed}))
+    for proc in procs:
+        out, _ = proc.communicate()
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, proc.args, out)
+        outputs.append(out)
     assert all(output == outputs[0] for output in outputs)
