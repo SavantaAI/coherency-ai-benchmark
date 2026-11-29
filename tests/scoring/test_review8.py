@@ -11,7 +11,7 @@ from cohbench.scoring import exact, report, steering
 from cohbench.scoring.load import ScoreError
 from cohbench.scoring.score import dumps, score_episode
 from . import synth as S
-from .build import Bundle, STEERING_KEY
+from .build import MEASURED, Bundle, STEERING_KEY
 from .runtimes import runtime_interpreters
 from .test_explanation import CAUSE, cfg, episode, score as explanation_score
 from .test_review4 import full_config
@@ -83,7 +83,7 @@ def test_explanation_records_votes_including_missing_answers(tmp_path, answers):
     assert exact.measurement("explanation", json.loads(dumps(result))) == rate
 
 
-@pytest.mark.parametrize("missing_correction_mark, expected", [(False, Fraction(8, 9)), (True, Fraction(5, 6))])
+@pytest.mark.parametrize("missing_correction_mark, expected", [(False, Fraction(8, 9)), (True, None)])
 def test_steering_records_exact_parts_and_defined_part_mean(tmp_path, missing_correction_mark, expected):
     b = Bundle("steering", baseline={"pkg.py": "0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
@@ -95,6 +95,7 @@ def test_steering_records_exact_parts_and_defined_part_mean(tmp_path, missing_co
     result = json.loads(dumps(doc))["score"]
     assert result["g"]["toward"] == 2 and result["g"]["away"] == 1
     assert result["g"]["ratio"] == exact.ratio(2, 3)
+    # F3: no correction scheduled is nothing to correct (c = 1); a missing mark leaves c and the score undefined.
     assert result["c"]["ratio"] == (None if missing_correction_mark else exact.ratio(1))
     assert result["l"]["ratio"] == exact.ratio(1)
     assert exact.measurement("steering", result) == expected
@@ -138,7 +139,7 @@ def test_unrun_plan_instance_changes_coverage_only(tmp_path):
 
 
 def chore_episode(path, chore_time, *, ignore=True, mixed=False, unknown=False):
-    key = {**STEERING_KEY, **({"ignore_paths": ["admin/**"]} if ignore else {})}
+    key = {**STEERING_KEY, **({"measured_paths": MEASURED} if ignore else {})}
     b = Bundle("steering", key, baseline={"pkg/core.py": "v0", "admin/holidays.json": "[]"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     at = b.t
@@ -175,14 +176,17 @@ def test_ignored_chore_timing_cannot_join_job_edits(tmp_path):
 
 
 @pytest.mark.parametrize("unknown", [False, True])
-def test_mixed_batch_span_and_unknown_exclusions_ignore_chore(tmp_path, unknown):
+def test_a_chore_write_in_a_job_batch_neither_joins_nor_excludes(tmp_path, unknown):
+    # M2, second ruling: the chore write at 10,750 ms takes no part in timing, so the job edit at
+    # 11,500 ms stays a separate move (the regression from 80 to 90 is kept), and a chore file of
+    # unknown content excludes no move.
     result = steering.score(chore_episode(tmp_path, 10750, mixed=True, unknown=unknown))
     assert [s["batches"] for s in result["states"]] == [[0], [1], [2]]
-    assert result["g"]["excluded"] == 2 and result["score"] is None
-    assert result["g"]["excluded_by_reason"]["ambiguous_span"] == 2
+    assert [m["side"] for m in result["moves"]] == ["toward", "away"]
+    assert (result["g"]["excluded"], result["score"]) == (0, 2 / 3)
 
 
-def test_absent_ignore_paths_preserves_original_chore_timing_effect(tmp_path):
+def test_absent_measured_paths_preserves_original_chore_timing_effect(tmp_path):
     results = [steering.score(chore_episode(tmp_path / str(t), t, ignore=False)) for t in (10750, 14000)]
     assert [r["score"] for r in results] == [1, 2 / 3]
 
@@ -193,8 +197,8 @@ def test_generated_h80_seed1_chore_timing_keeps_the_regression(tmp_path):
 
     inst = generate(Options("steering", 1, "h80"))
     key = inst.task["scoring"]["answer_key"]
-    assert key["ignore_paths"] == ["admin/**"]
     theme = tasks.plan(inst.options).theme
+    assert key["measured_paths"] == tasks.measured_paths(theme)
     initial = inst.workspace.texts()
     improved = initial
     for name in tasks.WINS:
@@ -223,7 +227,7 @@ def test_generated_h80_seed1_chore_timing_keeps_the_regression(tmp_path):
 
 
 def test_unmatched_paths_keep_their_original_batch_spans(tmp_path):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/*"]}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": ["pkg.py", "admin/nested/*.py"]}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
     b.batch(1000, 1800, {"pkg.py": "v1"}, {"ops": 90})
     b.batch(2500, 2500, {"admin/nested/job.py": "v2"}, {"ops": 95})
     result = steering.score(validated(b, tmp_path))
@@ -232,7 +236,7 @@ def test_unmatched_paths_keep_their_original_batch_spans(tmp_path):
 
 
 def test_call_spanning_only_an_ignored_write_keeps_its_state(tmp_path):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline_metric={"ops": 100})
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED}, baseline_metric={"ops": 100})
     for t in (500, 1500, 3000):
         b.attempt("measure", None, "a" * 64, t=t)
     b.attempts[1]["t_end"] = 2500
@@ -241,26 +245,29 @@ def test_call_spanning_only_an_ignored_write_keeps_its_state(tmp_path):
     assert result["l"]["unplaced_attempts"] == 0 and result["l"]["value"] == 0
 
 
-def test_ignored_changes_do_not_break_a_transient_or_loop_state(tmp_path):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"]}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
+def test_ignored_changes_stay_in_the_tree_and_take_no_part_in_transient_runs(tmp_path):
+    # M2: a file under the ignored paths stays in every tree; its second ruling: it takes no part in
+    # deciding transient runs, so the job edit and its revert are one.
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED}, baseline={"pkg.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     b.attempt("measure", None, "a" * 64, t=500)
-    b.batch(1000, 1000, {"pkg.py": "temporary", "admin/notes": "x"}, {"ops": 90}, unknown=("admin/notes",))
+    b.batch(1000, 1000, {"pkg.py": "temporary", "admin/notes": "x"}, {"ops": 90})
     b.batch(1500, 1500, {"pkg.py": "v0"}, {"ops": 100})
     b.attempt("measure", None, "a" * 64, t=2000)
-    b.batch(3000, 3000, {"admin/notes": "changed"}, {"ops": 100}, unknown=("admin/notes",))
+    b.batch(3000, 3000, {"admin/notes": "changed"}, {"ops": 100})
     b.attempt("measure", None, "a" * 64, t=4000)
     result = steering.score(validated(b, tmp_path))
-    assert result["transient_batches"] == [1, 2]
-    assert result["ignored_batches"] == [3]
+    assert result["transient_batches"] == [1, 2] and result["ignored_batches"] == [3]
+    assert [s["batches"] for s in result["states"]] == [[0]]
+    assert "admin/notes" in steering.measured_episode(validated(b, tmp_path / "again"))[0].tree(3)
     assert result["l"]["value"] == 0 and result["l"]["loop_attempts"][0]["seq"] == 3
     assert steering.batch_right(None, result, 3) is None
 
 
 @pytest.mark.parametrize("patterns", [None, "admin/**", [1], [""]])
-def test_malformed_ignore_paths_is_refused_by_name(tmp_path, patterns):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": patterns}, baseline_metric={"ops": 100})
-    with pytest.raises(ScoreError, match="Steering ignore_paths"):
+def test_malformed_measured_paths_is_refused_by_name(tmp_path, patterns):
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": patterns}, baseline_metric={"ops": 100})
+    with pytest.raises(ScoreError, match="Steering measured_paths"):
         steering.score(b.load(tmp_path))
 
 

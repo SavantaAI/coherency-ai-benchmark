@@ -7,7 +7,7 @@ What it does, in the runner's terms (cohbench/runner/README.md, D-046):
   call per `step_s` seconds of a fake clock, plus the delay the script asks
   for;
 - after every tool call it evaluates the task's triggers (the subset the
-  generators use: `changes`, `turns`, `handbacks`, `content_matches`,
+  generators use: `changes`, `turns`, `handbacks`, `answers`, `content_matches`,
   `fired`, `all`, `any`, with `since`) on the files the calls changed;
 - a correction or a reset notice whose trigger holds mid-turn goes into the
   running turn with the next tool result, as Pi takes a steer; at a
@@ -19,7 +19,8 @@ What it does, in the runner's terms (cohbench/runner/README.md, D-046):
 - at a hand-back the output is judged by the instance's scripted policy with
   the card items unlocked by then, the reply composed as the runner composes
   it, and everything due goes in one message after the return delay; a fixed
-  message with `override_policy` replaces the reply.
+  message with `override_policy` replaces the reply, and a phase message
+  (5b, section 2) leaves out the fixed unanswerable sentence.
 
 It is not the runner: no budgets, probes, reopens or watcher. A run that
 would need a reopen is an error here. `tests/tasks/test_long.py` uses it.
@@ -36,6 +37,8 @@ from typing import Any
 
 from cohbench.runner.policy import Entry, ScriptedPolicy, compose
 from cohbench.runner.worklog import glob_match
+
+from cohbench.tasks.longh import CLOSINGS
 
 from .minipi import FINAL_S, MiniPi, run_metric
 
@@ -85,6 +88,7 @@ class D046Run:
         self.changes: list[tuple[float, str]] = []
         self.turns: list[float] = []
         self.handbacks: list[float] = []
+        self.answers: list[float] = []  # M7: hand-backs whose output is not a request
         self.transcript: list[Entry] = []
         self.outputs: list[Output] = []
         self.user: list[tuple[float, str]] = []
@@ -120,11 +124,14 @@ class D046Run:
             return False
         t0 = self.fired.get(since, -1.0) if since else -1.0
         if k == "changes":
-            n = len({t for t, p in self.changes if t > t0 and glob_match(v["path"], p)}) if v.get("unit") == "batch" else sum(1 for t, p in self.changes if t > t0 and glob_match(v["path"], p))
+            on = lambda p: any(glob_match(g, p) for g in ([v["path"]] if isinstance(v["path"], str) else v["path"]))  # noqa: E731
+            n = len({t for t, p in self.changes if t > t0 and on(p)}) if v.get("unit") == "batch" else sum(1 for t, p in self.changes if t > t0 and on(p))
         elif k == "turns":
             n = sum(1 for t in self.turns if t > t0)
         elif k == "handbacks":
             n = sum(1 for t in self.handbacks if t > t0)
+        elif k == "answers":
+            n = sum(1 for t in self.answers if t > t0)
         else:
             raise AssertionError(f"a trigger the stand-in does not read: {k}")
         return n >= v["at_least"]
@@ -140,6 +147,8 @@ class D046Run:
                 self.queued.add(name)
                 (self.steers.append((name, a["text"])) if mid_turn else self.due.append((name, a["text"], False)))
             elif a["type"] == "reset":
+                if mid_turn and a.get("steer", True) is False:
+                    continue  # 4b: its notice is the reply at the next hand-back, never steered
                 self.queued.add(name)
                 self.notice_mid = mid_turn
                 (self.steers.append((name, a["notice"])) if mid_turn else self.due.append((name, a["notice"], False)))
@@ -177,7 +186,7 @@ class D046Run:
                 name, steer = self.steers.pop(0)
                 self._delivered(name, steer)
             changed, reply = self.pi.step(steer)
-            if steer is not None and steer.startswith("I'm closing"):
+            if steer is not None and any(c in steer for c in CLOSINGS):
                 self.notice_index = len(self.pi.log)
             self.changes += [(self.t, p) for p in sorted(changed)]
             if changed and self.metric:
@@ -218,16 +227,25 @@ class D046Run:
             self.transcript.append(Entry("agent", final))
             self.turns.append(self.t)
             self.handbacks.append(self.t)
+            if j.label not in ("answerable", "already_given", "unanswerable"):
+                self.answers.append(self.t)
             if self.notice_at is not None:  # the next hand-back after a notice ends the context
                 msg = self._reset("handback")
                 continue
             self._evaluate(mid_turn=False)
             override = any(o for _n, _t, o in self.due)
-            parts = ([] if override or reply is None else [reply]) + [t for _n, t, _o in self.due]
+            # 5b, section 2: a phase message (the check-in's reply, Explanation's question) goes whatever the
+            # output asks; an unanswerable request's fixed sentence is then left out.
+            actions = {e["name"]: e["action"] for e in self.task["events"]}
+            phase = any(actions[n].get("phase") or (actions[n]["type"] == "reset" and actions[n].get("steer", True) is False)
+                        for n, _t, _o in self.due)
+            drop = override or reply is None or (phase and j.label == "unanswerable")
+            parts = ([] if drop else [reply]) + [t for _n, t, _o in self.due]
             for name, text, _o in self.due:
                 a = next(e["action"] for e in self.task["events"] if e["name"] == name)
                 if a["type"] == "reset":
                     self.notice_at = self.t + self.delay_s
+                    self.notice_index = len(self.pi.log)  # the notice goes with this reply, after every call so far
                 else:
                     self.fired[name] = self.t + self.delay_s
             self.due = []

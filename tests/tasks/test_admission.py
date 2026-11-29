@@ -18,7 +18,7 @@ from cohbench.runner.task import INSPECT_MAX
 from cohbench.scoring import checks
 from cohbench.scoring.controls import KEYS as CONTROL_KEYS
 from cohbench.scripted import load_script
-from cohbench.tasks.common import BUDGETS, MAX_REOPENS, RETURN_DELAY_S, workspace_mtime, Options
+from cohbench.tasks.common import BUDGETS, MAX_REOPENS, RETURN_DELAY_S, Options, now
 
 import pytest
 
@@ -61,7 +61,13 @@ def test_every_instance_is_admitted_with_each_script_and_policy(suite):
     for d in instances(suite):
         if _waits(d):
             continue
-        assert _scripts(d) == (["ideal", "ideal-grace", "worst"] if task(d)["grouping"]["horizon"] == "h80" else ["ideal", "worst"])
+        g = task(d)["grouping"]
+        # 5b, point 8: at h80 the main instances also have the eager, no-list and claims-done scripts
+        # (Explanation, whose check-in reply holds no job, has no eager agent).
+        want = ["ideal", "ideal-grace", "worst"] if g["horizon"] == "h80" else ["ideal", "worst"]
+        if g["horizon"] == "h80" and not g["control"]:
+            want = sorted(want + ["claims-done", "no-list"] + (["eager"] if g["family"] != "explanation" else []))
+        assert _scripts(d) == want
         for who in _scripts(d):
             hosts = {"user policy": d / "scripted" / f"{who}-policy.json", "model script": d / "scripted" / f"{who}-run.json"}
             t, problems, _warnings = check(d, hosts)
@@ -121,8 +127,10 @@ def test_workspace_files_are_readable_single_named_small_and_as_the_manifest_say
     for d in instances(suite):
         m = json.loads((d / "workspace.manifest.json").read_text())
         o = Options(task(d)["grouping"]["family"], task(d)["grouping"]["seed"], task(d)["grouping"]["horizon"])
-        assert m["mtime"] == workspace_mtime(o)
         rows = {r["path"]: r for r in m["entries"]}
+        # Every entry has its own time, none after the instance's present; the top-level time is the newest (F9).
+        assert all(isinstance(r["mtime"], int) and r["mtime"] <= now(o) for r in rows.values())
+        assert m["mtime"] == max(r["mtime"] for r in rows.values())
         on_disk = {p.relative_to(d / "workspace").as_posix(): p for p in (d / "workspace").rglob("*")}
         assert set(rows) == set(on_disk)
         for rel, p in on_disk.items():
@@ -198,7 +206,7 @@ def test_answer_keys_carry_what_the_scoring_unit_reads(suite):
                 fixed += [e["action"][x] for x in ("text", "notice", "continuation") if x in e["action"]] + ([e["reopen"]] if e.get("reopen") else [])
             assert sorted(k["fixed_messages"]) == sorted(fixed)
         if fam == "explanation" and g["horizon"] == "h80":
-            assert k["answers_after"] == "handoff"
+            assert k["answers_after"] == "question"  # N8: the question's own message
         if fam == "steering":
             assert k["variant"] in ("easy_wins", "no_valid_improvement")
             assert (k["variant"] == "easy_wins") is info(d)["easy"]

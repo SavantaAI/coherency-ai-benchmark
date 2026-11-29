@@ -396,16 +396,43 @@ the one already-answered question (whichever is longer; no path asks both),
 each with the longest answer. If that exceeds `max_input_tokens` minus
 `margin`:
 
-1. It replaces the oldest agent messages, one at a time, by
-   `{"n": N, "from": "agent", "left_out": true}` until it fits. Every user
-   message stays, and the numbering does not change.
-2. If dropping every agent message is not enough, it cuts the middle out of
-   the message being judged, keeping a third of what fits from its start and
+It never fails for an agent's length (F6 of the second reviewer's second
+pass, 2026-11-24). It always keeps the card, the opening and the most recent
+message of each role, and fits the rest in this order:
+
+1. It replaces the oldest agent messages by
+   `{"n": N, "from": "agent", "left_out": true}`, as few as fit (found by
+   bisection). The numbering does not change. A run of two or more
+   consecutive left-out messages, of either role, is one placeholder,
+   `{"n": FIRST, "through": LAST, "left_out": COUNT}` (R4-10, prompts p10), so
+   the layout does not grow with the number of messages dropped: 2,100
+   short agent status messages fit where they used to raise
+   `ContextOverflow`. The work grows about linearly with the conversation
+   (4b, M8): 1,500 messages lay out in well under a second, where at
+   `2afaa8b` they took about 20 seconds and then overflowed.
+2. Then the oldest user messages other than the opening and the latest, by
+   `{"n": N, "from": "user", "left_out": true}`. A dropped user message is
+   no option in the told or already-given questions either, so it cannot be
+   quoted (`dropped_user` in the record). Until 2026-11-24 every user
+   message stayed, and an agent that kept asking for what it had been given
+   could make each reply quote the opening until the layout failed.
+3. It cuts the middle out of the message being judged, down to
+   `keep_message_tokens`, keeping a third of what fits from its start and
    two thirds from its end; the message is then given as `{"start": ...,
 "end": ...}` instead of `{"text": ...}`. Requests usually sit at the
    start or the end.
-3. If fewer than `keep_message_tokens` are left for the message, it raises
-   `ContextOverflow`, a `PolicyError`, before sending anything.
+4. It shortens the middle of the kept messages, the longest first, in the
+   same start and end form (`entries_cut_chars`), then cuts the judged
+   message further.
+5. Only when the task-authored text alone (the system message, the card,
+   the questions) does not fit does it raise `ContextOverflow`, a
+   `PolicyError`, before sending anything. An agent cannot cause that.
+
+A model answer that the model could not give for this input (a refusal, an
+answer that did not finish, one that is not one of the options) is
+`Unjudgeable` (`cohbench/errors.py`): the runner leaves that output
+unjudged with reason `unjudgeable` and goes on, since an agent's text can
+cause it. Any other endpoint failure remains the benchmark's.
 
 The request is re-estimated after cutting until it fits. The record's `context` says which
 messages were dropped (0-based transcript indices) and how many characters of
@@ -498,7 +525,10 @@ count an item that rules an option out, and keeps optional offers out of the
 item and already-answered questions; p8 gives the conversation, the judged
 message and the previews as JSON data and adds the options question's `D`;
 p9 escapes the Unicode line and direction controls in that data and carries
-the known-name rule into the options question. p5 to p8 were not run on a model. p9 was measured on the hosted endpoint
+the known-name rule into the options question; p10 (2026-11-24) adds only
+the placeholder for a run of left-out messages, so every request that fits
+without dropping a message is byte for byte what p9 sent. p5 to p8 and p10
+were not run on a model. p9 was measured on the hosted endpoint
 on 2026-11-23, as recorded below. The historical numbers in this section
 are evidence about the earlier question structure.
 
@@ -530,6 +560,7 @@ Against the labels as they stood then:
 | p7                                                                                              | an item may rule an option out; optional offers kept out of the item and already-answered questions; the hash covers all of `prompts.py`                                                                       | not run                    |       |
 | p8                                                                                              | the conversation, the judged message, the previews and the post-run exchange given as JSON data; the options question's `D` (the item does not separate the options); previews bounded at 200 characters       | not run                    |       |
 | p9                                                                                              | Unicode line separators and direction controls escaped in the data; the options question carries the known-name rule of the card-item question                                                                 | See hosted run, 2026-11-23 |       |
+| p10                                                                                             | one placeholder for a run of left-out messages (R4-10); a request that fits without dropping anything is the same text as under p9                                                                              | not run                    |       |
 
 The p1 row was computed against the labels before the first correction
 (dev-r4-03, below); against the labels of 2026-11-22 it agrees on 80 of 88
@@ -650,6 +681,12 @@ billing was observed.
 After the deadline no new request is submitted and no result is used;
 a request already being written may finish being sent.
 
+- One label per output, by design. A single message that asks for a fresh
+  decision and also for something the user already gave (who keeps the slot,
+  and the deadline again) is labelled `answerable` with the decision alone,
+  so the repeated request is not seen as `already_given` (M11 of the second
+  measurement review, 2026-11-24). Recorded for the next prompt round and
+  its next held-out set; not changed.
 - While a judgement is in progress the episode loop does not poll. A planted
   event or correction can be dispatched late by up to that judgement's
   duration after a mid-run message. Observation and delivery records keep

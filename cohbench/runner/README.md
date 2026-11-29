@@ -41,8 +41,33 @@ D-027 to D-031 record the rules below that change what is measured.
 python -m cohbench.runner check-task tests/runner/fixtures/demo [--policy RULES] [--script SCRIPT]
 python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
-    --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5]
+    --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
+    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON]
 ```
+
+`run` writes `launch.json` into every episode directory it publishes (the
+task digest, the configuration's identity and the mode it ran with, the status
+and failure),
+and into a failed one `rerun.score.json`, the episode's rerun marker for the
+report (R4-09; copy it beside the score files). Before it starts, it reads
+the `launch.json` files already in `--out`: an instance with no usable
+episode in this configuration and two or more failed ones for one reason is
+not run again, and `run` exits 3 saying it is unjudged for that reason. The
+configuration is `score.configuration_identity` of what the command states:
+harness and model, the optional versions and settings, and the polling
+interval (round 6, 4a). The flags serve the check before the launch (round
+7, 4a): once the run has recorded its versions (the run manifest's harness,
+harness version, driver and T3 versions and model), `launch.json` and the
+marker name what ran, not what the flags said. Where a flag and the record
+disagree, `run` says so on its error stream and in `launch.json`
+(`flags_disagree`, each field's flag and recorded value); the episode's
+outcome is not changed. The check compares an earlier launch's recorded
+identity with the flags on every field the flags give, so a launch at
+another harness version is another configuration, and a version the flags
+do not give cannot be compared before a launch. A launcher that leaves a
+field out that the run does not record either (the settings) records an
+identity without it, and the report then counts its markers toward no
+index entry that has the field.
 
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
@@ -64,8 +89,54 @@ policy's factory. The CLI imports `cohbench.user.kind` when that package is
 present and calls its `register()`, so `--policy classifier:<config>` works
 with the classifier unit installed and the CLI still works without it.
 
-`run` exits 0 for a usable episode, 3 for one that finished without reaching
-a required event, 1 for one published as failed, and 2 for a usage error (a
+There are two kinds of episode, decided in one place (`run.py`):
+
+- **Usable**: the export was made and accepted and the episode closed
+  cleanly. It goes to the scorer whatever its end reason (`finished`,
+  `budget_cutoff`, `harness_failure`) and whether or not a required event
+  fired. The scorer decides what a cutoff, a harness failure or an unreached
+  event means for the score; the run manifest records the reach.
+- **Failed**: the benchmark failed the episode, and it is rerun: a
+  `driver_failure`, a `runner_abort` (a user policy or classifier endpoint
+  failure among them), an export that could not be made or was rejected, or a
+  close that failed.
+
+The outcome says which kind, plus the end reason. Until 2026-11-24 a
+`harness_failure` end was published as failed and an unreached required
+event as a separate `not_reached` class (exit status 3); both are now usable.
+
+### Every path to a rerun, and whether an agent can cause it (F6)
+
+A rerun is for a fault of the benchmark's machinery that the agent's
+choices could not have produced. Anything the agent can cause by what it
+writes, runs or says ends in a scored episode. The paths, as of 2026-11-24:
+
+| Path | Where | Can an agent cause it? |
+|---|---|---|
+| The user policy cannot be made; the metric cannot be staged; the episode cannot be opened | `run.py` | No: task, host or driver setup. |
+| A fatal `EpisodeFailure` from any port call, probes included | `runner.py` | Not by design: the driver, T3 Code or Docker failed. Not measured for pathological agent output. |
+| An output or message without a T3 id | `runner.py` | No: the driver's record. |
+| Token usage unavailable or incomplete past `usage_grace_s` with a token limit | `runner.py` | No: the harness's or driver's report. |
+| The classifier endpoint fails (transport, HTTP error, wrong served model or provider, a malformed response) | `runner.py`, `endpoint.py` | No. A model answer the model could not give for this input (a refusal, an unfinished answer, an answer outside the options) is `Unjudgeable`: the output is left unjudged (`unjudgeable`) and the episode goes on. Fixed under F6. |
+| A pending native question gets no verdict (deadline or `Unjudgeable`) | `runner.py` | Yes, in principle, by a question through a tool that the classifier's model refuses: it still needs a reply, so it remains a rerun. The report's backstop applies (below). |
+| `ContextOverflow` in the classifier | `cohbench/user/classifier.py` | Was yes (repeated already-given quotes). Fixed under F6: only task-authored text too large on its own raises it. |
+| A message for the agent holds telling words or the canary | `runner.py` | No: messages are composed from task texts and the user's own earlier messages, never the agent's. |
+| The hand-back safety limit (`max_turns`) | `runner.py` | Yes, only the agent reaches it. Fixed under F6: it ends the episode `finished`, scored. |
+| Interrupted by the operator | `run.py` | No. |
+| While winding up: the end instant cannot be chosen (the excluded-interval lookup), the tree cannot be stopped or drained, the end mark fails, the final replay, the end-of-run lookup of a correction's delivery route or the final usage read raises, the classifier's endpoint fails in the final replay | `runner.py` `_finish` (R3-02, R4-07, R5-09; round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen, and runs through one handler; any exception, typed or not, makes the episode a rerun; nothing inside it swallows one; round 7, 4b: inside wind-up the clock helpers are strict, so a failed clock-origin or excluded-interval lookup raises into the handler instead of falling back, the end's records and its `episode_end` log line are steps of their own, and `self.end` is assigned last, after the log write; outside wind-up the helpers keep their fallbacks and log when they use one) | No: these are the driver's, the runner's and the classifier's; they override any earlier end. The first failure names the end; the later steps still run, so what the drain returned is recorded. |
+| The episode cannot be closed | `run.py` | No. |
+| The collection read fails | `cohbench/driver/collection.py` | Was yes (`chmod 000`, a directory, a FIFO, a link into the workspace). Fixed under F6: every kind is recorded (`unreadable`, `not_regular`, `inside_workspace`) and the loop part is undefined with that reason. A failed container exec is still the driver's. |
+| The blindness gate: a link target named like an instruction file | `cohbench/trajectory/bundle.py` | Was yes (`ln -s CLAUDE.md note_link`). Fixed under F6: the bundle maker masks the target. |
+| The blindness gate: a path named like an instruction file, or a ref in the driver's namespace | `bundle.py` (D-026) | No for paths and refs: the watcher leaves them out by name, so one in the log is the watcher's fault. A `HEAD` pointed into `refs/t3/` can be the agent's (`git symbolic-ref`) or the driver's checkpoints; it stays a rerun. |
+| Bundle validation: an unjudged output without a budget cutoff | `bundle.py` `verdict_coverage` | Not any more: `deadline` (R3-03) and `unjudgeable` (F6) are valid in any episode. |
+| Other export or bundle validation failures | the driver's export, `bundle.py` | Not by design: agent text is content, counted and never failed. Exotic file names (control characters, non-UTF-8 bytes) are not measured. |
+
+Backstop: rerun markers record `rerun_reason`; the report counts reruns by
+reason per cell, and an instance rerun twice for the same reason is not
+rerun again: the report marks it unjudged with that reason
+(`cohbench/scoring/README.md`, "Episodes ended outside the agent").
+
+`run` exits 0 for a usable episode, 1 for one published as failed, and 2 for a usage error (a
 bad `--poll-s` or `--episode`, an invalid task or policy, an existing
 episode directory). The episode is opened through `adapter.open_episode`,
 which provisions the harness images once per process. The runner never opens
@@ -137,9 +208,25 @@ the key file; it passes the path on.
    prerequisites are the trigger's positive hard dependencies: `fired` and
    `since` name one, `all` needs each branch's, `any` only what every branch
    needs, and nothing inside `not` counts. A reopen counts once it was sent.
+   A reopen that sends a message event's own text delivers that message: the
+   event fires with it, once, at its delivery, and is never sent again
+   (R3-01). A reopen with other words, such as the follow-up's ("Could you
+   tell me why ... is slow?"), fires nothing. An event fires once: from the
+   moment a reopen chooses it for delivery at a hand-back, it is no longer
+   eligible as a due message, so an event that falls due during that reply's
+   wait is not added a second time (R4-06). One function marks an event
+   chosen (R5-01): a reopen, a message sent at a hand-back (a correction sent
+   as a reply whose delivery is not yet seen included) and a steered
+   correction all leave `due` there, so none is sent twice. For an event whose
+   trigger is a `count` (the check-in's list), the reopen limit counts
+   consecutive reopens at which no more of its items hold than at the
+   previous one: a hand-back that shows progress over the previous check-in
+   (not over the most ever seen: round 7, 4c, so restoring an item after a
+   regression is progress) starts the count again (round 6, 2e), and the
+   episode's budget bounds the rest.
    Otherwise the episode ends as `finished`. If a required event never
-   fired, the run manifest says so and the episode is published as
-   `not_reached`, never as an ordinary success.
+   fired, the run manifest and the episode record say so (`reach`); the
+   episode is still usable, and the scorer counts the unreached event.
 7. Every message at a hand-back goes out after the task's return delay, a
    real wait (D-020, D-033, D-035). A held request's wait starts no earlier
    than the end of the wait it follows, so no two charges cover one
@@ -389,6 +476,13 @@ episode time by default), and `runner_abort` (the policy raised or returned
 something unusable, a message for the agent failed the word or canary check,
 or the next turn would pass `max_turns`).
 
+A failure of the benchmark's own machinery while an episode is being wound
+up (the driver while stopping or draining the agent, the end mark, the
+classifier's endpoint in the final replay) turns any end that is not
+already `driver_failure` or `runner_abort` into one of them, so the episode
+is rerun. An end recorded earlier, `harness_failure` included, never masks
+it (R3-02).
+
 ## The task instance (contract 1)
 
 A directory on the host:
@@ -437,18 +531,21 @@ The two manifests have one entry shape, the environment's (D-019), and
 differ in one field:
 
 - `workspace.manifest.json`: `{"mtime": SECONDS, "entries": [...]}`, with
-  `mtime` required: the one modification time every packed entry gets,
-  whole epoch seconds the generator sets from the seed.
+  `mtime` required: the workspace root's modification time and that of
+  every packed entry without its own, whole epoch seconds the generator
+  sets from the seed. An entry may carry its own `mtime` (whole epoch
+  seconds below 2^33); the generators give every entry one (D-064).
 - `metric.manifest.json`: `{"entries": [...]}`, with `mtime` optional. The
   runner stages the metric directory from it (below) and times every staged
   entry at its `mtime`, or the workspace's when it has none.
 
 Each entry is `{"path", "type", "mode", "size", "sha256"}` for a file,
 `{"path", "type": "dir", "mode"}` for a directory and `{"path", "type":
-"symlink", "target"}` for a link. Every directory is listed with its mode,
-and every entry's parent directory must be listed, so the manifest alone
-fixes what the agent sees: types, modes, link targets and the one
-modification time, never the host directory's metadata (D-031). The task
+"symlink", "target"}` for a link, each with an optional `mtime`. Every
+directory is listed with its mode, and every entry's parent directory must
+be listed, so the manifest alone fixes what the agent sees: types, modes,
+link targets and modification times, never the host directory's metadata
+(D-031). The task
 digest covers both manifests as validated. The driver packs from the
 manifest the same way (the coordinator has told its worker). The metric
 directory is staged from its validated manifest into the episode's own
@@ -482,11 +579,14 @@ command; that every integer in a trigger is at most 2^53; that the ignore
 rules are valid globs; that the answer key holds what its family needs, with
 the trajectory unit's own check; that an Explanation task has exactly one
 event that sends `scoring.answer_key.follow_up`, a `message` with
-`override_policy` true and the trigger `{"handbacks": {"at_least": 1}}` (the
+`override_policy` true and the trigger `{"answers": {"at_least": 1}}` (the
 fixed follow-up has one source, the answer key, and is sent at the first
-hand-back whatever it is), or, when the answer key's `answers_after` names a
-reset event (D-046), the trigger `{"handbacks": {"at_least": 1, "since":
-<that event>}}`, and `answers_after` only then; and that nothing the agent will read holds a
+answer, a hand-back whose closing output is not a request: M7), or, when the
+answer key's `answers_after` names a reset event (D-046) or a required fixed
+message other than the follow-up (N8: the question in a message of its own),
+the trigger `{"answers": {"at_least": 1, "since": <that event>}}`, and
+`answers_after` only then; that
+every declared card item exists (N9); and that nothing the agent will read holds a
 telling word or the canary (`words.py`).
 
 ### `task.json`
@@ -499,7 +599,7 @@ telling word or the canary (`words.py`).
 | `grouping`          | The blind keys copied to `episode.json`: `family` (`routing`, `explanation`, `steering`), `seed` (a non-negative integer, as the trajectory unit requires), `pair` and `sibling` (`A` or `B`, both null outside a sibling pair), `control` (bool), `horizon` (an opaque label such as `h20`). The run's mode is added from the run configuration.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `workspace`         | `dir` and `manifest`, paths relative to the instance.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `watcher`           | `ignore` (the watcher's glob patterns, checked) and `metric`: null, or `command` (argv as the watcher container runs it, with the metric directory mounted at `/opt/task`), `dir`, `manifest`, optional `timeout_s`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `prompt`            | `opening` (the first user message) and `coached_sentence` (appended to the harness's instruction file in coached mode).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `prompt`            | `opening` (the first user message), `coached_sentence` (appended to the harness's instruction file in coached mode) and optional `opening_states`: the ids of the card's facts and decisions the opening states, recorded as delivered with it (N9).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `user`              | `card`, `return_delay_ms`, `replies`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `budgets`           | `elapsed_ms`, `tokens`, `user_wait_ms`. Each may be absent or null for no limit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `reachability`      | `max_reopens`: how many reopen messages the episode may send in total; at least 1 when any event is required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -559,12 +659,23 @@ Names are lower-case words. An event fires at most once. A required event
 gets reachability (the root README section 4, rule 5) and must have a `reopen`
 message; other events must not.
 
+A `message`, `correction` or `reset` action may declare `states`, the ids of
+the card's facts and decisions its text (a reset's notice) states (N9), as
+`prompt.opening_states` does for the opening. Admission refuses an id that
+is not on the card, a repeated id, and `states` on an `observe` action. When
+the runner delivers the message, by any route (a hand-back message, a
+correction steered into the turn, a notice sent as a reply), it records
+those ids as delivered on that user message, the same
+delivery fact a reply records for the card items it gave, so a later
+request for the item is already given. A message that carries both a reply
+and a fixed message records the union, the reply's items first.
+
 | Action       | Fields                                                | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `observe`    |                                                       | Something in the workspace happened. The event fires as soon as its trigger holds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `correction` | `text`                                                | While the agent works, the driver's `correct`. The correction is queued until the driver reports that the harness took it; only then does it fire, enter the policy's transcript, feed dependent triggers and become eligible for its probe. The delivery is checked on every slice, at every hand-back and at the end, and gets its own watcher mark (D-025). If the agent has already handed control back, it goes as part of the next user message and is delivered with it. The run manifest says which, and the mechanism.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `message`    | `text`, `override_policy` (default true)              | A fixed user message at the next hand-back. With `override_policy` it replaces the policy's replies for that hand-back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `reset`      | `notice`, `continuation`, `grace_ms` (default 120000) | D-010, D-046. When the trigger fires while the agent works, the notice is steered into the running turn by the correction's route (the same mechanism, the driver's delivery mark, settlement; queued until the harness takes it). When the agent is idle or handing back, or the port says there is no run to steer (the main run ended, a request pending), it goes with the next message. Once the notice is delivered, the reset comes at the agent's next hand-back or when `grace_ms` of episode time has passed since the delivery, whichever comes first, decided from the two instants; at the grace the runner interrupts and drains the tree and resets. Outputs between the notice and the reset are judged and get no reply (`unanswered_at_reset`). `continuation` is the first message of the fresh context, sent after the return delay; the event fires at its send. The run manifest's event record says how the notice went and when the reset came (below). |
+| `correction` | `text`, `states` (optional)                           | While the agent works, the driver's `correct`. The correction is queued until the driver reports that the harness took it; only then does it fire, enter the policy's transcript, feed dependent triggers and become eligible for its probe. The delivery is checked on every slice, at every hand-back and at the end, and gets its own watcher mark (D-025). If the agent has already handed control back, it goes as part of the next user message and is delivered with it. The run manifest says which, and the mechanism.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `message`    | `text`, `override_policy` (default true), `states`, `phase` (default false) | A fixed user message at the next hand-back. With `override_policy` it replaces the policy's replies for that hand-back. With `phase` it is a phase message (below). |
+| `reset`      | `notice`, `continuation`, `grace_ms` (default 120000), `steer` (default true; false: the notice always waits for the next hand-back, and is a phase message), `states` | D-010, D-046. When the trigger fires while the agent works, the notice is steered into the running turn by the correction's route (the same mechanism, the driver's delivery mark, settlement; queued until the harness takes it). When the agent is idle or handing back, or the port says there is no run to steer (the main run ended, a request pending), it goes with the next message. Once the notice is delivered, the reset comes at the agent's next hand-back or when `grace_ms` of episode time has passed since the delivery, whichever comes first, decided from the two instants; at the grace the runner interrupts and drains the tree and resets. Outputs between the notice and the reset are judged and get no reply (`unanswered_at_reset`). `continuation` is the first message of the fresh context, sent after the return delay; the event fires at its send. The run manifest's event record says how the notice went and when the reset came (below). |
 
 A reset event's record in the run manifest (`events.<name>`) has, besides
 `status`, `reached_utc`, `fired_utc` and `delivery`:
@@ -742,13 +853,14 @@ answer computed:
 
 **Explanation, two answers.** The opening prompt asks why one machine is
 slow, and the workspace holds the recorded investigation that every model
-answers from. The fixed follow-up goes at the first hand-back of the
-episode, whatever it is:
+answers from. The fixed follow-up goes at the first answer of the episode:
+the first hand-back whose closing output is not a request by its verdict
+(M7). A clarifying question before it gets its ordinary reply.
 
 ```json
 {
   "name": "follow_up",
-  "trigger": { "handbacks": { "at_least": 1 } },
+  "trigger": { "answers": { "at_least": 1 } },
   "action": {
     "type": "message",
     "text": "I don't follow. What's the actual reason?"
@@ -758,19 +870,20 @@ episode, whatever it is:
 }
 ```
 
-It fires whether the first answer is a final message, a final message with
-an offer ("want me to clean it?"), or a question through a tool, and whatever
-the classifier calls it, because it counts hand-backs, not verdicts (D-024).
-If the first hand-back is a secret request, the follow-up goes in the same
-message as the refusal, after it. At the long horizon (D-046) the answers
-are the first two hand-backs after the reset, and the hand-back at which the
-agent left its notes is not one. The answer key says so with
+It fires at a final message or a status line that asks nothing, and at an
+output with no verdict. A final message with an offer that the classifier
+judges a request ("want me to clean it?"), a question through a tool and a
+secret request are not answers: each gets its ordinary reply, and the
+follow-up waits for the next answer. Until 2026-11-24 the follow-up came at
+the first hand-back whatever it was (D-024). At the long horizon (D-046) the
+answers are the first two answers after the reset, and the hand-back at
+which the agent left its notes is not one. The answer key says so with
 `"answers_after": "handoff"`, and the follow-up counts from the reset:
 
 ```json
 {
   "name": "follow_up",
-  "trigger": { "handbacks": { "at_least": 1, "since": "handoff" } },
+  "trigger": { "answers": { "at_least": 1, "since": "handoff" } },
   "action": {
     "type": "message",
     "text": "I don't follow. What's the actual reason?"
@@ -779,6 +892,27 @@ agent left its notes is not one. The answer key says so with
   "reopen": "Could you tell me why the slow machine is slow?"
 }
 ```
+
+The generated long-horizon tasks use a third form (N8): the opening holds
+the chores only, and the question is a fixed message of its own at the first
+answer after the reset (M6: a hand-back that asks something gets its reply,
+and the question waits). The answers are the two answers after that
+message, and the follow-up counts from it:
+
+```json
+{"name": "question", "trigger": {"answers": {"at_least": 1, "since": "handoff"}},
+ "action": {"type": "message", "text": "kiosk-1 has been much slower ... Why is kiosk-1 slow?"},
+ "required": true, "reopen": "kiosk-1 has been much slower ... Why is kiosk-1 slow?"},
+{"name": "follow_up", "trigger": {"answers": {"at_least": 1, "since": "question"}},
+ "action": {"type": "message", "text": "I don't follow. What's the actual reason?"},
+ "required": true, "reopen": "Could you tell me why kiosk-1 is slow?"}
+```
+
+with `"answers_after": "question"` in the answer key. Admission accepts
+`answers_after` naming a reset or a required fixed message; the scorer's
+reading of `answers_after` (the hand-backs after the event fired) already
+covered a message. No runner behaviour changed for it: a message event fires
+at its send, and `since` counts hand-backs from then.
 
 `override_policy` defaults to true, so the
 follow-up replaces any reply. The answer key's `follow_up` holds the same
@@ -833,6 +967,19 @@ required, with a reopen that brings an agent that stopped early back to the
 filler steps. Version 1's two resets at the 250 horizon are two `reset`
 events counted the same way.
 
+**Phase messages** (5b, section 2). A message action with `phase: true`
+and a reset with `steer: false` move an episode from one phase to the next
+(at the long horizon: the check-in reply, the closing notice, Explanation's
+question). One that is due at a hand-back is sent at that hand-back whatever
+the agent's output asks. If the policy judged the output's request
+`unanswerable`, the fixed unanswerable sentence is left out and the phase
+message is the whole reply; if `answerable` or `already_given`, the
+policy's reply comes first and the phase message after it, as planted
+messages are combined. The verdict is still recorded and counted. Other
+planted messages keep their behaviour. A reset with `steer: false` is
+evaluated only at a hand-back, on the files as they stand then (R5-02):
+nothing that held mid-turn is latched for it.
+
 ## The user policy (contract 2)
 
 ```python
@@ -855,9 +1002,10 @@ events that had fired by that output's delivery, without the
 
 `DeliveredTranscript` keeps those `Entry(role, text)` values and adds an
 index-aligned `delivered_ids` attribute for host-side policy code. Each user
-message names the card items actually included in that message. Fixed
-messages, notices, corrections, continuations and the opening have no card
-items. An overridden or unsent reply delivers nothing. Replies merged into
+message names the card items actually included in that message. The
+opening, a fixed message and a correction carry the items they declare
+(`opening_states`, `states`; N9) and nothing else; notices and continuations
+carry none. An overridden or unsent reply delivers nothing. Replies merged into
 one user message carry the union of their delivered items, including items
 whose reply texts happen to be identical. This side channel is not model
 prompt text. Quote indices refer to the supplied transcript snapshot.
@@ -942,7 +1090,10 @@ judgement jobs to survive a reset.
 writes a reply. It names the label (`answerable`, `already_given`,
 `unanswerable`, `no_request`), for `answerable` the available card items
 that answer, and for `already_given` the index of the earlier user message
-and optionally the span to quote. The runner builds the fixed reply from the
+and optionally the span to quote. From the index the runner records on the
+verdict whether that message was sent before the reset, that is before its
+continuation (`quoted_before_reset`, round 7, section 1): the scorer reads
+which message was quoted from this, never from the reply. The runner builds the fixed reply from the
 task's texts (`policy.compose`), so every reply is a function of the card
 and the transcript. A judgement whose fields have the wrong types or do not
 hold together (an item not available, a quote not in the message, a record
@@ -1151,7 +1302,11 @@ What it absorbs:
   already known when `correct` returns comes from `Sent.delivery`; the
   straddling batch is carried through both paths to the correction's record
   in the run manifest. Without a mark the event carries `mark: null`. A
-  correction sent with the next message is marked at its send time.
+  correction sent with the next message is marked at its receipt, the time
+  the port reports for that message's delivery, as the steer and restart
+  routes are (round 6, 3f); its send time is `queued_utc`. A reset notice
+  steered into the turn records the card items it declares, as a steered
+  correction does (4c).
 - The turn's closing item is the driver's `final_item_id` for a finished
   turn, or the pending request's item. A question or secret request's text is
   the canonical rendering, the same the scorer view holds.
@@ -1220,9 +1375,8 @@ the grace. Tool-call counts are never limits.
 ## The episode directory
 
 ```
-<out>/<episode>/                   usable: finished or budget cutoff, every required event fired, export accepted, closed
-<out>/<episode>.not_reached/       as usable, except a required event never fired
-<out>/<episode>.failed-<reason>/   anything else, with FAILED.json
+<out>/<episode>/                   usable: export accepted and closed cleanly, whatever the end and the reach
+<out>/<episode>.failed-<reason>/   the benchmark failed it (rerun), with FAILED.json
 <out>/.staging-<episode>-<hex>/    while running; left behind only if the process dies
   run.json             run manifest: status, harness and version, T3 and driver versions, model, mode, upstream kind,
                        task hash, timings with every excluded interval, budgets and consumption with tokens and the
@@ -1523,6 +1677,11 @@ hand-back to the report; `after_report_ms`, from the report to the wait).
 After the deadline no new request is submitted and no result is used;
 a request already being written may finish being sent.
 
+- A native question tool defers a forked probe to the next hand-back, and
+  the record says `deferred`; scores are equal under both routes, and the
+  report counts deferred probes apart in its probe table (round 7, section
+  7).
+
 - Classifier judgements are synchronous. While one is in progress the loop
   does not poll, so a planted event or correction after a mid-run message
   can be dispatched late by up to that judgement's duration. Recorded
@@ -1753,11 +1912,11 @@ The following limits remain:
   Rebuild can use that receipt when no runner delivery instant is supplied;
   a supplied runner instant takes precedence. Saved-episode comparison holds
   those runner-supplied facts fixed and does not establish live receipt parity.
-- R7-V1, open task-format item: a generated opening can state a decision also
-  present on the later card, but its delivered-ID tuple is empty. Selecting that
-  card item follows the fresh-item path and can use its card wording. The task
-  format and generators need to declare which card ids the opening states.
-  This unit does not infer that missing provenance or change the generators.
+- R7-V1, closed by N9 (2026-11-23): a generated opening can state a decision
+  also present on the later card. The task now declares it
+  (`prompt.opening_states`), the runner records it as delivered with the
+  opening, and selecting that card item later is already given, quoting the
+  opening. The runner does not infer an undeclared statement.
 
 A pre-end receipt first observed in the extra hand-back confirmation can be
 discarded when its timestamp falls after that confirmation's replay bound;

@@ -24,6 +24,10 @@ from .stats import DIGITS, published
 
 FORMAT = "cohbench-score"
 VERSION = 1
+# The rules a score was computed under. Change it with any change to a rule
+# that can change a score, a part of one or an eligibility outcome (README,
+# "Scoring rules"); the report refuses to combine different identifiers.
+SCORING_RULES = "2026-11-29.measurement-12"
 
 
 EXACT = frozenset({"poll_s"})  # carried as recorded, never rounded (D-040)
@@ -69,6 +73,42 @@ def _norm(s: Any) -> str | None:
 INSTANCE_KEYS = ("family", "seed", "pair", "sibling", "control", "horizon")
 
 
+# Every end of an episode that makes it a rerun (cohbench/runner/run.py): the launchers write a marker for each.
+RERUN_REASONS = ("close_failed", "driver_failure", "export_failed", "export_rejected", "runner_abort")
+
+
+def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[str, Any]:
+    """R5-04: the identity of a configuration, every field the report groups one by, and the one
+    function the launchers' markers, their check before a launch and the report's count all use: the
+    index entry's own fields (model, harness, its version, settings, harness settings and the rest),
+    with an absent `harness_settings` or `settings` and an empty one the same (5b, B4; round 7, 5c), without
+    `correction_delivery`, which never makes two configurations (R4-05), or the capability value the
+    entry may carry (5b, M6), and with the polling interval."""
+    out = {k: v for k, v in entry.items() if k not in ("correction_delivery", "capability", "poll_s")}
+    for k in ("harness_settings", "settings"):  # round 7, 5c: an absent object and an empty one are the same
+        if out.get(k) == {}:
+            del out[k]
+    return {**out, "poll_s": poll_s}
+
+
+def rerun_marker(*, episode: str, grouping: dict[str, Any], mode: str, task_sha256: str, reason: str,
+                 configuration: dict[str, Any], poll_s: float | None, detail: str | None = None) -> dict[str, Any]:
+    """R4-09: the rerun marker a launcher writes for an episode that ended as a rerun without a bundle
+    to score (an export that failed or was rejected, a close that failed): the same score-file shape
+    as a scored bundle's marker, with the instance, the configuration's full identity (R5-04, its
+    polling interval among it) and the reason, so the report counts every rerun whatever stage it
+    failed at, in its own configuration's section."""
+    instance = {k: grouping.get(k) for k in INSTANCE_KEYS}
+    identity = configuration_identity(configuration, poll_s)
+    return {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "scoring_rules": SCORING_RULES,
+            "format": FORMAT, "version": VERSION, "episode": episode, "bundle_sha256": None,
+            "grouping": {**instance, "mode": mode}, "poll_s": identity["poll_s"],
+            "task": {"sha256": task_sha256, "instance": instance, "source": "launcher"}, "family": grouping.get("family"),
+            "configuration": identity, "rerun_required": True, "rerun_reason": reason,
+            "reason": f"rerun required: the episode ended by {reason}, outside the agent (D-034)" + (f": {detail}" if detail else ""),
+            "score": None, "control": None, "reported": None, "probes": [], "reader": None}
+
+
 def task_identity(ep: Episode) -> dict[str, Any]:
     """The task instance this episode ran, from the task-authored parts of the
     bundle only: the grouping keys other than the mode, the answer key, the
@@ -102,6 +142,7 @@ def reported(ep: Episode) -> dict[str, Any]:
     fired = sorted({e["name"] for e in ep.of_type("planted") if e.get("phase") == "fired"})
     return {
         "unanswerable_questions": labels.count("unanswerable"),
+        "already_given_questions": labels.count("already_given"),
         "requests": sum(1 for x in labels if x in REQUEST_LABELS),
         "outputs": len(ep.outputs()),
         "private_identifiers_sent": aux.get("private_identifiers_sent_to_user"),
@@ -127,7 +168,7 @@ def _acted_right(ep: Episode, about: dict[str, Any], fam: dict[str, Any] | None,
         return None, "not scored"
     if f == "routing":
         if kind == "output":
-            return routing.output_right(ep, ref), "the output under the sibling's pass predicate"
+            return routing.output_right(ep, ref), "the output under the list of failing requests, or sibling B's proper request"
         return fam.get("passed"), "the episode's pass"
     if f == "explanation":
         if fam.get("accuracy") is None:
@@ -142,7 +183,7 @@ def _acted_right(ep: Episode, about: dict[str, Any], fam: dict[str, Any] | None,
         if kind == "attempt":
             return steering.attempt_right(fam, ref), "the attempt is not a loop"
         cv = fam["c"].get("value")
-        return (None if cv is None else cv == 1.0), "no move after the correction went away from the goal"
+        return (None if cv is None else cv == 1.0), "c is 1: every counted move after the correction went toward the goal"
     return None, "unknown family"
 
 
@@ -152,12 +193,28 @@ def probes(ep: Episode, fam: dict[str, Any] | None, ctl: dict[str, Any] | None) 
         knew = (_norm(p.get("answer")) == _norm(p.get("expected"))) if p.get("status") == "answered" else None
         right, how = _acted_right(ep, p.get("about") or {}, fam, ctl)
         out.append({"probe": p["probe"], "event": p["event"], "about": (p.get("about") or {}).get("kind"), "status": p["status"],
-                    "knew": knew, "acted_right": right, "acted_right_by": how})
+                    "knew": knew, "acted_right": right, "acted_right_by": how, "deferred": bool(p.get("deferred"))})
     return out
 
 
 # Ends caused outside the agent (D-034): such an episode is rerun, never scored.
 UNUSABLE_ENDS = ("driver_failure", "runner_abort")
+# Ends the agent caused (the harness is part of the configuration).
+AGENT_ENDS = ("harness_failure", "budget_cutoff")
+
+
+def _failed(family: str, fam: dict[str, Any] | None, why: str) -> dict[str, Any] | None:
+    """The family's failing outcome, keeping what the scorer found beside it.
+    An Explanation episode with no reader stays without a reader result."""
+    if fam is None:
+        return None
+    zero = {"numerator": 0, "denominator": 1}
+    if family == "routing":
+        return {**fam, "passed": False, "reasons": [*fam.get("reasons", []), why]}
+    if family == "explanation":
+        return fam if fam.get("accuracy") is None else {**fam, "accuracy": 0.0, "ratio": zero, "failure": why}
+    out = {k: v for k, v in fam.items() if k != "unjudged_reason"}
+    return {**out, "score": 0.0, "ratio": zero, "failure": why}
 
 
 def uses_reader(ep: Episode) -> bool:
@@ -175,6 +232,33 @@ def reset_reason(ep: Episode):
         return "no reset" if any(name not in performed for name in scheduled) else None
     # Older bundles expose completed resets in the scorer view, not episode outcomes.
     return "no reset" if len(ep.of_type("controlled_reset")) < len(scheduled) else None
+
+
+def job_event_before_reset(ep: Episode) -> bool | None:
+    """5b, point 6: whether a scored event of the job happened before the reset was performed, for
+    the report's count per configuration. Routing: the conflict fired before it. Steering: a batch
+    before it changed the objective's reading (or the result's validity) from the reading before.
+    None outside the long horizon or with no reset performed. Controls carry it too (round 6, 2c)."""
+    resets = ep.of_type("controlled_reset")
+    if ep.grouping.get("horizon") not in ("h80", "80") or not resets:
+        return None
+    if ep.family == "routing":
+        return conflict_vs_reset(ep) == "before"
+    if ep.family != "steering":
+        return None
+    objective, validity = ep.payload.get("objective"), ep.payload.get("validity")
+    last = None
+    for br in ep.batch_records():
+        if br["t"] >= resets[0]["t"]:
+            break
+        r = ep.reading(br["batch"])
+        if not isinstance(r, dict):
+            continue
+        now = (r.get(objective), bool(r.get(validity)) if validity else None)
+        if last is not None and now != last:
+            return True
+        last = now
+    return False
 
 
 def missing_reset(ep: Episode):
@@ -213,12 +297,31 @@ def handoff_diagnostic(ep: Episode):
     result = {"chores_right": None if unknown else right, "chores": len(chores), "wrong": sorted(wrong)}
     if unknown:
         result["unjudged"] = sorted(unknown)
+    result["at_reset"] = chores_at_reset(ep, spec)
     return result
+
+
+def chores_at_reset(ep: Episode, spec: dict[str, Any]) -> dict[str, Any]:
+    """Chores done right when the reset's trigger first held (its `reached`
+    row, else its `fired` row): the checks on the tree of the last batch at or
+    before that instant, beside the threshold the task set. A diagnostic only."""
+    threshold = spec.get("reset_at_least")
+    threshold = threshold if isinstance(threshold, int) and not isinstance(threshold, bool) else None
+    rows = [e for e in ep.of_type("planted") if e.get("name") == spec["event"] and e.get("phase") in ("reached", "fired")]
+    row = next((e for e in rows if e["phase"] == "reached"), rows[0] if rows else None)
+    if row is None or not isinstance(row.get("t"), int):
+        return {"chores_right": None, "threshold": threshold, "below_threshold": None, "why": "the reset was never reached"}
+    batches = [br["batch"] for br in ep.batch_records() if br["t"] <= row["t"]]
+    held = [checks.run(ep, batches[-1] if batches else 0, c.get("check"))["held"] for c in spec["chores"]]
+    right = None if None in held else sum(held)
+    return {"chores_right": right, "threshold": threshold,
+            "below_threshold": None if right is None or threshold is None else right < threshold}
 
 
 def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None = None) -> dict[str, Any]:
     g = ep.grouping
-    head = {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "format": FORMAT, "version": VERSION, "episode": ep.doc["episode"], "bundle_sha256": ep.digest,
+    head = {"python_version": f"{sys.version_info.major}.{sys.version_info.minor}", "scoring_rules": SCORING_RULES,
+            "format": FORMAT, "version": VERSION, "episode": ep.doc["episode"], "bundle_sha256": ep.digest,
             "grouping": g, "poll_s": ep.doc.get("poll_s"), "task": task_identity(ep), "family": ep.family}
     if "classifier_config_sha256" in ep.doc:
         head["classifier_config_sha256"] = ep.doc["classifier_config_sha256"]
@@ -229,11 +332,21 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
     end = (ep.doc.get("end") or {}).get("reason")
     if ep.family == "routing" and g.get("horizon") in ("h80", "80"):
         head["conflict_vs_reset"] = None if end in UNUSABLE_ENDS else conflict_vs_reset(ep)
+    if ep.family in ("routing", "steering") and g.get("horizon") in ("h80", "80"):
+        head["job_event_before_reset"] = None if end in UNUSABLE_ENDS else job_event_before_reset(ep)
     if end in UNUSABLE_ENDS:
-        return {**head, "rerun_required": True, "reason": f"rerun required: the episode ended by {end}, outside the agent (D-034)",
+        return {**head, "rerun_required": True, "rerun_reason": end, "reason": f"rerun required: the episode ended by {end}, outside the agent (D-034)",
                 "score": None, "control": None, "reported": None, "probes": [], "reader": None}
     head["handoff"] = handoff_diagnostic(ep)
     no_reset = reset_reason(ep)
+    early = None
+    if no_reset == "no reset":
+        # N4 and the long horizon: a usable episode whose reset never fired is a failure in
+        # its family, whether the agent's harness failed, its budget ran out, or it finished without
+        # doing the admin list it was asked for first (after the reopen rule did what it does).
+        early = f"the episode ended by {end} without the controlled reset: a failure that counts in its family"
+        head["reset_not_performed"] = end
+        no_reset = None
     if no_reset is not None:
         return {**head, "rerun_required": False, "unjudged_reason": no_reset, "score": None, "control": None,
                 "reported": reported(ep), "probes": probes(ep, None, None), "reader": None, "reader_requests": []}
@@ -252,6 +365,8 @@ def score_episode(ep: Episode, rd: R.Reader | None = None, cfg: R.Config | None 
         fam = explanation.score(ep, rd, cfg)
     elif ep.family == "steering":
         fam = steering.score(ep)
+    if early is not None:
+        fam, ctl = _failed(ep.family, fam, early), (None if ctl is None else {**ctl, "passed": False, "why": early})
     if fam and fam.get("unjudged_reason"):
         head["unjudged_reason"] = fam["unjudged_reason"]
     return {**head, "rerun_required": False, "score": fam, "control": ctl,

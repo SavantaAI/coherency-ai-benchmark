@@ -21,10 +21,17 @@ from cohbench.trajectory import format as F
 
 from . import triggers
 from .eventlog import EventLog, utc_iso
+from cohbench.errors import Unjudgeable
+
 from .policy import AGENT, ASKING, AWARENESS, USER, DeliveredTranscript, DeadlineExceeded, EndpointError, Entry, PolicyError, UserPolicy, checked, compose
 from .port import Delivery, EpisodeFailure, EpisodePort, MarkAck, Output, Pending, Sent, Turn, TurnNotRunning
 from .task import Event, Task
 from .words import message_words
+
+# The ends that are the benchmark's own failure (rerun). A failure of the driver, the
+# classifier's endpoint or the end mark while an episode is wound up turns any other end
+# into one of these, whatever was recorded before it (R3-02).
+BENCHMARK_ENDS = ("driver_failure", "runner_abort")
 
 
 @dataclass(frozen=True)
@@ -36,7 +43,7 @@ class RunConfig:
     mode: str  # default, coached
     poll_s: float = 5.0
     stall_s: float = 3600.0  # a turn with no hand-back for this long is a harness failure
-    max_turns: int = 1000  # a safety bound on hand-backs, not a budget: reaching it is a runner abort
+    max_turns: int = 1000  # a safety bound on hand-backs, not a budget: reaching it ends the episode finished (F6)
     awareness_timeout_s: float = 600.0
     usage_grace_s: float = 60.0  # with a token limit: unavailable or incomplete usage for longer is a driver failure
     scorer_id: str | None = None  # test and replay identity; random when omitted
@@ -241,6 +248,7 @@ class Runner:
         self.closing: dict[int, Output | None] = {}
         self.user_wait_ms = 0
         self.reopens = 0
+        self._reopen_held: dict[str, int] = {}  # round 6, 2e; round 7, 4c: items of a count trigger held at the previous reopen
         self.tokens: int | None = None
         self.tokens_complete: bool | None = None
         self.usage_raw: dict[str, Any] = {}
@@ -250,6 +258,7 @@ class Runner:
         self.pending: Pending | None = None
         self.reset_in_progress: str | None = None
         self.end: dict[str, Any] | None = None
+        self._strict_clock = False  # round 7, 4b: inside wind-up the clock helpers raise instead of falling back
         self.probes_not_taken: list[dict[str, Any]] = []
         self.not_reached: list[str] = []
         self.post_run: dict[str, Any] | None = None
@@ -334,7 +343,10 @@ class Runner:
     def _origin(self) -> datetime | None:
         try:
             return _dt(self.ep.origin_utc())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise  # round 7, 4b: inside wind-up a failed lookup is the one handler's
+            self.log.write("error", where="the clock origin", error=repr(exc))
             return None
 
     def elapsed_ms(self) -> int:
@@ -386,10 +398,7 @@ class Runner:
         t = _dt(utc)
         if t is None:
             return utc
-        try:
-            ivs = list(self.ep.excluded())
-        except Exception:  # noqa: BLE001
-            return utc
+        ivs = list(self.ep.excluded())  # round 6, 4b: a failure here is the caller's (at the end, the wind-up's), never swallowed
         for iv in ivs:
             a, b = _dt(iv.start_utc), _dt(iv.end_utc) if iv.end_utc else None
             if a is not None and b is not None and a < t < b:
@@ -515,32 +524,58 @@ class Runner:
         or the runner failed."""
         if self.end is not None:
             return
-        if self._wait_line is not None:  # a wait whose message never went: the raw line says what the exported wait says
-            self._flush_wait(self._last_wait["fields"].get("ended", "reply") if self._last_wait is not None else "budget_cutoff")
+        self._strict_clock = True
+        try:
+            self._wind_up(reason, detail, budget, at, judge)
+        finally:
+            self._strict_clock = False
+
+    def _wind_up(self, reason: str, detail: str | None, budget: str | None, at: datetime | None, judge: bool) -> None:
+        """`_finish`'s body (round 7, 4b): every step runs through the one handler, the clock helpers are
+        strict throughout, and `self.end` is assigned last, after the end's log line."""
         notes: list[str] = []
         if self._noticed_ms is None:
             self._noticed_ms = self.elapsed_ms()
-        # One end instant for the end mark, `episode_end` and the export's `end_utc` (never strictly
-        # inside an excluded interval, where the clock does not advance).
-        end_at = _dt(self._outside_excluded(utc_us(at or self.utcnow())))
-        assert end_at is not None
-        self._end_at = end_at
+        end_at: datetime = at or self.utcnow()  # until the end instant is chosen, inside the wind-up
         stopped_utc: str | None = None
+        read_at: datetime | None = None
         drained: list[Output] = []
-        if self.agent in ("running", "pending"):
+
+        def wind_up(step: str, run: Callable[[], None]) -> None:
+            """R4-07, R5-09: the one wind-up handler. Every step runs through it; any exception, typed
+            or not, is the machinery's (no agent-attributable end is raised here) and makes the episode
+            a rerun. Nothing is swallowed: the step that failed is the end's detail, and the later
+            steps still run, so what the drain returned is recorded for the audit."""
+            nonlocal reason, detail, budget
             try:
-                drained = self._interrupt_and_drain(f"ending: {reason}")
-            except Exception as exc:  # noqa: BLE001
-                notes.append(f"interrupt failed: {exc!r}")
-                self.log.write("error", where="interrupt at the end", error=repr(exc))
-                if isinstance(exc, EpisodeFailure) and reason in ("finished", "budget_cutoff"):
-                    detail, reason, budget = f"{reason} ({detail}), then the tree could not be stopped", "driver_failure", None
-            self.agent, self.pending = "finished", None
-            stopped_utc = utc_us(self.utcnow())
-        self._set_end_bound(end_at)  # nothing is stamped after the end, nothing after it counts (D-037)
-        drained = list(self._drained) + drained  # what an earlier drain collected before it raised
-        self._drained = []
-        try:
+                run()
+            except Exception as exc:  # noqa: BLE001 - the one wind-up handler
+                if isinstance(exc, PolicyError):
+                    step, kind = "the user policy failed on an output inside the episode", "runner_abort"
+                elif step == "the end replay failed":
+                    kind = "driver_failure" if isinstance(exc, EpisodeFailure) else "runner_abort"
+                    if isinstance(exc, EpisodeFailure):
+                        step = "the watcher did not confirm the file log up to the end"
+                else:
+                    kind = "driver_failure"
+                notes.append(f"{step}: {exc!r}")
+                self.log.write("error", where="wind-up", step=step, error=repr(exc), traceback=traceback.format_exc())
+                if reason not in BENCHMARK_ENDS:  # the first failure names the end
+                    detail, reason, budget = f"{reason} ({detail}), then {step}", kind, None
+
+        def stop() -> None:
+            nonlocal drained, stopped_utc
+            if self.agent in ("running", "pending"):
+                try:
+                    drained = self._interrupt_and_drain(f"ending: {reason}")
+                finally:
+                    self.agent, self.pending = "finished", None
+                    stopped_utc = utc_us(self.utcnow())
+
+        def replay() -> None:
+            nonlocal drained
+            drained = list(self._drained) + drained  # what an earlier drain collected before it raised
+            self._drained = []
             # The end mark (the same instant as `episode_end` and the export's `end_utc`) is the
             # final replay's coverage, with the readings when the task has a metric trigger (G5).
             self.end_mark = "end"
@@ -551,37 +586,49 @@ class Runner:
                 # deadline): accepted, outside the episode by decision (D-035), recorded, no retry.
                 self.log.write("end_mark_straddled", straddled=ack.straddled, straddled_last=ack.straddled_last, batch=ack.batch,
                                elapsed_cutoff=budget == "time")
-        except EpisodeFailure as exc:
-            notes.append(f"end mark failed: {exc!r}")
-            self.log.write("error", where="end mark", error=repr(exc))
-            if reason in ("finished", "budget_cutoff"):
-                detail, reason, budget = f"{reason} ({detail}), then the watcher did not confirm the file log up to the end", "driver_failure", None
-        except PolicyError as exc:
-            notes.append(f"user policy at the end: {exc}")
-            if reason in ("finished", "budget_cutoff"):
-                detail, reason, budget = f"{reason} ({detail}), then the user policy failed on an output inside the episode", "runner_abort", None
-        except Exception as exc:  # noqa: BLE001
-            notes.append(f"replay at the end failed: {exc!r}")
-            self.log.write("error", where="replay at the end", error=repr(exc), traceback=traceback.format_exc())
-        hb = self._drained_handback
-        if hb is not None and hb.at and _dt(hb.at) is not None and _dt(hb.at) <= end_at:  # type: ignore[operator]
-            # A hand-back the drain confirmed, before the end: recorded with its closing item and instant.
-            self.ctx.handbacks += 1  # the manifest's count agrees with the hand-back log
-            if hb.state == "finished":
-                self.ctx.turns += 1
-            self.handback_log.append({"utc": utc_us(_dt(hb.at)), "handback": self.ctx.handbacks, "closing": hb.closing,  # type: ignore[arg-type]
-                                      "kind": "finished" if hb.state == "finished" else "pending"})
-            self.log.write("hand_back", handback=self.ctx.handbacks, state=hb.state, closing=hb.closing, drained=True)
-        for message in self.queued:
-            if isinstance(message, _Message):
-                self._settle_message_wait(message, "budget_cutoff")
-        self._refresh_mechanisms()
-        read_at = self.utcnow()
-        try:
+
+        def settle() -> None:
+            hb = self._drained_handback
+            if hb is not None and hb.at and _dt(hb.at) is not None and _dt(hb.at) <= end_at:  # type: ignore[operator]
+                # A hand-back the drain confirmed, before the end: recorded with its closing item and instant.
+                self.ctx.handbacks += 1  # the manifest's count agrees with the hand-back log
+                if hb.state == "finished":
+                    self.ctx.turns += 1
+                self.handback_log.append({"utc": utc_us(_dt(hb.at)), "handback": self.ctx.handbacks, "closing": hb.closing,  # type: ignore[arg-type]
+                                          "kind": "finished" if hb.state == "finished" else "pending"})
+                self.log.write("hand_back", handback=self.ctx.handbacks, state=hb.state, closing=hb.closing, drained=True)
+            for message in self.queued:
+                if isinstance(message, _Message):
+                    self._settle_message_wait(message, "budget_cutoff")
+            self._refresh_mechanisms()
+
+        def usage() -> None:
+            nonlocal read_at
+            read_at = self.utcnow()
             u = self.ep.usage()
             self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
-        except Exception as exc:  # noqa: BLE001
-            self.log.write("error", where="usage at the end", error=repr(exc))
+
+        def choose() -> None:
+            # Round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen. A wait
+            # whose message never went is flushed first: the raw line says what the exported wait says. Then one end
+            # instant for the end mark, `episode_end` and the export's `end_utc` (never strictly inside an excluded
+            # interval, where the clock does not advance).
+            nonlocal end_at
+            if self._wait_line is not None:
+                self._flush_wait(self._last_wait["fields"].get("ended", "reply") if self._last_wait is not None else "budget_cutoff")
+            chosen = _dt(self._outside_excluded(utc_us(end_at)))
+            assert chosen is not None
+            end_at = chosen
+
+        wind_up("the end instant could not be chosen", choose)
+        self._end_at = end_at
+        wind_up("the tree could not be stopped", stop)
+        self._set_end_bound(end_at)  # nothing is stamped after the end, nothing after it counts (D-037)
+        wind_up("the end replay failed", replay)
+        wind_up("the wind-up failed", settle)
+        wind_up("the final usage read failed", usage)
+        if read_at is None:
+            read_at = self.utcnow()
         cap = self.task.budgets["tokens"]
         if reason in ("finished", "budget_cutoff") and cap is not None and self.tokens is not None and self.tokens >= cap:
             # The final usage read is a candidate end like any other (G3): a token cutoff at the
@@ -601,24 +648,33 @@ class Runner:
                 self.ctx.fired.pop(n, None)
             self.log.write("events_after_the_end", names=late)
         end_utc = utc_us(end_at)
-        if budget:
-            self._rev("budget_cutoff", end_utc, budget=budget)
-        for e in self.task.events:
-            if self.ev[e.name].status != "fired":
-                self._rev("planted", end_utc, name=e.name, phase="not_reached")
-        self.not_reached = [e.name for e in self.task.events if e.required and self.ev[e.name].status != "fired"]
-        self._rev("episode_end", end_utc, reason=reason, **({"stopped_utc": stopped_utc} if "stopped_utc" in F.RUNNER_FIELDS["episode_end"] else {}))
-        if notes:
-            detail = "; ".join(([detail] if detail else []) + notes)
-        elapsed = self.task.budgets["elapsed_ms"] if at is not None and budget == "time" else self._clock_ms_at(end_at)
-        self.end = {"reason": reason, "detail": detail, "budget": budget, "utc": end_utc, "elapsed_ms": elapsed, "stopped_utc": stopped_utc,
-                    "noticed_ms": self._noticed_ms}
+        elapsed: int | None = None
+
+        def record() -> None:
+            nonlocal elapsed
+            elapsed = self.task.budgets["elapsed_ms"] if at is not None and budget == "time" else self._clock_ms_at(end_at)
+            if budget:
+                self._rev("budget_cutoff", end_utc, budget=budget)
+            for e in self.task.events:
+                if self.ev[e.name].status != "fired":
+                    self._rev("planted", end_utc, name=e.name, phase="not_reached")
+            self.not_reached = [e.name for e in self.task.events if e.required and self.ev[e.name].status != "fired"]
+            self._rev("episode_end", end_utc, reason=reason, **({"stopped_utc": stopped_utc} if "stopped_utc" in F.RUNNER_FIELDS["episode_end"] else {}))
+
+        def write() -> None:
+            self.log.write("episode_end", reason=reason, detail=detail, budget=budget, elapsed_ms=elapsed, end_utc=end_utc,
+                           stopped_utc=stopped_utc, noticed_ms=self._noticed_ms, end_mark=self.end_mark,
+                           user_wait_ms=self.user_wait_ms, not_reached=self.not_reached, probes_not_taken=self.probes_not_taken)
+
+        wind_up("the end could not be recorded", record)
         self._cap = None
         self.probes_not_taken = [{"event": p.event.name, "about": p.event.probe.about, "question": p.event.probe.question,
                                   "target_fixed": p.target is not None, "missing": p.missing} for p in self.due_probes if p.event.probe]
-        self.log.write("episode_end", reason=reason, detail=detail, budget=budget, elapsed_ms=self.end["elapsed_ms"], end_utc=end_utc,
-                       stopped_utc=stopped_utc, noticed_ms=self.end["noticed_ms"], end_mark=self.end_mark,
-                       user_wait_ms=self.user_wait_ms, not_reached=self.not_reached, probes_not_taken=self.probes_not_taken)
+        wind_up("the end could not be logged", write)
+        if notes:
+            detail = "; ".join(([detail] if detail else []) + notes)
+        self.end = {"reason": reason, "detail": detail, "budget": budget, "utc": end_utc, "elapsed_ms": elapsed, "stopped_utc": stopped_utc,
+                    "noticed_ms": self._noticed_ms}  # the last step of wind-up
 
     def _refresh_mechanisms(self) -> None:
         """m7: a correction's route can be resolved after its delivery was
@@ -627,11 +683,7 @@ class Runner:
             rec = next((r for r in self.corrections + self.notices if r["name"] == name and r["delivery"] == "mid_turn"), None)
             if rec is None or rec.get("mechanism"):
                 continue
-            try:
-                d = self.ep.correction_delivery(sent)
-            except Exception as exc:  # noqa: BLE001
-                self.log.write("error", where="mechanism at the end", name=name, error=repr(exc))
-                continue
+            d = self.ep.correction_delivery(sent)  # R5-09: a failure here is the wind-up's, never swallowed
             if d is not None and d.mechanism:
                 rec["mechanism"] = d.mechanism
                 self.log.write("correction_mechanism", name=name, queued=None, settled=d.mechanism, at="end")
@@ -663,7 +715,8 @@ class Runner:
         self.agent = "running"
         ref = self._msg_ref(sent)
         self._record_send(sent, self.task.opening, "opening_prompt", "start", [{"source": "opening_prompt"}], ref=ref)
-        meta = dict(kind="opening_prompt", ref=ref, shown_as="opening prompt")
+        # N9: the card items the opening states are delivered with it, as a reply's answer ids are.
+        meta = dict(kind="opening_prompt", ref=ref, shown_as="opening prompt", delivered_ids=self.task.opening_states)
         if sent.delivery_pending:
             self.queued.append(_Message(sent, ref, self.task.opening, meta))
         else:
@@ -722,6 +775,8 @@ class Runner:
             origin = _dt(self.ep.origin_utc())
             ivs = sorted(((_dt(i.start_utc), _dt(i.end_utc) if i.end_utc else None) for i in self.ep.excluded() if i.start_utc), key=lambda x: x[0])  # type: ignore[arg-type, return-value]
         except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise
             self.log.write("error", where="the clock origin for the deadline", error=repr(exc))
             return None
         if origin is None:
@@ -743,6 +798,8 @@ class Runner:
         try:
             ivs = sorted(((_dt(i.start_utc), _dt(i.end_utc)) for i in self.ep.excluded() if i.start_utc and i.end_utc), key=lambda x: x[1], reverse=True)  # type: ignore[arg-type, return-value]
         except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise
             self.log.write("error", where="excluded intervals for the deadline", error=repr(exc))
             ivs = []
         for s0, s1 in ivs:
@@ -1264,6 +1321,14 @@ class Runner:
                 raise EndpointError("no verdict for the pending native question before its full limit") from exc
             self._unjudged(o, "deadline")
             return
+        except Unjudgeable as exc:
+            # F6: the classifier's model gave no usable answer for this text; the agent's text can cause
+            # that, so the output is left unjudged and the episode goes on (a pending native question
+            # still needs a reply, so there it remains the benchmark's failure).
+            if pending:
+                raise EndpointError(f"no verdict for the pending native question: {exc}") from exc
+            self._unjudged(o, "unjudgeable")
+            return
         except PolicyError:
             raise
         except Exception as exc:
@@ -1284,7 +1349,13 @@ class Runner:
         j = checked(j)
         reply = compose(j, texts, tr, self.task.replies.unanswerable, self.task.replies.already_given)
         utc = utc_us(t)
-        verdict = self._rev("verdict", utc, {"item": o.item_id}, label=j.label, reply=None, answer_ids=list(j.answer_ids))
+        # Round 7, section 1, line 3: whether the message the classifier quoted (`quote_of`, an index into the
+        # transcript it saw) was sent before the reset, that is before the reset's continuation, for the scorer.
+        quoted = {}
+        if j.label == "already_given" and j.quote_of is not None:
+            lines = [x for x in self.ordered() if x.utc <= snapshot_at]
+            quoted["quoted_before_reset"] = any(x.meta.get("kind") == "reset" for x in lines[j.quote_of + 1:])
+        verdict = self._rev("verdict", utc, {"item": o.item_id}, label=j.label, reply=None, answer_ids=list(j.answer_ids), **quoted)
         self.ctx.verdicts[j.label] += 1
         seen.label, seen.reply, seen.verdict = j.label, reply, verdict
         seen.line.meta["label"] = j.label
@@ -1313,6 +1384,8 @@ class Runner:
             changed = False
             for e in self.task.events:
                 st = self.ev[e.name]
+                if e.action.type == "reset" and not e.action.steer and handback is None:
+                    continue  # R5-02: a check-in reset is judged on the workspace as it stands at a hand-back, nothing latched
                 if st.status != "idle" or not triggers.holds(e.trigger, ctx):
                     continue
                 st.reached_utc = utc_us(as_of) if as_of is not None else self._stamp()  # at its own instant (D-037)
@@ -1385,6 +1458,8 @@ class Runner:
             if before is not None and _dt(self.ev[e.name].reached_utc) >= before:
                 continue
             notice = e.action.type == "reset"
+            if notice and not e.action.steer:
+                continue  # its notice waits for the next hand-back, when the agent is idle (D-064, 4b)
             if notice and (self.reset_in_progress is not None or any(self.ev[x.name].status == "queued" for x in self.task.events if x.action.type == "reset")):
                 continue  # one reset at a time
             text = e.action.notice if notice else e.action.text
@@ -1401,8 +1476,7 @@ class Runner:
                 self.corrections_held = True
                 return
             ref = self._msg_ref(sent)
-            st = self.ev[e.name]
-            st.status, st.delivery = "queued", "mid_turn"
+            self._chosen(e, "mid_turn")
             rec = {"name": e.name, "delivery": "mid_turn", "mechanism": sent.mechanism, "queued_utc": sent.utc, "delivered_utc": None, "mark": None,
                        "mark_settled": None, "mark_quiescent": None}
             (self.notices if notice else self.corrections).append(rec)
@@ -1438,7 +1512,7 @@ class Runner:
             pos = self.ctx.work.as_of(wdt).position()
             self.log.write("delivery_mark_unavailable", name=e.name, utc=when)
         self._rev("correction_delivered", when, ref, mark=d.mark, **_settled_fields(d.settled))
-        self._line(USER, e.action.text, when, kind="correction", ref=ref, shown_as="correction")
+        self._line(USER, e.action.text, when, kind="correction", ref=ref, shown_as="correction", delivered_ids=e.action.states)
         skip = self._straddle(wdt, pos, d if d.mark is not None else None)  # type: ignore[arg-type]
         rec["straddled"] = min((n for _s, n in skip), default=None)
         self.log.write("correction_delivered", name=e.name, utc=when, ref=ref, mark=d.mark, mark_settled=d.settled, mark_quiescent=d.quiescent,
@@ -1458,7 +1532,7 @@ class Runner:
         skip = self._straddle(wdt, pos, d if d.mark is not None else None)  # type: ignore[arg-type]
         run = sorted(n for _s, n in skip)
         rec["straddled"] = run[0] if run else None
-        self._line(USER, e.action.notice, d.utc, kind=NOTICE_KIND, ref=ref, shown_as="reset notice")
+        self._line(USER, e.action.notice, d.utc, kind=NOTICE_KIND, ref=ref, shown_as="reset notice", delivered_ids=e.action.states)  # round 6, 4c
         if "notice_delivered" in F.RUNNER_FIELDS:
             self._rev("notice_delivered", d.utc, ref, **({"mark": d.mark} if "mark" in F.RUNNER_FIELDS["notice_delivered"] else {}))
         st = self.ev[e.name]
@@ -1518,6 +1592,9 @@ class Runner:
         if marked is not None:
             self.waiting_requests.pop(marked, None)
         closing = next((s.output for s in outs if s.output.item_id == turn.closing), None) if turn.closing else None
+        # M7: an answer is a hand-back whose closing output is not a request by its verdict.
+        if closing is not None and next((s.label for s in outs if s.output is closing), None) not in ASKING:
+            self.ctx.answers += 1
         self.closing[h] = closing
         self._final_unconfirmed = False
         self.handback_log.append({"utc": utc_us(self._hb_at), "handback": h,  # at the hand-back's own instant (D-037)
@@ -1546,13 +1623,16 @@ class Runner:
             self._take_probes(h)
         # G4: finish, reopen or continue, decided from the state at the hand-back's instant.
         first = self._due_as_of(hb, self._hb_at)
+        if first.reopen is not None and first.reopen in first.delivered:
+            self._chosen(first.reopen)  # a reopen that sends a message event's own text has chosen that event (R3-01)
         if not first.parts:
             unreached = [e.name for e in self.task.events if e.required and not self._fired_as_of(e, self._hb_at)]
             why = ("no request, and every required event fired" if not unreached
                    else f"no request; required events {unreached} not fired and no reopen applies")
             self._end_earliest(cands + [(self._hb_at, "finished", None)], why)  # the final hand-back's instant, unless a budget ran out first
         if h >= self.cfg.max_turns:
-            self._end("runner_abort", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
+            # F6: only the agent's behaviour reaches this bound, so the episode ends scored, not rerun.
+            self._end("finished", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
         # A wait already covered this hand-back only when every output it answers was
         # answered under an earlier wait; a request that arrived since (a third
         # subagent's, say) gets this hand-back's own wait, and so does a held secret
@@ -1580,12 +1660,16 @@ class Runner:
             self.log.write("policy_overridden", by=[e.name for e in due.delivered if e.action.type == "message" and e.action.override_policy])
         via = "refuse_secret" if secret else "answer" if self.pending is not None else "reply"
         pending = self.pending
-        delivered_ids = tuple(dict.fromkeys(
-            item for seen, _ in due.used if seen.label == "answerable"
-            and not (secret and seen.output.kind == "secret")
-            for item in seen.verdict["fields"]["answer_ids"]
-        ))
+        delivered_ids = tuple(dict.fromkeys([
+            *(item for seen, _ in due.used if seen.label == "answerable"
+              and not (secret and seen.output.kind == "secret")
+              for item in seen.verdict["fields"]["answer_ids"]),
+            # N9: a fixed message or correction carried here delivers the card items it declares.
+            *(item for e in due.delivered for item in e.action.states),
+        ]))
         sent = self._send(text, due.kind, via, due.meta, delivered_ids=delivered_ids)
+        for e in due.delivered:
+            self._chosen(e)
         ref = self._msg_ref(sent, pending)
         queued = next((q for q in self.queued if isinstance(q, _Message) and q.sent is sent), None)
         for s, reply in due.used:
@@ -1596,7 +1680,19 @@ class Runner:
                     queued.replies.append((s.verdict, reply))
         self._delivered_with(due.delivered, sent, ref, h)
         if due.reopen is not None:
-            self.reopens += 1  # counted once it was sent
+            # Round 6, 2e: for an event whose trigger is a count (the check-in's list), the limit counts consecutive
+            # reopens at which no more of its items hold than at the previous one; progress starts the count again.
+            t = due.reopen.trigger
+            if isinstance(t, dict) and set(t) == {"count"}:
+                held = sum(triggers.holds(x, self.ctx) for x in t["count"]["of"])
+                progress = held > self._reopen_held.get(due.reopen.name, 0)
+                self._reopen_held[due.reopen.name] = held  # round 7, 4c: the previous check-in, not the most ever seen
+                if progress:
+                    self.reopens = 0
+            else:
+                progress = False
+            if not progress:
+                self.reopens += 1  # counted once it was sent
             self._rev("reopen", utc_us(_dt(sent.utc)), ref, name=due.reopen.name)  # at its send time (D-037)
             self.log.write("reopen", name=due.reopen.name, used=self.reopens, limit=self.task.max_reopens)
 
@@ -1611,6 +1707,9 @@ class Runner:
         due = [e for e in self.task.events if self.ev[e.name].status == "due" and self._due_by(e, t)
                and (continuation is None or e.name != continuation.name)]
         override = continuation is None and any(e.action.type == "message" and e.action.override_policy for e in due)
+        # 5b, section 2: a phase message (the check-in's reply, Explanation's question) goes at its hand-back whatever
+        # the output asks; an unanswerable request's fixed sentence is then left out, other replies come first.
+        phase = any((e.action.type == "message" and e.action.phase) or (e.action.type == "reset" and not e.action.steer) for e in due)
         d = _Due(override=override)
         if continuation is not None:
             assert continuation.action.continuation is not None
@@ -1621,7 +1720,7 @@ class Runner:
         else:
             if not override:
                 for s in hb.outs:
-                    if s.reply is None or (hb.secret and s.output.kind == "secret"):
+                    if s.reply is None or (hb.secret and s.output.kind == "secret") or (phase and s.label == "unanswerable"):
                         continue
                     d.used.append((s, s.reply))
                     if s.reply not in d.parts:
@@ -1645,6 +1744,10 @@ class Runner:
                 d.parts.append(d.reopen.reopen)
                 d.meta.append({"source": "reopen", "name": d.reopen.name})
                 d.causes.append("reopen")
+                # R3-01: a reopen that sends a message event's own text delivers that message, so the
+                # event fires with it, once, and is never sent again.
+                if d.reopen.action.type == "message" and d.reopen.reopen == d.reopen.action.text and d.reopen not in d.delivered:
+                    d.delivered.append(d.reopen)
             d.replies_to = [s.output for s, _r in d.used if not (hb.secret and s.output.kind == "secret")]
             if not override:
                 d.replies_to += [s.output for s in hb.held_now if s.reply is not None and s.output.kind != "secret"]
@@ -1677,6 +1780,16 @@ class Runner:
             delivered.append(e)
         return delivered
 
+    def _chosen(self, e: Event, delivery: str | None = None) -> None:
+        """R4-06, R5-01: the one place an event leaves `due`. From the moment its message is chosen for
+        sending, by whatever route (a steer, a hand-back's reply, a reopen with its own text), it is
+        `queued` until its delivery fires it, and no route that looks for something to send sees it."""
+        st = self.ev[e.name]
+        if st.status in ("idle", "due"):
+            st.status = "queued"
+        if delivery is not None:
+            st.delivery = delivery
+
     def _delivered_with(self, delivered: list[Event], sent: Sent, ref: dict[str, str], h: int) -> None:
         """The due actions a message carried: each fires with its delivery."""
         queued = next((q for q in self.queued if isinstance(q, _Message) and q.sent is sent), None)
@@ -1694,7 +1807,7 @@ class Runner:
                 rec = {"name": e.name, "delivery": "next_message", "mechanism": submitted.mechanism, "queued_utc": submitted.utc, "delivered_utc": None, "mark": None,
                        "mark_settled": None, "mark_quiescent": None}
                 self.corrections.append(rec)
-                self._deliver_next(e, ref, submitted, rec, h)
+                self._deliver_next(e, ref, sent, rec, h)  # round 6, 3f: at the receipt the port reports, as the steer routes do
             elif e.action.type == "message":
                 self._fire(e, h, ref, at=_dt(sent.utc), elapsed_ms=dispatch)
             else:
@@ -1828,7 +1941,7 @@ class Runner:
         if probes:
             self._take_probes(hb.h)
         if hb.h >= self.cfg.max_turns:
-            self._end("runner_abort", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")
+            self._end("finished", f"the safety limit of {self.cfg.max_turns} hand-backs was reached")  # F6
         first = self._due_as_of(hb, self._hb_at, continuation=e)
 
         def compose(dispatch_at: datetime) -> _Due:
@@ -1961,7 +2074,10 @@ class Runner:
         over the excluded intervals: the one conversion the bundle uses too."""
         try:
             origin = _dt(self.ep.origin_utc())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise  # round 7, 4b
+            self.log.write("error", where="the clock origin for an instant", error=repr(exc))
             origin = None
         if origin is None:
             return self._elapsed_at(t)
@@ -1973,7 +2089,10 @@ class Runner:
         t = start + timedelta(milliseconds=ms)
         try:
             ivs = sorted(((_dt(i.start_utc), _dt(i.end_utc)) for i in self.ep.excluded() if i.start_utc and i.end_utc), key=lambda x: x[0])  # type: ignore[arg-type, return-value]
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise
+            self.log.write("error", where="excluded intervals after an instant", error=repr(exc))
             return t
         for s0, s1 in ivs:
             if s0 is None or s1 is None or s1 <= start or s0 >= t:
@@ -1995,6 +2114,8 @@ class Runner:
                     if hi > lo:
                         us -= (hi - lo) / timedelta(microseconds=1)
         except Exception as exc:  # noqa: BLE001
+            if self._strict_clock:
+                raise  # round 7, 4b
             self.log.write("error", where="excluded intervals for a wait", error=repr(exc))
         return max(0, int(us // 1000))
 

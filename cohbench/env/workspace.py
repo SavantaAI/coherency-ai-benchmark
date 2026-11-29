@@ -69,6 +69,7 @@ class Entry:
     size: int | None = None
     sha256: str | None = None
     target: str | None = None
+    mtime: int | None = None  # this entry's own time; the manifest's when None
 
     def as_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"path": self.path, "type": self.type}
@@ -78,15 +79,17 @@ class Entry:
             d["size"], d["sha256"] = self.size, self.sha256
         if self.type == "symlink":
             d["target"] = self.target
+        if self.mtime is not None:
+            d["mtime"] = self.mtime
         return d
 
 
 @dataclass
 class Manifest:
     entries: dict[str, Entry] = field(default_factory=dict)
-    # D-027: one modification time (epoch seconds) for the whole workspace,
-    # part of the task. Packing gives it to every entry and refuses a
-    # manifest without it.
+    # D-027: the workspace's modification time (epoch seconds), part of the
+    # task. Packing gives it to the root and to every entry without a time of
+    # its own (an entry's `mtime`), and refuses a manifest without it.
     mtime: int | None = None
 
     @staticmethod
@@ -94,7 +97,8 @@ class Manifest:
         """From a JSON file, or `{"mtime": <epoch seconds>, "entries": [...]}`,
         or a list of entries (which has no mtime, so cannot be packed). Each
         entry: `path`, `type` (default file), `mode` (octal string, optional),
-        and `size` and `sha256` for a file or `target` for a symlink."""
+        `size` and `sha256` for a file or `target` for a symlink, and
+        optionally `mtime`, the entry's own time in whole epoch seconds."""
         if isinstance(src, (str, Path)):
             src = json.loads(Path(src).read_text())
         rows = src["entries"] if isinstance(src, dict) else src
@@ -116,7 +120,10 @@ class Manifest:
                 raise WorkspaceError(f"{path}: a symlink needs target")
             if path in m.entries:
                 raise WorkspaceError(f"{path}: listed twice")
-            m.entries[path] = Entry(path, kind, mode, r.get("size"), r.get("sha256"), r.get("target"))
+            t = r.get("mtime")
+            if t is not None and (not isinstance(t, int) or isinstance(t, bool) or t < 0):
+                raise WorkspaceError(f"{path}: mtime must be whole epoch seconds, not {t!r}")
+            m.entries[path] = Entry(path, kind, mode, r.get("size"), r.get("sha256"), r.get("target"), t)
         return m
 
     def as_dict(self) -> dict[str, Any]:
@@ -192,8 +199,8 @@ def reserved(manifest: Manifest, names: tuple[str, ...]) -> list[str]:
 
 def pack(source: Path | bytes, manifest: Manifest, *, uid: int = AGENT_UID, gid: int = AGENT_GID) -> Packed:
     """The tar for the volume: exactly the manifest's entries, owned by the
-    agent's user, each entry's type, mode and link target from the manifest
-    and every entry timed at the manifest's one mtime (D-027, D-031); the
+    agent's user, each entry's type, mode, link target and time from the
+    manifest (its own `mtime`, else the manifest's) (D-027, D-031); the
     host supplies file contents only. Raises WorkspaceError on any
     difference between the source and the manifest, an unlisted directory,
     a missing mode, and a manifest without mtime."""
@@ -259,7 +266,7 @@ def pack(source: Path | bytes, manifest: Manifest, *, uid: int = AGENT_UID, gid:
 
     problems: list[str] = []
     # D-031: what the agent sees comes from the manifest alone: every entry's
-    # type, mode and link target, and the one mtime. The host only supplies
+    # type, mode, link target and time. The host only supplies
     # file contents, which must match the manifest's hashes. Every directory
     # is listed with its mode; a directory the manifest does not list is an
     # error, never an implied 0755.
@@ -299,15 +306,16 @@ def pack(source: Path | bytes, manifest: Manifest, *, uid: int = AGENT_UID, gid:
         raise WorkspaceError("the workspace does not match its manifest: " + "; ".join(sorted(set(problems))[:30]) + (f" (and {len(problems) - 30} more)" if len(problems) > 30 else ""))
 
     buf = io.BytesIO()
-    newest = manifest.mtime
+    own = {rel: e.mtime for rel, e in manifest.entries.items() if e.mtime is not None}
+    newest = max([manifest.mtime, *own.values()])
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as out:
         root = tarfile.TarInfo(".")
-        root.type, root.mode, root.mtime, root.uid, root.gid = tarfile.DIRTYPE, 0o755, newest, uid, gid
+        root.type, root.mode, root.mtime, root.uid, root.gid = tarfile.DIRTYPE, 0o755, manifest.mtime, uid, gid
         out.addfile(root)
         for rel in sorted(found, key=lambda r: (r.count("/"), r)):
             info, data = found[rel]
             info.uid, info.gid, info.uname, info.gname = uid, gid, "", ""
-            info.mtime = newest
+            info.mtime = own.get(rel, manifest.mtime)
             out.addfile(info, io.BytesIO(data) if data is not None else None)
     return Packed(buf.getvalue(), len(found), newest, skipped)
 

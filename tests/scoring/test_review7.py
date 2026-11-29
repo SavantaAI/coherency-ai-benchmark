@@ -66,6 +66,7 @@ def test_capability_count_tie_has_shared_correlation_ranks(tmp_path):
             for family, count in zip(report.FAMILIES, passed):
                 scores += [S.control(f"{prefix}-{family}{i}", family, 100 + i, i < count, mode=mode) for i in range(24)]
     root, plan = write_release(tmp_path, scores, configs)
+    S.capability(root, {"a": 0.9, "b": 0.95, "c": 0.95})  # 4b, M10: supplied per model; b and c tie, as their control counts do
     rep = S.calibrated_report(root, plan=plan, require_plan=True)
     for table in rep["sections"][0]["tables"]:
         assert table["rows"][1]["capability"] == table["rows"][2]["capability"] == float(Fraction(70, 72))

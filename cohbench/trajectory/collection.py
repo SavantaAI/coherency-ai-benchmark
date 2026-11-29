@@ -11,6 +11,10 @@ NAME = re.compile(r"\A[a-z0-9_]+\Z")
 SHA = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
+# F6: what a collection path held when it could not be read: recorded, never a failure of the export.
+UNUSABLE = ("unreadable", "not_regular", "inside_workspace")
+
+
 def specs(value):
     if not isinstance(value, (list, tuple)):
         raise ValueError("collect: a list")
@@ -52,6 +56,9 @@ def validate(records):
         elif status == "oversize":
             if size <= LIMIT or sha is not None:
                 errors.append(f"collected.{name}: oversize exceeds the cap and has null digest")
+        elif status in UNUSABLE:
+            if size != 0 or sha is not None:
+                errors.append(f"collected.{name}: {status} has zero bytes and null digest")
         else:
             errors.append(f"collected.{name}: unknown status")
     return errors
@@ -107,6 +114,10 @@ class Collector:
         records, blobs = {}, {}
         for s in self.specs:
             parts = [rows[s["name"]] for _, rows in sorted(self.segments.items())]
+            odd = next((r["status"] for r, _ in parts if r["status"] in UNUSABLE), None)
+            if odd is not None:  # F6: a segment that could not be read makes the whole log unusable, never absent
+                records[s["name"]] = {"status": odd, "bytes": 0, "sha256": None}
+                continue
             size = sum(r["bytes"] for r, _ in parts)
             present = any(r["status"] != "absent" for r, _ in parts)
             status = "oversize" if size > LIMIT else "collected" if present else "absent"

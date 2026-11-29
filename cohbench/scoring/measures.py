@@ -13,11 +13,30 @@ def identity(instance):
     return json.dumps(instance, sort_keys=True, separators=(",", ":"))
 
 
-def reason(d, control=False):
+RERUN_LIMIT = 2  # F6: an instance rerun this many times for one reason is not rerun again
+
+
+def exhausted(reruns):
+    """The reason an instance is no longer rerun for, from its rerun markers' reasons (R4-09):
+    the alphabetically first reason with `RERUN_LIMIT` or more markers, or None. A launcher asks the
+    same question before it reruns an instance that has no usable episode."""
+    counts = {}
+    for why in reruns:
+        if why is not None:
+            counts[why] = counts.get(why, 0) + 1
+    over = sorted(why for why, n in counts.items() if n >= RERUN_LIMIT)
+    return over[0] if over else None
+
+
+def reason(d, control=False, reruns=()):
     if d is None:
         return "missing"
     if d.get("rerun_required"):
-        return "rerun required"
+        # R4-09: decided by counts per reason, whichever marker happens to come last: with no usable
+        # episode, two markers for any one reason make the instance unjudged for that reason (the
+        # alphabetically first, when several reasons reach the limit).
+        why = exhausted(reruns)
+        return f"rerun twice for {why}: unjudged" if why is not None else "rerun required"
     if d.get("unjudged_reason"):
         return d["unjudged_reason"]
     score = (d.get("control") if control else d.get("score")) or {}
@@ -30,13 +49,12 @@ def reason(d, control=False):
     return "undefined score" if d["family"] == "steering" and not control else "unjudged reply"
 
 
-def collect(eps, planned, *, control=False, pooled=False, no_conflict=False):
-    actual = {}
+def collect(eps, planned, *, control=False, no_conflict=False):
+    actual, reruns = {}, {}
     for d in eps:
-        inst = dict(d["task"]["instance"])
-        if pooled:
-            inst["mode"] = d["grouping"]["mode"]
-        key = identity(inst)
+        key = identity(d["task"]["instance"])
+        if d.get("rerun_required"):
+            reruns.setdefault(key, []).append(d.get("rerun_reason"))
         if key not in actual or actual[key].get("rerun_required"):
             actual[key] = d
     result = {f: {} for f in FAMILIES}
@@ -59,7 +77,7 @@ def collect(eps, planned, *, control=False, pooled=False, no_conflict=False):
         inst = json.loads(key)
         docs = [actual.get(k) for k in keys]
         reasons = [{"instance": json.loads(k), "reason": why, "episodes": [d["episode"]] if d else []}
-                   for k, d in zip(keys, docs) if (why := reason(d, control)) is not None]
+                   for k, d in zip(keys, docs) if (why := reason(d, control, reruns.get(k, ()))) is not None]
         if inst["family"] == "routing" and not control and not no_conflict:
             if {json.loads(k).get("sibling") for k in keys} != {"A", "B"}:
                 reasons.append({"instance": inst, "reason": "missing", "episodes": []})

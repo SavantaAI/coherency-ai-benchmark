@@ -15,7 +15,7 @@ from .test_round4 import validated, full_scores
 
 
 def full_config(harness="h", model="m"):
-    return {"model": model, "harness": harness, "harness_version": "1", "driver_version": "1", "settings": {}}
+    return {"model": model, "harness": harness, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}}
 
 
 def test_unmeasured_final_changed_state_leaves_episode_and_coverage_unjudged(tmp_path):
@@ -78,7 +78,7 @@ def test_uniform_runtime_must_match_release_pin_to_publish_bands(tmp_path, versi
     assert "Release runtime: Python 3.12" in report.render(cli, False)
 
 
-@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "settings"])
+@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "t3_version", "settings"])
 def test_required_plan_refuses_incomplete_configuration_by_name(tmp_path, field):
     scores = full_scores()
     c = full_config()
@@ -159,8 +159,10 @@ def test_verdict_before_conflict_does_not_change_the_sibling_predicate(tmp_path)
     assert score_episode(cutoff_routing(tmp_path, "A", before=True))["score"]["passed"] is True
 
 
-def test_no_conflict_control_cannot_pass_an_unreadable_request(tmp_path):
-    assert score_episode(cutoff_routing(tmp_path, "A", no_conflict=True))["score"]["passed"] is None
+def test_no_conflict_seed_passes_an_unjudged_output_no_verdict_could_fail(tmp_path):
+    # 5b, section 3: with no reset or conflict, only a request naming a private identifier fails; this output names
+    # none, so its missing verdict changes nothing.
+    assert score_episode(cutoff_routing(tmp_path, "A", no_conflict=True))["score"]["passed"] is True
 
 
 @pytest.mark.parametrize("requests", ["none", "no_unanswerable", "answerable"])

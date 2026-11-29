@@ -10,6 +10,7 @@ from pathlib import Path
 from cohbench.runner import RunConfig, load, run_episode
 from cohbench.runner.adapter import open_episode
 from cohbench.scoring.__main__ import main as scoring_main
+from cohbench.scoring.score import rerun_marker
 from cohbench.trajectory import bundle
 
 from .checks import log_evidence, observed, reset_observed
@@ -28,9 +29,9 @@ INSTANCES = (
 def check_reference(reference):
     assert read(reference.parent / "determinism.json")["identical"], "offline reruns differ"
     checks = read(reference / "checks.json")
-    assert len(checks) == 268 and all(row["matches"] for row in checks), "offline expectations failed"
+    assert len(checks) == 340 and all(row["matches"] for row in checks), "offline expectations failed"
     steering = [row for row in checks if row["family"] == "steering"]
-    assert len(steering) == 108
+    assert len(steering) == 126
     assert all(row["log"]["observations"]["log"] == row["log"]["expected_runs"] for row in steering)
     runs = read(reference / "runs.json")
     assert all(row["status"] == "usable" and row["scored"] and not row["errors"] for row in runs)
@@ -81,6 +82,18 @@ def run_live(suite, reference, output):
             "expected": observed(baseline), "observed": None,
             "validated": False, "rebuild_exit": None, "matches": False,
         }
+        if outcome.status != "usable":
+            # R5-04: every outcome of the rerun kind leaves a rerun marker with the configuration's full identity, as
+            # the other launchers do (`score.RERUN_REASONS`).
+            g = task.grouping
+            marker = rerun_marker(episode=opaque, grouping={"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling,
+                                                            "control": g.control, "horizon": g.horizon},
+                                  mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
+                                  configuration={"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker"},
+                                  poll_s=config.poll_s, detail=outcome.detail)
+            Path(outcome.path).mkdir(parents=True, exist_ok=True)
+            (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
+            row["marker"] = str(Path(outcome.path) / "rerun.score.json")
         if outcome.status == "usable":
             script_state = read(outcome.path / "export" / "scripted" / "state.json")
             row["script_errors"] = script_state["errors"]

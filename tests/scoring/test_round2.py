@@ -37,11 +37,17 @@ def test_judged_pairs_control_official_values_and_common_set(tmp_path, pairs):
     assert json.loads(gap["left_out"][0][0])["pair"] == f"p{pairs - 1}"
     text = report.render(rep, False)
     if pairs == 2:
-        assert gap["value"] is None and gap["not_comparable"] == "judged on both sides 1 of 2"
+        # F10: R is not ranked in the Coached cell (judged 1 of 2), so the gap is not formed from it.
+        assert gap["value"] is None and "not ranked in routing" in gap["not_formed"]
         assert "judged 1 of 2 partial" in text
     else:
         assert gap["value"] == 0 and gap["points"] == [1, 1] and gap["show_common_values"]
         assert "common-set values 1.000, 1.000" in text and '"pair":"p19"' in text
+
+
+def passing_controls(prefix, mode="default", horizon="h20"):
+    """One passing control per family, so a cell is eligible and comparisons are formed (N10)."""
+    return [S.control(f"{prefix}-ctl{f[0]}", f, 900, True, mode=mode, horizon=horizon) for f in ("routing", "explanation", "steering")]
 
 
 def test_comparisons_pair_instances_within_a_seed(tmp_path):
@@ -55,6 +61,7 @@ def test_comparisons_pair_instances_within_a_seed(tmp_path):
                 if prefix == "ac" and pair == "q":
                     d["score"].update(passed=None)
                 scores.append(d)
+        scores += passing_controls(prefix, mode)
     rep = build(tmp_path, scores, judged_bar=0.5)
     gap = rep["sections"][0]["coached_gap"][0]["R"]
     assert gap["n"] == 1 and gap["value"] == 0 and gap["points"] == [1, 1]
@@ -82,7 +89,7 @@ def test_all_planned_controls_must_be_judged(tmp_path, cause):
     c = rows(rep)[0][("m1", "pi")]
     assert c["eligibility"]["explanation"]["status"] == "not established"
     assert not c["headline"]["ranked"] and c["capability"] is None and c["capability_status"] == "incomplete"
-    missing = c["pooled_controls"]["explanation"]["unjudged_instances"]
+    missing = c["controls"]["explanation"]["unjudged_instances"]
     assert len(missing) == 1 and missing[0]["reasons"][0]["reason"] == cause
     assert "incomplete" in report.render(rep, False)
 
@@ -107,31 +114,41 @@ def test_sanity_verdict_is_shared_across_polling_sections(tmp_path):
 
 
 def test_same_harness_settings_are_not_a_harness_effect(tmp_path):
-    configs = {"a": {"model": "m", "harness": "pi", "harness_version": "1", "reasoning": "low"},
-               "b": {"model": "m", "harness": "pi", "harness_version": "1", "reasoning": "high"},
-               "c": {"model": "m", "harness": "other", "harness_version": "2", "reasoning": "low"}}
+    # Round 7, 5b: a model option is the model's settings, the row.
+    configs = {"a": {"model": "m", "harness": "pi", "harness_version": "1", "settings": {"reasoning": "low"}},
+               "b": {"model": "m", "harness": "pi", "harness_version": "1", "settings": {"reasoning": "high"}},
+               "c": {"model": "m", "harness": "other", "harness_version": "2", "settings": {"reasoning": "low"}}}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1))]
     rep = build(tmp_path, scores[:2 * len(scores) // 3], configs)
     assert rep["sections"][0]["harness_effect"] == []
-    assert len(rep["sections"][0]["same_harness_different_settings"]) == 1
+    # 5b, B4: an absent harness_settings is an empty one, so `reasoning` is a shared setting: the two pi
+    # configurations are compared in separate groups, each with one harness, and form nothing.
+    assert rep["sections"][0]["same_harness_different_settings"] == []
     assert "no qualifying set" in report.render(rep, False)
     rep = build(tmp_path / "all", scores, configs)
     effect = rep["sections"][0]["harness_effect"]
     assert len(effect) == 1 and len(effect[0]["harnesses"]) == 2
-    assert all("reasoning=low" in x for x in effect[0]["harnesses"])
+    # Round 6, 5a: a column is the harness, its version and its settings; reasoning belongs to the row, which the effect
+    # compares across the two columns.
+    assert not any("reasoning" in x for x in effect[0]["harnesses"])
 
 
 def test_column_keys_keep_json_types_distinct(tmp_path):
-    configs = {"a": {"model": "m", "harness": "pi", "threads": 1},
-               "b": {"model": "m", "harness": "pi", "threads": "1"}}
-    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in configs.items() for q in (p, p + "c")}
+    configs = {"a": {"model": "m", "harness": "pi", "settings": {"threads": 1}},
+               "b": {"model": "m", "harness": "pi", "settings": {"threads": "1"}}}  # round 7, 5b: the model's settings are the row
+    configs = {q: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1"} for p, c in configs.items() for q in (p, p + "c")}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1), mode="coached" if p.endswith("c") else "default")]
     rep = S.calibrated_report(S.write(tmp_path, scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs = rep["sections"][0]["tables"][0]["rows"]
-    assert len({r["column_key"] for r in rs}) == len({r["harness"] for r in rs}) == 2
-    assert all((r["headline"]["band"]["ranks"] == "1" if sys.version_info[:2] == (3, 12) else r["headline"]["band"] is None) for r in rs)
-    assert len(rep["sections"][0]["eligibility"]) == 2
-    assert all(r["harness"] in report.render(rep, False) for r in rs)
+    # Round 6, 5a: `threads` belongs to the row: one column, two rows whose labels keep the JSON types apart.
+    assert len({r["column_key"] for r in rs}) == len({r["harness"] for r in rs}) == 1 and len({r["row"] for r in rs}) == 2
+    # Two rows of one column with equal values share one band.
+    assert all((r["headline"]["band"]["ranks"] == "1-2" if sys.version_info[:2] == (3, 12) else r["headline"]["band"] is None) for r in rs), \
+        [r["headline"]["band"] for r in rs]
+    # Eligibility is per cell (N10): two configurations in two modes.
+    assert len(rep["sections"][0]["eligibility"]) == 4
+    assert len({report.config_key(e["configuration"]) for e in rep["sections"][0]["eligibility"]}) == 2
+    assert all(r["harness"] in report.render(rep, False) and r["row"] in report.render(rep, False) for r in rs)
 
 
 @pytest.mark.parametrize("cards", [["Take larger batch", "Take larger batch"], ["Take larger batch", "Take larger", "batch"]])
@@ -169,7 +186,7 @@ def test_explicit_plan_counts_instances_everyone_omitted(tmp_path):
     index_path = root / "index.json"
     index = json.loads(index_path.read_text())
     for config in index["episodes"].values():
-        config.update(harness_version="1", driver_version="1", settings={})
+        config.update(harness_version="1", driver_version="1", t3_version="1", settings={})
     index_path.write_text(json.dumps(index))
     assert main(["report", str(root), "--plan", str(plan), "--require-plan", "--judged-bar", "0.5", "--resamples", "0", "--out", str(tmp_path / "out")]) == 0
     assert main(["report", str(root), "--require-plan", "--out", str(tmp_path / "out")]) == 2
@@ -230,10 +247,12 @@ def test_report_refuses_reader_disagreements(tmp_path):
 def test_correlation_minimum_and_n_are_printed(tmp_path):
     configs = {"a": {"model": "a", "harness": "pi"}, "b": {"model": "b", "harness": "pi"}}
     scores = [d for p in configs for d in S.config_set(p, r_pass=1, pairs=1, e=[1], s=[1], controls=(1, 1))]
-    rep = build(tmp_path, scores, configs)
+    root = S.write(tmp_path / "results", scores, configs)
+    S.capability(root, {"a": 0.4, "b": 0.6})
+    rep = S.calibrated_report(root, resamples=0)
     rc = next(iter(rep["sections"][0]["tables"][0]["rank_correlation"].values()))
     assert rc["n"] == 2 and rc["spearman"] is None
-    assert "2 configurations with both; it needs three" in report.render(rep, False)
+    assert "fewer than three ranked configurations with a capability composite (2)" in report.render(rep, False)
 
 
 @pytest.mark.parametrize("pairs", [2, 20])
@@ -257,6 +276,7 @@ def test_missed_conflicts_from_validated_bundles_count_as_failed_pairs(tmp_path,
                 b.batch(b.t, b.t, {"out/summary.txt": "kept: small" if seed == pairs - 1 else "kept: big"})
                 b.out("Done.")
                 scores.append(score_episode(load(b.write(tmp_path / eid), validate=True)))
+        scores += passing_controls(prefix, mode)
     rep = build(tmp_path / "results", scores)
     cell = rows(rep, mode="coached")[0][("m1", "pi")]
     gap = rep["sections"][0]["coached_gap"][0]["R"]

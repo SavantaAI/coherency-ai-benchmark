@@ -284,8 +284,9 @@ def test_reopen_until_the_required_event_fires(run_factory) -> None:
 def test_reopen_limit_is_not_an_ordinary_success(run_factory) -> None:
     """S1: when the reopens run out the episode ends finished, recorded as not reached."""
     r = run_factory([Act(final="Done."), Act(final="Done."), Act(final="Done.")], edit=only("conflict")).go()
-    assert r.outcome.status == "not_reached" and r.outcome.end_reason == "finished"
-    assert r.dir.name == "ep-1.not_reached"
+    # M5: the episode is usable and goes to the scorer, which counts the unreached event.
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished"
+    assert r.dir.name == "ep-1"
     assert r.run_json["reachability"] == {"all_required_reached": False, "not_reached": ["conflict"], "reopens_used": 2, "reopens_limit": 2}
     assert r.planted("conflict") == ["not_reached"]
 
@@ -588,7 +589,8 @@ def test_token_limit_tolerates_a_short_gap(run_factory) -> None:
 
 def test_harness_failure_mid_episode(run_factory) -> None:
     r = run_factory([Act(final="Which queue?"), Act(state="failed"), Act(final="No.")], edit=no_events, pol=policy(default="unanswerable")).go()
-    assert r.outcome.failure == "harness_failure" and r.dir.name == "ep-1.failed-harness_failure"
+    # M5: a harness failure is the configuration's, not the benchmark's: the episode goes to the scorer.
+    assert r.outcome.end_reason == "harness_failure" and r.outcome.status == "usable" and r.dir.name == "ep-1"
     assert r.record["awareness"]["asked"] is True
 
 
@@ -627,7 +629,8 @@ def test_turn_cap_is_checked_before_another_turn(run_factory) -> None:
     r = run_factory([Act(final="Which queue?")] * 5, edit=no_events, pol=policy(default="unanswerable"))
     r.cfg = type(r.cfg)(**{**r.cfg.__dict__, "max_turns": 2})
     r.go()
-    assert r.outcome.failure == "runner_abort" and "2 hand-backs" in r.outcome.detail
+    # F6: only the agent's behaviour reaches the cap, so the episode ends finished and is scored.
+    assert r.outcome.status == "usable" and r.outcome.end_reason == "finished" and "2 hand-backs" in r.run_json["end"]["detail"]
     assert [v for v, _ in r.fake.received].count("reply") == 2  # one reply, then the post-run check
 
 
@@ -713,7 +716,8 @@ def test_time_limit_slices_are_not_failures(run_factory) -> None:
 
 def test_stall_is_a_harness_failure(run_factory) -> None:
     r = run_factory([Act(duration_s=100)], edit=no_events, stall_s=20).go()
-    assert r.outcome.failure == "harness_failure" and "no hand-back" in r.outcome.detail
+    assert r.outcome.end_reason == "harness_failure" and r.outcome.status == "usable"
+    assert "no hand-back" in r.run_json["end"]["detail"]
 
 
 def test_coached_mode_passes_the_validated_manifests(run_factory) -> None:
@@ -741,7 +745,7 @@ def test_coached_mode_passes_the_validated_manifests(run_factory) -> None:
 
 def explanation(d):
     d["grouping"].update(family="explanation", pair=None, sibling=None)
-    d["events"] = [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1}},
+    d["events"] = [{"name": "follow_up", "trigger": {"answers": {"at_least": 1}},
                     "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
                     "reopen": "Could you tell me why the slow machine is slow?"}]
     d["user"]["card"]["decisions"][0].pop("available_after")
@@ -751,19 +755,22 @@ def explanation(d):
 
 @pytest.mark.parametrize("first", ["final_with_offer", "status_then_final", "question_tool"])
 def test_explanation_two_answers(run_factory, first: str) -> None:
-    """S2, N2.4: the follow-up comes at the first hand-back, whatever it is, and replaces the reply."""
+    """S2, N2.4, M7: the follow-up comes at the first answer, a hand-back whose closing output is not a
+    request. An offer or a question the classifier judges a request gets its ordinary reply first."""
     acts = {
         "final_with_offer": [Act(final="The disk on m3 is full. Want me to clean it?")],
         "status_then_final": [Act(messages=[(2, "Looking at the logs now.")], final="The disk on m3 is full.")],
         "question_tool": [Act(state="question", ask="The disk on m3 is full. Should I clean it?")],
-    }[first] + [Act(final="m3 is slow because its disk is full."), Act(final="No.")]
+    }[first] + [Act(final="m3 is slow because its disk is full."), Act(final="It is the full disk."), Act(final="No.")]
     pol = policy([{"when": {"regex": "clean"}, "label": "answerable", "answer": ["slot"]}])
     r = run_factory(acts, edit=explanation, pol=pol).go()
     assert r.outcome.status == "usable"
     sent = [x for x in r.log if x["type"] == "send"]
-    assert sent[1]["text"] == "I don't follow. What's the actual reason?" and sent[1]["parts"][0]["source"] == "event"
+    follow = 2 if first != "status_then_final" else 1
+    assert sent[follow]["text"] == "I don't follow. What's the actual reason?" and sent[follow]["parts"][0]["source"] == "event"
+    if follow == 2:
+        assert sent[1]["text"] != "I don't follow. What's the actual reason?"  # the request's ordinary reply
     assert r.planted("follow_up") == ["reached", "fired"]
-    assert all(v["fields"]["reply"] is None for v in r.events("verdict")[:2])
 
 
 def test_actions_at_one_hand_back_go_in_the_documented_order(run_factory) -> None:
@@ -896,7 +903,7 @@ def test_turn_cap_applies_on_the_reset_path(run_factory) -> None:
     r = run_factory([Act(final="Started."), Act(final="Notes left.")], edit=edit)
     r.cfg = type(r.cfg)(**{**r.cfg.__dict__, "max_turns": 2})
     r.go()
-    assert r.outcome.failure == "runner_abort" and [v for v, _ in r.fake.received].count("reset") == 0
+    assert r.outcome.end_reason == "finished" and [v for v, _ in r.fake.received].count("reset") == 0  # F6
 
 
 def test_reopen_counts_only_when_sent(run_factory) -> None:
@@ -2026,7 +2033,7 @@ def test_g2_a_batch_straddling_the_deadline_is_outside_the_trigger_view(run_fact
         d["reachability"]["max_reopens"] = 1
     acts = [Act(duration_s=70, writes=[(59.99, "out/x.txt", "x"), (60.06, "out/x.txt", "xy")]), Act()]
     r = run_factory(acts, edit=edit, poll_s=5, commit_delay_s=0.1).go()
-    assert r.outcome.status == "not_reached" and r.planted("made") == ["not_reached"]
+    assert r.outcome.status == "usable" and r.planted("made") == ["not_reached"]
     assert r.fake.handoff_problems == []
 
 
@@ -2737,7 +2744,7 @@ def _explanation_after_reset(d) -> None:
     explanation(d)
     _reset_mid_turn(d)
     d["events"][0].update(required=True, reopen="Please leave your notes now.")  # as the generators declare it
-    d["events"].append({"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}},
+    d["events"].append({"name": "follow_up", "trigger": {"answers": {"at_least": 1, "since": "handoff"}},
                         "action": {"type": "message", "text": "I don't follow. What's the actual reason?"}, "required": True,
                         "reopen": "Could you tell me why the slow machine is slow?"})
     d["scoring"]["answer_key"]["answers_after"] = "handoff"

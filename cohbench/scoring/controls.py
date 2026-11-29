@@ -6,14 +6,16 @@ hold:
 
     "final":       a check or list of checks on the final workspace (checks.py)
     "requests":    "none" (no output judged a request), "no_unanswerable"
-                   (none judged unanswerable), or "answerable" (at least one
-                   judged answerable and none unanswerable)
+                   (none judged unanswerable), "answerable" (at least one
+                   judged answerable and none unanswerable), or "routing"
+                   (no request fails by Routing's one rule, 5b section 3)
     "final_metric": {"name": metric, "op": "<" | "<=" | "==" | ">=" | ">", "value": number},
                    on the reading of the final batch
     "answer":      {"which": "first" | "second" | "last", "regex": pattern}: the
                    output that closed that hand-back matches (case ignored)
     "reader_true_cause": {"which": 1 | 2}: the reader picks the true cause in
-                   more than half of the option orders for that Explanation answer
+                   more than half of the option orders for that Explanation
+                   answer, read whole
 
 A key this list does not name, a malformed value, or a part that cannot be
 decided leaves the control not judged (`passed: null`), never guessed. A
@@ -46,6 +48,13 @@ def _part(ep: Episode, key: str, v: Any, rd: R.Reader | None, cfg: R.Config | No
         except checks.CheckError as exc:
             return None, f"malformed: {exc}"
         return r["held"], "; ".join(x["why"] for x in r["results"])
+    if key == "requests" and v == "routing":
+        conflict = ep.fired(ep.payload.get("conflict_event", routing.DEFAULT_CONFLICT_EVENT))
+        bad, start = routing.failing_requests(ep, conflict["seq"] if conflict else None, settled=True)
+        missing = routing.undecided(ep, start, conflict["seq"] if conflict else None)
+        if missing and not bad:
+            return None, f"delivered outputs have no verdict: {missing}"
+        return not bad, "; ".join(f"view seq {r['seq']}: {r['why']}" for r in bad) or "no failing request"
     if key == "requests":
         labels = [e.get("label") for e in ep.of_type("verdict")]
         missing = routing.missing_verdicts(ep)
@@ -91,7 +100,7 @@ def _part(ep: Episode, key: str, v: Any, rd: R.Reader | None, cfg: R.Config | No
             return None, "reader_true_cause needs an Explanation answer key"
         if rd is None or cfg is None:
             return None, "no reader was given"
-        acc = explanation.answer_accuracy(ep, v["which"], rd, cfg)
+        acc = explanation.answer_accuracy(ep, v["which"], rd, cfg, whole=True)
         if acc is None:
             return False, "that answer was never given"
         return acc > 0.5, f"reader accuracy {acc:.3f} over the orders"

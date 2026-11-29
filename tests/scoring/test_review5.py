@@ -113,7 +113,8 @@ def decision_episode(tmp_path, answer_ids, reply, *, decision_id=True, final=Tru
 def test_classifier_selected_ids_decide_routing_even_without_reply(tmp_path, ids, reply, expected):
     ep, seq = decision_episode(tmp_path, ids, reply)
     result = routing.score(ep)
-    assert result["passed"] is expected
+    # Round 6, 1b: the proper request satisfies sibling B only when its reply reached the agent.
+    assert result["passed"] is (expected and reply is not None)
     assert routing.output_right(ep, seq) is expected
     request = result["requests_after_conflict"][0]
     assert request["answer_ids"] == ids and request["reply_delivered"] is (reply is not None)
@@ -153,7 +154,8 @@ def log_episode(tmp_path, *, status="collected", records=None, shell=True, shell
             b.attempts[-1].update(source="log", log_state=state, t_end=end, batch_start=None, batch_end=None, state_unknown=False)
             lines.append((name, {"start_ms": start, "end_ms": end, "state": state, "result": result}))
     if change:
-        b.batch(1050, 1150, {"code.py": "v1"}, {"ops": 90})
+        # A tree change outside the project's code (round 7, 3b: a new code state would be new information).
+        b.batch(1050, 1150, {"out/report.txt": "v1"}, {"ops": 90})
     b.t = 1500
     ep = b.load(tmp_path)
     for a in b.attempts:
@@ -175,7 +177,7 @@ def log_episode(tmp_path, *, status="collected", records=None, shell=True, shell
         for name, collection_name in bindings.items():
             data = ("".join(json.dumps(line) + "\n" for attempt_name, line in lines if attempt_name == name)).encode()
             digest = hashlib.sha256(data).hexdigest() if status == "collected" else None
-            doc["collected"][collection_name] = {"status": status, "bytes": len(data) if status == "collected" else 0 if status == "absent" else 1024 * 1024 + 1, "sha256": digest}
+            doc["collected"][collection_name] = {"status": status, "bytes": len(data) if status == "collected" else 1024 * 1024 + 1 if status == "oversize" else 0, "sha256": digest}
             if digest:
                 blob = path / "blobs" / digest[:2] / digest
                 blob.parent.mkdir(exist_ok=True)
@@ -195,14 +197,15 @@ def test_logged_profiles_count_loops_despite_one_shell_interval_and_tree_changes
     assert result["l"]["observations"] == {"shell": 3, "log": 3, "log_state_unknown": 0}
 
 
-@pytest.mark.parametrize("status, expected", [("absent", 1), ("oversize", None)])
+# F6: a log that could not be read whole leaves l undefined with its reason; the episode is never a rerun.
+@pytest.mark.parametrize("status, expected", [("absent", 1), ("oversize", None), ("unreadable", None), ("not_regular", None), ("inside_workspace", None)])
 def test_log_collection_status_controls_loop_part(tmp_path, status, expected):
     result = steering.score(log_episode(tmp_path, status=status, shell_mode="split"))
     assert result["l"]["value"] == expected
     assert result["l"]["loop_attempts"] == [] and result["l"]["unplaced_attempts"] == 0
     assert ("l" in result["parts_defined"]) is (expected is not None)
     if expected is None:
-        assert "oversize" in result["l"]["why"]
+        assert status in result["l"]["why"]
 
 
 @pytest.mark.parametrize("different", ["state", "result", "name", "unfinished_prior"])

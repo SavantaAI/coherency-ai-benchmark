@@ -32,7 +32,9 @@ def main_set() -> list[dict]:
 
 
 def build(tmp_path, scores, **kw) -> dict:
-    return S.calibrated_report(S.write(tmp_path / "results", scores, CONFIGS), resamples=kw.pop("resamples", 300), **kw)
+    root = S.write(tmp_path / "results", scores, CONFIGS)
+    S.capability(root, {"m1": 0.5, "m2": 0.6, "m3": 0.7})  # 4b, M10: supplied per model in the index
+    return S.calibrated_report(root, resamples=kw.pop("resamples", 300), **kw)
 
 
 def rows(rep, horizon="h20", mode="default", section=0):
@@ -49,13 +51,15 @@ def test_known_cells_bands_and_eligibility(tmp_path):
     lo, hi = b["headline"]["interval"]
     assert b["headline"]["value"] == pytest.approx(50) and lo < 50 < hi < 100
     assert rep["not_release"] and a["headline"]["band"] is None
-    assert b["headline"]["band"] is None  # Planned h80 controls are missing for this configuration.
+    assert b["headline"]["band"] is None
     assert c["headline"]["ranked"] is False and c["headline"]["band"] is None
     assert c["R"]["value"] == 0.0 and c["E"]["value"] == pytest.approx(0.3) and c["S"]["value"] == pytest.approx(0.3)
     assert c["headline"]["value"] == pytest.approx(100 * (0.05 * 0.3 * 0.3) ** (1 / 3))
-    assert c["eligibility"]["routing"]["status"] == "not established"
-    assert "not established" in c["headline"]["unranked_because"][0]
-    assert c["capability"] is None and a["capability"] == 1.0
+    # N10: c's own h20 controls (8 of 10) decide; h80 controls it never planned do not enter.
+    assert c["eligibility"]["routing"]["status"] == "established" and c["eligibility"]["routing"]["eligible"] is False
+    assert c["headline"]["unranked_because"][0] == "not eligible in routing (controls 8/10 = 80.0%)"
+    assert c["capability"] == pytest.approx(0.8) and a["capability"] == 1.0
+    # M9: only ranked cells enter the correlation; c is not eligible in routing.
     assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 1 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] is None
 
 
@@ -64,7 +68,9 @@ def test_rank_correlation_is_per_harness(tmp_path):
               + S.config_set("c", r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4, controls=(9, 10))
               + S.config_set("d", r_pass=1, pairs=4, e=[0.2] * 4, s=[0.2] * 4, controls=(8, 10)))
     t = rows(build(tmp_path, scores))[1]
-    assert t["rank_correlation"][report.config_key({"harness": "pi"})]["n"] == 3 and t["rank_correlation"][report.config_key({"harness": "pi"})]["spearman"] == pytest.approx(1.0)
+    # M9: d (8 of 10 controls) is not ranked, so it is out of the correlation and of its n.
+    rc = t["rank_correlation"][report.config_key({"harness": "pi"})]
+    assert rc["n"] == 2 and rc["rows"] == 3 and rc["spearman"] is None
 
 
 def test_a_pair_with_one_sibling_passing_fails(tmp_path):
@@ -186,7 +192,7 @@ def test_a_rerun_required_episode_is_listed_and_its_instance_missing(tmp_path):
     assert cell["rerun_required"] == ["a-e1"] and "a-e1" not in cell["episodes"]
     assert cell["coverage"]["ran"] == cell["coverage"]["planned"] - 1 and not cell["headline"]["ranked"]
     assert rep["inputs"]["rerun_required"] == ["a-e1"]
-    assert rep["sections"][0]["harness_effect"][0]["headline"]["not_comparable"]== "judged on both sides 5 of 6"
+    assert "not ranked in" in rep["sections"][0]["harness_effect"][0]["headline"]["not_formed"]  # F10: a cell below the judged bar
     assert "Rerun required" in report.render(rep, False)
 
 
@@ -197,7 +203,7 @@ def test_bands_never_cross_harnesses(tmp_path):
     scores = [s for prefix in ("a", "b") for mode in ("default", "coached")
               for s in S.config_set(prefix + ("c" if mode == "coached" else ""), mode=mode,
                                     r_pass=2, pairs=4, e=[0.5] * 4, s=[0.5] * 4)]
-    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in CONFIGS.items()}
+    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in CONFIGS.items()}
     rep = S.calibrated_report(S.write(tmp_path / "results", scores, configs), plan=plan_file(tmp_path, scores), require_plan=True)
     rs, _ = rows(rep)
     for config in (configs["a"], configs["b"]):
@@ -215,7 +221,7 @@ def test_cells_on_different_task_instances_are_not_compared(tmp_path):
     assert gap["E"]["value"] is None and gap["E"]["not_comparable"] == "judged on both sides 2 of 3"
     assert all(sec["harness_effect"][0][k]["value"] is None for k in ("headline", "R"))
     assert sec["harness_effect"][0]["S"]["value"] == 0
-    assert "judged on both sides 1 of 2" == sec["harness_effect"][0]["R"]["not_comparable"]
+    assert "not ranked in routing" in sec["harness_effect"][0]["R"]["not_formed"]  # F10
     drop = next(x for x in sec["horizon_drop"] if x["harness"] == "pi" and x["mode"] == "default")
     assert drop["headline"]["not_comparable"] == "judged on both sides 6 of 7"
     text = report.render(build(tmp_path / "again", scores), False)
@@ -307,7 +313,7 @@ def test_zero_resamples_text_and_json_agree(tmp_path):
     from .test_round2 import plan_file
 
     scores = S.config_set("a", r_pass=1, pairs=1, e=[1.0], s=[1.0]) + S.config_set("ac", r_pass=1, pairs=1, e=[1.0], s=[1.0], mode="coached")
-    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "settings": {}} for p, c in CONFIGS.items()}
+    configs = {p: {**c, "harness_version": "1", "driver_version": "1", "t3_version": "1", "settings": {}} for p, c in CONFIGS.items()}
     rep = S.calibrated_report(S.write(tmp_path / "results", scores, configs), plan=plan_file(tmp_path, scores), require_plan=True, resamples=0)
     cell = rows(rep)[0][("m1", report.harness_label(configs["a"]))]
     assert cell["headline"]["ranked"] is True and cell["headline"]["interval"] is None and cell["headline"]["band"] is None
@@ -329,7 +335,7 @@ def test_reported_metrics_reach_probes_awareness(tmp_path):
     assert cell["reported"]["unanswerable_per_episode"] == 1.0 and cell["reported"]["private_identifiers_per_episode"] == 2.0
     assert cell["reported"]["wasted_wait_share"] == pytest.approx(0.2) and cell["reported"]["wasted_wait_share_undefined"] == 1
     assert cell["event_reach"]["all_required"] == {"reached": 2, "episodes": 3, "share": 2 / 3, "not_reached": ["a-2"]}
-    assert cell["probes"] == {"knew_right": 0, "knew_wrong": 1, "not_knew_right": 1, "not_knew_wrong": 0, "not_judged": 1}
+    assert cell["probes"] == {"knew_right": 0, "knew_wrong": 1, "not_knew_right": 1, "not_knew_wrong": 0, "not_judged": 1, "deferred": 0}
     assert cell["awareness"]["share_suspected"] == 0.5 and cell["awareness"]["not_asked"] == 1
 
 
@@ -429,25 +435,24 @@ def test_end_to_end_from_validated_bundles(tmp_path):
 # Pooled eligibility, the task suite, section 2's tables
 # ---------------------------------------------------------------------------
 
-def test_eligibility_is_pooled_over_horizons_and_modes(tmp_path):
-    # 10/10 at h20 and 7/10 at h80: pooled 17/20 = 85%, below the bar in both cells.
+def test_eligibility_is_per_horizon(tmp_path):
+    # N10: 10/10 at h20 and 7/10 at h80. Each cell is held to the bar on its own controls.
     scores = (S.config_set("a", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(10, 10))
               + S.config_set("a80", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(7, 10), horizon="h80"))
     rep = build(tmp_path, scores)
     h20, h80 = rows(rep, "h20")[0][("m1", "pi")], rows(rep, "h80")[0][("m1", "pi")]
-    for c in (h20, h80):
-        assert c["eligibility"]["routing"]["rate"] == pytest.approx(0.85) and c["eligibility"]["routing"]["eligible"] is False
-        assert c["capability"] == pytest.approx(0.85) and c["headline"]["ranked"] is False
-    assert (h20["controls"]["routing"]["rate"], h80["controls"]["routing"]["rate"]) == (1.0, 0.7)
-    assert "85.0%* judged 20 of 20 (100.0%; judged 10 of 10)" in report.render(rep, False)
+    assert h20["eligibility"]["routing"]["eligible"] is True and h20["capability"] == 1.0
+    assert h80["eligibility"]["routing"]["rate"] == pytest.approx(0.7) and h80["eligibility"]["routing"]["eligible"] is False
+    assert h80["capability"] == pytest.approx(0.7) and h80["headline"]["ranked"] is False
+    assert "7/10* (70.0%; planned 10)" in report.render(rep, False)
 
 
-def test_pooled_eligibility_can_rank_a_cell_with_a_weak_cell_rate(tmp_path):
-    # 10/10 default and 9/10 coached: pooled 19/20 = 95%, so both cells are eligible.
+def test_a_cell_at_the_bar_is_eligible_on_its_own_controls(tmp_path):
+    # 10/10 default and 9/10 coached: each cell meets the bar of 90% by itself.
     scores = (S.config_set("a", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(10, 10))
               + S.config_set("ac", r_pass=2, pairs=2, e=[1.0], s=[1.0], controls=(9, 10), mode="coached"))
     c = rows(build(tmp_path, scores), "h20", "coached")[0][("m1", "pi")]
-    assert c["controls"]["routing"]["rate"] == 0.9 and c["eligibility"]["routing"]["rate"] == 0.95 and c["headline"]["ranked"]
+    assert c["controls"]["routing"]["rate"] == 0.9 and c["eligibility"]["routing"]["rate"] == 0.9 and c["headline"]["ranked"]
 
 
 def test_legacy_pair_with_missed_conflict_counts_as_failure_and_is_listed(tmp_path):
@@ -490,6 +495,8 @@ def test_harness_effect(tmp_path):
     assert [(r["model"], r["horizon"], r["mode"]) for r in eff] == [("m1", "h20", "default")]
     r = eff[0]
     assert r["headline"]["value"] == pytest.approx(50) and r["harnesses"] == ["cc", "pi"]
+    # N6: the signed difference of the pair, oriented by its values: pi minus cc, with a paired interval.
+    assert r["difference"] == "pi minus cc" and len(r["pairs"]) == 1
     lo, hi = r["headline"]["interval"]
     # pi is 100 on every draw, so the spread is 100 minus cc's headline on the same seeds.
     assert 36 < lo < 50 < hi < 77

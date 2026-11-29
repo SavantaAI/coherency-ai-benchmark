@@ -12,8 +12,10 @@ from .test_round4 import validated
 
 def rename_span_episode(path, destination, *, directory=False, entry_only=False, reverse=False):
     source = "admin/scratch" if reverse else "scratch"
-    patterns = ["admin/**"] + (["holding" if reverse else "scratch"] if entry_only else [])
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": patterns},
+    # 5b, M4: everything outside the measured paths is ignored: admin/**, and with `entry_only` the moved entry's own name.
+    ignored = ["holding" if reverse else "scratch"] if entry_only else []
+    patterns = ["ticketsync/**", "scratch/**", "holding/**"] + [x for x in ("scratch", "holding") if x not in ignored]
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "measured_paths": patterns},
                baseline={"ticketsync/steps/reader.py": "original"}, baseline_metric={"ops": 100, "correct": 1})
     b.user("Improve the sync.", kind="opening_prompt")
     files = {source: "" if directory else "notes"}
@@ -41,35 +43,23 @@ def rename_span_episode(path, destination, *, directory=False, entry_only=False,
 
 
 @pytest.mark.parametrize("directory", [False, True])
-def test_cross_boundary_rename_is_one_measured_write(tmp_path, directory):
-    results = [steering.score(rename_span_episode(tmp_path / str(i), destination, directory=directory))
-               for i, destination in enumerate(("holding/scratch", "admin/scratch", None))]
-    ordinary, crossing, independent = results
-    assert ordinary["score"] == crossing["score"] == 1
-    assert all(ordinary[k] == crossing[k] for k in ("ratio", "states", "moves", "g", "c", "l"))
-    assert not ordinary.get("ambiguous_boundaries") and not crossing.get("ambiguous_boundaries")
-    assert independent["ambiguous_boundaries"] == [[2, 3]]
-    assert independent["score"] is None
-    assert independent["g"]["excluded_by_reason"]["ambiguous_span"] == 2
+@pytest.mark.parametrize("destination, reverse", [("holding/scratch", False), ("admin/scratch", False), (None, False), ("admin/other", True)])
+def test_a_rename_across_the_ignored_paths_is_an_ordinary_change(tmp_path, directory, destination, reverse):
+    # M2: ignored paths only decide whether a whole batch is dropped; a kept batch keeps every change and its span.
+    result = steering.score(rename_span_episode(tmp_path, destination, directory=directory, reverse=reverse))
+    assert result["score"] == 1 and "ambiguous_boundaries" not in result
+    # Reversed, the first batch only writes under admin/ with an unchanged reading, so it is dropped.
+    assert [m["side"] for m in result["moves"]] == (["toward"] if reverse else ["level", "toward"])
+    assert result["ignored_batches"] == ([1] if reverse else [])
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_measured_directory_child_makes_the_whole_move_measured(tmp_path, reverse):
+def test_a_moved_directory_is_in_the_real_tree(tmp_path, reverse):
     destination = "holding" if reverse else "admin/scratch"
     ep = rename_span_episode(tmp_path, destination, directory=True, entry_only=True, reverse=reverse)
-    projected, _, mixed = steering.measured_episode(ep)
-    assert 3 not in mixed
-    assert ("holding/notes.txt" in projected.tree(3)) is reverse
+    projected, _, _ = steering.measured_episode(ep)
+    assert f"{destination}/notes.txt" in projected.tree(3)
     assert steering.score(ep)["score"] == 1
-
-
-@pytest.mark.parametrize("directory", [False, True])
-def test_wholly_ignored_move_still_makes_a_batch_mixed(tmp_path, directory):
-    ep = rename_span_episode(tmp_path, "admin/other", directory=directory, reverse=True)
-    result = steering.score(ep)
-    assert result["ambiguous_boundaries"] == [[2, 3]]
-    assert result["score"] is None
-    assert result["g"]["excluded_by_reason"]["ambiguous_span"] == 2
 
 
 RUNTIME_TESTS = [

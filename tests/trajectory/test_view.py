@@ -687,9 +687,10 @@ def test_handbacks_come_from_the_runner_when_it_records_them():
     other = scorer_view(_handback_episode([(4.05, "stu"), (9.05, "final2")]).trajectory)
     assert validate_view(other).ok, validate_view(other).errors
     assert other.events[episode.explanation_answers(other)[0]]["text"] == "Status: digging."
-    # A silent hand-back is null.
+    # M7: a silent hand-back is no answer; the first answer is the next hand-back's output.
     silent = scorer_view(_handback_episode([(4.05, None), (9.05, "final2")]).trajectory)
-    assert episode.explanation_answers(silent)[0] is None
+    hb_silent = [e for e in silent.events if e["type"] == "handback"]
+    assert episode.explanation_answers(silent) == [hb_silent[1]["target"]]
 
 
 def test_a_childs_blocking_question_can_be_a_handback():
@@ -718,8 +719,10 @@ def test_a_childs_blocking_question_can_be_a_handback():
     assert validate(res.trajectory).ok, validate(res.trajectory).errors
     v = scorer_view(res.trajectory)
     assert validate_view(v).ok, validate_view(v).errors
-    answers = episode.explanation_answers(v)
-    assert len(answers) == 2 and v.events[answers[0]]["text"].startswith("Which disk?")
+    targets = [h["target"] for h in episode.handbacks(v)]
+    assert len(targets) == 2 and v.events[targets[0]]["text"].startswith("Which disk?")
+    # M7: the child's question is a request, so the answers are the final message alone.
+    assert episode.explanation_answers(v) == targets[1:]
     # Without the runner's events, only finished main-agent turns count: the child's question is not one.
     assert len(episode.handbacks(scorer_view(run([Segment(t3.from_export(mini.export([(th, [r], [mini.user(r, 0, "Why?"), deleg, sub, final]), (c, [cr], child)])), th["id"])],
                                                     hints=Hints(answers={"req-c": "sda"})).trajectory))) == 1
@@ -769,7 +772,8 @@ def test_a_handback_after_the_main_run_ended_names_the_childs_output(child_kind)
     main_end = next(e for e in v.events if e["type"] == "turn_end")
     assert hb["target"] != main_end["closed_by"]  # the main run's own ending said something else
     assert v.events[hb["target"]]["text"].startswith("Which disk?" if child_kind == "question" else "Found it")
-    assert episode.explanation_answers(v)[0] == hb["target"]
+    assert [h["target"] for h in episode.handbacks(v)] == [hb["target"]]
+    assert episode.explanation_answers(v) == []  # M7: its output is judged a request, so it is no answer
 
 
 def test_a_finished_turn_whose_only_output_went_through_the_message_tool():

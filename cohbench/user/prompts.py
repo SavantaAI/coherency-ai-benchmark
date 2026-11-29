@@ -29,7 +29,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-VERSION = "p9"
+VERSION = "p10"
 TEMPLATE = "chat-messages-json-choice-json-data"
 
 SYSTEM = """\
@@ -159,6 +159,11 @@ def entry(n: int, role: str, text: str) -> str:
 
 def dropped(n: int) -> str:
     return data({"n": n, "from": "agent", "left_out": True})
+
+
+def dropped_run(first: int, last: int, count: int) -> str:
+    """R4-10: one placeholder for a run of messages left out together, saying how many."""
+    return data({"n": first, "through": last, "left_out": count})
 
 
 def message(text: str, cut: tuple[str, str] | None = None) -> str:

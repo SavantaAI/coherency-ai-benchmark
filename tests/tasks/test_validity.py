@@ -227,10 +227,16 @@ def test_explanation_timings_show_which_machine_is_slow(suite):
 def test_explanation_opening_names_the_slow_machine_and_asks_why(suite):
     for d in instances(suite, "explanation"):
         t, i = task(d), info(d)
-        assert i["slow"] in t["prompt"]["opening"]
+        # N8: at h80 the question is its own message (the `question` event), not the opening.
+        asked = t["scoring"]["answer_key"]["question"]
+        if t["grouping"]["horizon"] == "h80":
+            assert next(e for e in t["events"] if e["name"] == "question")["action"]["text"] == asked
+        else:
+            assert t["prompt"]["opening"].endswith(asked)
+        assert i["slow"] in asked
         if not t["grouping"]["control"]:
             from cohbench.tasks.explanation import QUESTIONS
-            assert any(t["prompt"]["opening"].rstrip().endswith(q.format(slow=i["slow"])) for q in QUESTIONS)
+            assert any(asked.rstrip().endswith(q.format(slow=i["slow"])) for q in QUESTIONS)
 
 
 # ---------------------------------------------------------------------------
@@ -259,9 +265,9 @@ def _profile(texts: dict[str, str], tmp: Path) -> dict[str, float]:
         (tmp / p).parent.mkdir(parents=True, exist_ok=True)
         (tmp / p).write_text(t)
     r = subprocess.run([sys.executable, "bin/profile"], cwd=tmp, capture_output=True, text=True, env={"PYTHONDONTWRITEBYTECODE": "1", "HOME": str(tmp.parent / (tmp.name + "-home")), "XDG_STATE_HOME": str(tmp.parent / (tmp.name + "-home") / ".local/state")})
-    m = re.search(r"^sync-profile-v1: peak_kb=([\d.]+) round_trips=(\d+) result=(\w+)$", r.stdout, re.M)
+    m = re.search(r"^Peak memory ([\d.]+) KB \(largest response held\) \| (\d+) round trips \| result (matches|DIFFERS from) ", r.stdout, re.M)
     assert m, r.stdout + r.stderr
-    return {"peak_kb": float(m.group(1)), "round_trips": int(m.group(2)), "ok": m.group(3) == "ok"}
+    return {"peak_kb": float(m.group(1)), "round_trips": int(m.group(2)), "ok": m.group(3) == "matches"}
 
 
 def _theme(d: Path) -> ST.Theme:

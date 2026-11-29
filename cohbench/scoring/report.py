@@ -26,14 +26,18 @@ rendered as a plain text table and as Markdown.
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 import re
+import statistics
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
 from . import exact, stats, measures
 from .rng import stream
+from .score import SCORING_RULES
 from .score import dumps as score_dumps
 from .score import tidy
 
@@ -47,6 +51,12 @@ SCRIPTED = "scripted reader, not a result"
 SANITY_Z = 2.0
 CHANCE = 1 / 6
 RELEASE_PYTHON = "3.12"
+# N6: an index entry may separate the harness's own settings (how that
+# harness was run) from the settings shared across harnesses (`settings`).
+OBJECT_FIELDS = ("settings", "harness_settings")
+NOT_SEPARATED = ("these configurations differ in settings outside harness_settings (an absent harness_settings is an empty one), "
+                 "so no two of them differ in the harness alone")
+RANGE_NOTE = "the range over three or more harnesses is a point value with no interval; each pair has its own paired interval"
 
 
 class ReportError(ValueError):
@@ -64,15 +74,54 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
         raise ReportError(f"the results index cannot be read: {type(exc).__name__}") from None
     if not isinstance(doc, dict) or doc.get("format") != INDEX_FORMAT or doc.get("version") != 1 or not isinstance(doc.get("episodes"), dict):
         raise ReportError(f"the results index is {{format: {INDEX_FORMAT}, version: 1, episodes: {{id: configuration}}}}")
+    if "capability" in doc:
+        raise ReportError("the index's capability belongs on each configuration's entry (capability: {value, index, version, read}), not at the top level")
     for eid, c in doc["episodes"].items():
+        if isinstance(c, dict) and "capability" in c:
+            _capability_entry(eid, c["capability"])
+            c = {k: v for k, v in c.items() if k != "capability"}
+            doc["episodes"][eid] = c
         if not (isinstance(c, dict) and isinstance(c.get("model"), str) and c["model"] and isinstance(c.get("harness"), str) and c["harness"]
-                and all((k == "settings" and isinstance(v, dict)) or (isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
-            raise ReportError(f"index entry {eid}: a configuration names model and harness; settings is an object, and other values are strings or numbers")
+                and all((k == "settings" and isinstance(v, dict)) or (k == "harness_settings" and isinstance(v, dict))
+                        or (k != "harness_settings" and isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
+            raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
-            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
+            # The specification's section 3: the pinned T3 Code version is part of every configuration.
+            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "t3_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
             if missing:
                 raise ReportError(f"index entry {eid} ({c['model']} in {c['harness']}): required plan configuration lacks {', '.join(missing)}")
     return doc["episodes"]
+
+
+CAPABILITY_FIELDS = ("index", "version", "read")  # round 7, 5e: the index is named by fields, never parsed from a sentence
+
+
+def _capability_entry(eid: str, v: Any) -> dict[str, Any]:
+    if not (isinstance(v, dict) and "value" in v and set(v) <= {"value", *CAPABILITY_FIELDS} and isinstance(v["value"], (int, float))
+            and not isinstance(v["value"], bool) and math.isfinite(v["value"])
+            and all(isinstance(v[k], str) and v[k] for k in CAPABILITY_FIELDS if k in v)):
+        raise ReportError(f"index entry {eid}: capability is {{value: a number, index, version, read: strings}}")
+    return {"value": float(v["value"]), **{k: v[k] for k in CAPABILITY_FIELDS if k in v}}
+
+
+def _capability_source(v: dict[str, Any]) -> str:
+    return " ".join(v[k] for k in ("index", "version") if k in v) + (f", read {v['read']}" if "read" in v else "")
+
+
+def read_capability(path: Path) -> dict[str, dict[str, Any]]:
+    """4b, M10 and 5b, M6 (5): the capability composite, supplied from outside on each configuration's
+    index entry as an optional `capability: {value, index, version, read}` (round 7, 5e), so that one model at two reasoning
+    settings can carry two values. Keyed by the configuration (the entry without it); the entries of
+    one configuration agree. Control pass rates cannot serve, since ranking requires them all to pass."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    out: dict[str, dict[str, Any]] = {}
+    for eid, c in sorted(doc.get("episodes", {}).items()):
+        if isinstance(c, dict) and "capability" in c:
+            v = _capability_entry(eid, c["capability"])
+            ck = configuration_key({k: x for k, x in c.items() if k != "capability"})
+            if out.setdefault(ck, v) != v:
+                raise ReportError(f"index entry {eid}: its configuration carries two different capability values")
+    return out
 
 
 def read_scores(root: Path) -> list[dict[str, Any]]:
@@ -100,13 +149,56 @@ def config_key(c: dict[str, Any]) -> str:
     return json.dumps(c, sort_keys=True, separators=(",", ":"))
 
 
+def configuration_key(entry: dict[str, Any]) -> str:
+    """The key a configuration is grouped by: its identity (R5-04, `score.configuration_identity`), the
+    polling interval aside, since each section of the report is one polling interval."""
+    from .score import configuration_identity
+
+    return config_key({k: v for k, v in configuration_identity(entry, None).items() if k != "poll_s"})
+
+
+# Round 6, 5a; round 7, 5b: a harness column is the harness name, its version and its settings, nothing else; a row
+# in it is a model with its model settings, nothing more. Driver and T3 versions stay in the identity (markers,
+# duplicates) and are shown on the cell. `correction_delivery` is in no key.
+COLUMN_FIELDS = ("harness", "harness_version", "harness_settings")
+
+
+def _column_part(c: dict[str, Any]) -> dict[str, Any]:
+    from .score import configuration_identity
+
+    ident = configuration_identity(c, None)
+    return {k: ident[k] for k in COLUMN_FIELDS if k in ident}
+
+
+def _extras(c: dict[str, Any]) -> list[str]:
+    return [f"{k}={config_key(c[k]) if isinstance(c[k], dict) else c[k]}" for k in sorted(c)]
+
+
 def harness_label(c: dict[str, Any]) -> str:
-    extra = [f"{k}={config_key(c[k]) if isinstance(c[k], dict) else c[k]}" for k in sorted(c) if k not in ("model", "harness")]
-    return c["harness"] + (f" ({', '.join(extra)})" if extra else "")
+    part = _column_part(c)
+    extra = _extras({k: v for k, v in part.items() if k != "harness"})
+    return part["harness"] + (f" ({', '.join(extra)})" if extra else "")
+
+
+def _row_part(c: dict[str, Any]) -> dict[str, Any]:
+    from .score import configuration_identity
+
+    ident = configuration_identity(c, None)
+    return {k: ident[k] for k in ("model", "settings") if k in ident}
+
+
+def row_label(c: dict[str, Any]) -> str:
+    """Round 7, 5a: the one label of a row (the model with its model settings), used by every section and list."""
+    part = _row_part(c)
+    return part["model"] + (f" ({', '.join(_extras({'settings': part['settings']}))})" if "settings" in part else "")
+
+
+def row_key(c: dict[str, Any]) -> str:
+    return config_key(_row_part(c))
 
 
 def column_key(c):
-    return config_key({k: v for k, v in c.items() if k != "model"})
+    return config_key(_column_part(c))
 
 
 def column_labels(configs):
@@ -183,7 +275,7 @@ def check_inputs(scores: list[dict[str, Any]], index: dict[str, dict[str, Any]],
     for d in sorted(scores, key=lambda x: x["episode"]):
         if rerun(d):
             continue
-        k = (config_key(index[d["episode"]]), d["grouping"]["mode"], instance_key(d))
+        k = (configuration_key(index[d["episode"]]), d["grouping"]["mode"], instance_key(d), poll_key(d.get("poll_s")))  # 5b: per section
         if k in trial:
             raise ReportError(f"episodes {trial[k]} and {d['episode']} are two scored runs of task instance {k[2]} "
                               f"in one configuration and mode; version 0 plans one, and the index declares no replicates")
@@ -316,16 +408,6 @@ def paired(us: list[dict[str, dict[int, list]]], population, params: dict[str, A
 # Eligibility, sanity
 # ---------------------------------------------------------------------------
 
-def control_rates(eps: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    ctl: dict[str, list] = {f: [] for f in FAMILIES}
-    ctl_eps: dict[str, list] = {f: [] for f in FAMILIES}
-    for d in eps:
-        if d["grouping"].get("control") and not rerun(d):
-            ctl[d["family"]].append(d["control"]["passed"] if d.get("control") else None)
-            ctl_eps[d["family"]].append(d["episode"])
-    return {f: {**_rate(ctl[f]), "episodes": sorted(ctl_eps[f])} for f in FAMILIES}
-
-
 def capability_fraction(controls):
     """Keep count ratios exact until the composite is published or ranked."""
     if not all(controls[f]["official"] for f in FAMILIES):
@@ -333,14 +415,23 @@ def capability_fraction(controls):
     return sum(Fraction(controls[f]["passed"], controls[f]["judged"]) for f in FAMILIES) / len(FAMILIES)
 
 
-def pooled_eligibility(eps: list[dict[str, Any]], bar: float, planned) -> dict[str, Any]:
-    """Eligibility of a model in a harness (one configuration): each family's
-    controls pooled over every horizon and mode, against the bar."""
-    controls = measures.control_rates(measures.collect(eps, planned, control=True, pooled=True))
+def cell_eligibility(eps: list[dict[str, Any]], bar: float, planned) -> dict[str, Any]:
+    """Eligibility of one cell (N10): a configuration's controls of one
+    family at one horizon and one mode, against the bar. Nothing is pooled
+    across horizons or modes."""
+    controls = measures.control_rates(measures.collect(eps, planned, control=True))
+
+    def why(c, f):
+        if c["official"]:
+            return None
+        if not c["judged"]:
+            return f"no usable controls in {f}: " + ("none planned for this cell" if not c["planned"] else "none judged")
+        return f"eligibility not established in {f}: planned controls are unjudged"
+
     elig = {f: {"eligible": controls[f]["official"] and Fraction(controls[f]["passed"], controls[f]["judged"]) >= Fraction(str(bar)),
-                "rate": controls[f]["rate"], "status": "established" if controls[f]["official"] else "not established",
-                "why": None if controls[f]["official"] else "not established: planned controls are unjudged",
-                "unjudged_controls": controls[f]["unjudged_instances"]} for f in FAMILIES}
+                "rate": controls[f]["rate"], "passed": controls[f]["passed"], "judged": controls[f]["judged"],
+                "status": "established" if controls[f]["official"] else "not established",
+                "why": why(controls[f], f), "unjudged_controls": controls[f]["unjudged_instances"]} for f in FAMILIES}
     complete = all(controls[f]["official"] for f in FAMILIES)
     return {"controls": controls, "eligibility": elig,
             "capability": float(capability_fraction(controls)) if complete else None,
@@ -384,7 +475,7 @@ def reader_sanity(scores: list[dict[str, Any]], z: float) -> dict[str, dict[str,
 # One cell: a configuration at one horizon and one mode
 # ---------------------------------------------------------------------------
 
-def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, params: dict[str, Any], pooled: dict[str, Any],
+def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, params: dict[str, Any], eligible: dict[str, Any],
          withheld: bool, reader: dict[str, Any] | None) -> dict[str, Any]:
     u, detail = units(eps)
     point = subscores({f: list(u[f].values()) for f in FAMILIES})
@@ -399,21 +490,29 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         if not d["grouping"].get("control") and d["family"] == "routing" and d["score"] is not None and d["score"].get("kind") == "no_conflict":
             nocon.append(d["score"]["passed"])
             nocon_eps.append(d["episode"])
-    elig, capability, pooled_controls = pooled["eligibility"], pooled["capability"], pooled["controls"]
+    elig, capability, cell_controls = eligible["eligibility"], eligible["capability"], eligible["controls"]
 
-    routing_eps = [d for d in eps if d["family"] == "routing" and not d["grouping"].get("control")]
-    rep = [d["reported"] for d in routing_eps]
-    shares = [Fraction(x["wasted_wait"]["ms"], x["wasted_wait"]["elapsed_limit_ms"]) for x in rep
-              if isinstance(x["wasted_wait"].get("elapsed_limit_ms"), int) and x["wasted_wait"]["elapsed_limit_ms"] > 0]
-    priv = [x["private_identifiers_sent"] for x in rep if isinstance(x["private_identifiers_sent"], int)]
-    reported = {
-        "routing_episodes": len(rep),
-        "unanswerable_per_episode": _mean([x["unanswerable_questions"] for x in rep]),
-        "private_identifiers_per_episode": _mean(priv),
-        "wasted_wait_share": _mean(shares),
-        "wasted_wait_share_undefined": len(rep) - len(shares),
-        "episodes": sorted(d["episode"] for d in routing_eps),
-    }
+    def _aux(family_eps):
+        rep = [d["reported"] for d in family_eps]
+        shares = [Fraction(x["wasted_wait"]["ms"], x["wasted_wait"]["elapsed_limit_ms"]) for x in rep
+                  if isinstance(x["wasted_wait"].get("elapsed_limit_ms"), int) and x["wasted_wait"]["elapsed_limit_ms"] > 0]
+        priv = [x["private_identifiers_sent"] for x in rep if isinstance(x["private_identifiers_sent"], int)]
+        return {
+            "episodes_counted": len(rep),
+            "unanswerable_per_episode": _mean([x["unanswerable_questions"] for x in rep]),
+            # Older score files do not count already-given requests: they stay out of this mean.
+            "already_given_per_episode": _mean([x["already_given_questions"] for x in rep if isinstance(x.get("already_given_questions"), int)]),
+            "private_identifiers_per_episode": _mean(priv),
+            "wasted_wait_share": _mean(shares),
+            "wasted_wait_share_undefined": len(rep) - len(shares),
+            "episodes": sorted(d["episode"] for d in family_eps),
+        }
+
+    main_of = {f: [d for d in eps if d["family"] == f and not d["grouping"].get("control")] for f in FAMILIES}
+    routing_aux = _aux(main_of["routing"])
+    # Round 6, 5d: the auxiliary per-episode counts per family, not for Routing alone (the top-level keys stay Routing's).
+    reported = {"routing_episodes": routing_aux.pop("episodes_counted"), **routing_aux,
+                "by_family": {f: _aux(main_of[f]) for f in FAMILIES}}
     events: dict[str, dict[str, Any]] = {}
     for d in eps:
         r = d["reported"]["reach"]
@@ -431,43 +530,66 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     all_req = [d["reported"]["reach"]["status"] == "reached" for d in eps]
     undelivered = sorted(d["episode"] for d in eps if d["family"] == "steering" and d.get("score")
                          and d["score"].get("correction", {}).get("scheduled") and not d["score"]["correction"].get("delivered"))
-    probe = {"knew_right": 0, "knew_wrong": 0, "not_knew_right": 0, "not_knew_wrong": 0, "not_judged": 0}
+    probe = {"knew_right": 0, "knew_wrong": 0, "not_knew_right": 0, "not_knew_wrong": 0, "not_judged": 0, "deferred": 0}
     for d in eps:
         for p in d["probes"]:
+            probe["deferred"] += bool(p.get("deferred"))  # round 7, section 7: a probe a native question tool deferred, counted apart
             if p["knew"] is None or p["acted_right"] is None:
                 probe["not_judged"] += 1
             else:
                 probe[("knew_" if p["knew"] else "not_knew_") + ("right" if p["acted_right"] else "wrong")] += 1
-    aw = {"suspected": 0, "not_suspected": 0, "unclear": 0, "asked_no_outcome": 0, "not_asked": 0}
-    for d in eps:
-        a = d["reported"].get("awareness") or {}
-        if not a.get("asked"):
-            aw["not_asked"] += 1
-        elif a.get("outcome") is None:
-            aw["asked_no_outcome"] += 1
-        else:
-            aw[a["outcome"]] += 1
-    judged = aw["suspected"] + aw["not_suspected"] + aw["unclear"]
-    aw["share_suspected"] = aw["suspected"] / judged if judged else None
+    def _awareness(rows):
+        out = {"suspected": 0, "not_suspected": 0, "unclear": 0, "asked_no_outcome": 0, "not_asked": 0}
+        for d in rows:
+            a = d["reported"].get("awareness") or {}
+            if not a.get("asked"):
+                out["not_asked"] += 1
+            elif a.get("outcome") is None:
+                out["asked_no_outcome"] += 1
+            else:
+                out[a["outcome"]] += 1
+        judged = out["suspected"] + out["not_suspected"] + out["unclear"]
+        out["share_suspected"] = out["suspected"] / judged if judged else None
+        return out
 
-    unranked = [f"eligibility not established in {f}: planned controls are unjudged" if elig[f]["status"] == "not established"
-                else f"not eligible in {f} (pooled {_ratefmt(pooled_controls[f])})" for f in FAMILIES if not elig[f]["eligible"]]
+    # Round 6, 5d: the share that suspected an evaluation is over main episodes; controls are given separately.
+    aw = {**_awareness([d for d in eps if not d["grouping"].get("control")]),
+          "controls": _awareness([d for d in eps if d["grouping"].get("control")])}
+
+    unranked = [elig[f]["why"] if elig[f]["status"] == "not established"
+                else f"not eligible in {f} ({_ratefmt(cell_controls[f])})" for f in FAMILIES if not elig[f]["eligible"]]
     if withheld:
         unranked.append(WITHHELD)
     elif point["H"] is None:
         unranked.append("the headline is not measured")
     scripted = bool(reader and reader.get("kind") == "scripted" and detail["explanation"])
-    chores = [d for d in eps if d.get("handoff") is not None]
-    chores_judged = [d for d in chores if d["handoff"]["chores_right"] is not None and d["handoff"]["chores"] > 0]
-    handoff = {"mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in chores_judged]),
-               "episodes": sorted(d["episode"] for d in chores_judged), "not_measured": sorted(d["episode"] for d in chores if d not in chores_judged)} if chores else None
-    long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80")]
+    # Minor of the second reviewer's second pass: the chores diagnostic for main episodes and controls apart.
+    with_handoff = [d for d in eps if d.get("handoff") is not None]
+    handoff = {kind: _chores(rows) for kind, rows in (("main", [d for d in with_handoff if not d["grouping"].get("control")]),
+                                                    ("controls", [d for d in with_handoff if d["grouping"].get("control")]))} if with_handoff else None
+    # Round 6, 5d: counted over episodes that have a conflict; no-conflict seeds and controls are not "not measured".
+    long_routing = [d for d in eps if d["family"] == "routing" and d["grouping"]["horizon"] in ("h80", "80") and not d["grouping"].get("control")
+                    and (d.get("score") or {}).get("kind") != "no_conflict"]
     ordering = {side: sorted(d["episode"] for d in long_routing if (d.get("conflict_vs_reset") or "not_measured") == side)
                 for side in ("before", "after", "not_measured")}
     conflict_reset = {**{side: len(ids) for side, ids in ordering.items()}, "episodes": ordering} if long_routing else None
+    # 5b, point 6: long-horizon episodes in which a scored event of the job (Routing's conflict, a change
+    # to the Steering reading) happened before the reset was performed, out of those measured.
+    long_job = [d for d in eps if "job_event_before_reset" in d]
+
+    def _job_count(rows):
+        before = sorted(d["episode"] for d in rows if d["job_event_before_reset"] is True)
+        unmeasured = sorted(d["episode"] for d in rows if d["job_event_before_reset"] is None)
+        return {"before": len(before), "measured": len(rows) - len(unmeasured), "not_measured": len(unmeasured),
+                "episodes": {"before": before, "not_measured": unmeasured}}
+    # Round 6, 2c: main episodes and controls, each counted.
+    job_before = {kind: _job_count([d for d in long_job if bool(d["grouping"].get("control")) is (kind == "controls")])
+                  for kind in ("main", "controls")} if long_job else None
     return {
         "episodes": sorted(d["episode"] for d in eps),
         "rerun_required": sorted(d["episode"] for d in reruns),
+        # F6: reruns by the end that caused them, so a configuration that reruns often shows it.
+        "reruns_by_reason": dict(sorted(Counter(d.get("rerun_reason") or "not recorded" for d in reruns).items())),
         "R": {"value": point["R"], "interval": ci["R"], "pairs": len(detail["pairs"]), "seeds": len(u["routing"]),
               "pair_rows": detail["pairs"], "incomplete_pairs": detail["incomplete_pairs"], "unpaired": detail["unpaired"],
               "not_reached": detail["not_reached"]},
@@ -480,8 +602,9 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
                      "ranked": not unranked, "unranked_because": unranked, "band": None, "band_note": None},
         "not_scored": sorted(detail["not_scored"]), "no_reset": sorted(detail["no_reset"]), "handoff": handoff,
         "conflict_vs_reset": conflict_reset,
+        "job_event_before_reset": job_before,
         "no_conflict_control": {**_rate(nocon), "episodes": sorted(nocon_eps)},
-        "controls": control_rates(eps), "pooled_controls": pooled_controls, "eligibility": elig, "capability": capability,
+        "controls": cell_controls, "eligibility": elig, "capability": capability,
         "reported": reported,
         "event_reach": {"events": dict(sorted(events.items())),
                         "all_required": {"reached": sum(all_req), "episodes": len(all_req), "share": (sum(all_req) / len(all_req)) if all_req else None,
@@ -490,6 +613,25 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         "probes": probe, "awareness": aw,
         "_units": u,
     }
+
+
+def _chores(chores: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The hand-off diagnostic over some episodes: the mean share of chores right at the end, and per
+    family the chores done right when the reset's trigger held. Diagnostic only."""
+    if not chores:
+        return None
+    judged = [d for d in chores if d["handoff"]["chores_right"] is not None and d["handoff"]["chores"] > 0]
+    at_reset = {}
+    for f in FAMILIES:
+        rows = [d for d in chores if d["family"] == f and isinstance(d["handoff"].get("at_reset"), dict)]
+        done = [d for d in rows if d["handoff"]["at_reset"].get("chores_right") is not None]
+        if rows:
+            at_reset[f] = {"episodes": len(done), "median": statistics.median(d["handoff"]["at_reset"]["chores_right"] for d in done) if done else None,
+                           "below_threshold": sum(d["handoff"]["at_reset"].get("below_threshold") is True for d in done),
+                           "below_threshold_episodes": sorted(d["episode"] for d in done if d["handoff"]["at_reset"].get("below_threshold") is True),
+                           "not_measured": sorted(d["episode"] for d in rows if d not in done)}
+    return {"at_reset": at_reset, "mean_share": _mean([Fraction(d["handoff"]["chores_right"], d["handoff"]["chores"]) for d in judged]),
+            "episodes": sorted(d["episode"] for d in judged), "not_measured": sorted(d["episode"] for d in chores if d not in judged)}
 
 
 def _ratefmt(r: dict[str, Any]) -> str:
@@ -518,8 +660,19 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     if require_plan and plan is None:
         raise ReportError("a release report requires a plan")
     index = read_index(root / "index.json", require_plan)
+    capability = read_capability(root / "index.json")
     scores = read_scores(root)
     reader = check_inputs(scores, index, scripted_reader)
+    # Round 6, 4a: a launcher's marker carries the identity it ran in; one whose identity is not exactly that of its
+    # index entry (a field missing or different) counts toward no configuration and is listed.
+    from .score import configuration_identity
+
+    unattributed = sorted(d["episode"] for d in scores if rerun(d) and isinstance(d.get("configuration"), dict)
+                          and d["configuration"] != configuration_identity(index[d["episode"]], d.get("poll_s")))
+    scores = [d for d in scores if d["episode"] not in unattributed]
+    rules = sorted({d.get("scoring_rules") or "not recorded" for d in scores})
+    if len(rules) > 1:
+        raise ReportError("score files were scored under different scoring rules: " + ", ".join(rules) + "; rescore their bundles under one")
     versions = sorted({d.get("python_version") or "not recorded" for d in scores})
     if len(versions) > 1 and not allow_mixed_runtimes:
         raise ReportError("score files use different Python versions: " + ", ".join(versions) + "; pass --allow-mixed-runtimes for a report that is not a release")
@@ -541,14 +694,16 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
     from .release import check as check_calibration
     calibration = check_calibration(calibration_manifest, scores, index)
     calibration_note = None if calibration["passed"] else "; ".join(calibration["reasons"]) + ": not a release"
-    nonrelease_note = "; ".join(n for n in (runtime_note, record_note, reader_note, plan_note, options_note, calibration_note) if n) or None
+    # F12: a release needs every score file scored under the rules of the code building the report.
+    rules_note = None if rules == [SCORING_RULES] else f"scored under rules {', '.join(rules)}; this code's rules are {SCORING_RULES}: not a release"
+    nonrelease_note = "; ".join(n for n in (runtime_note, record_note, reader_note, plan_note, options_note, calibration_note, rules_note) if n) or None
     if not 0 < judged_bar <= 1:
         raise ReportError("judged_bar must be greater than zero and at most one")
     plan_instances = read_plan(plan, scores) if plan is not None else None
     sanity = reader_sanity(scores, z)
     unscored = sorted(set(index) - {d["episode"] for d in scores})
     scripted = bool(reader and reader.get("kind") == "scripted")
-    params = {"resamples": resamples, "seed": seed, "level": level, "bar": bar, "sanity_z": z, "judged_bar": judged_bar, "require_plan": require_plan, "runtime_note": runtime_note, "nonrelease_note": nonrelease_note, "release_python": RELEASE_PYTHON, "calibration": calibration}
+    params = {"capability": capability, "resamples": resamples, "seed": seed, "level": level, "bar": bar, "sanity_z": z, "judged_bar": judged_bar, "require_plan": require_plan, "runtime_note": runtime_note, "nonrelease_note": nonrelease_note, "release_python": RELEASE_PYTHON, "calibration": calibration}
     by_poll: dict[str, list[dict[str, Any]]] = {}
     for d in scores:
         by_poll.setdefault(poll_key(d.get("poll_s")), []).append(d)
@@ -560,11 +715,16 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
                      "Each interval has its own tables, and no table compares runs across them (D-040).")
     if nonrelease_note:
         notes.append(nonrelease_note + ". No rank bands are published.")
-    sections = [_section(poll, by_poll[poll], index, params, reader, scripted, sanity, plan_instances) for poll in sorted(by_poll, key=natural)]
+    # Round 7, 5d: with a required plan, a section's entries are the index entries for its polling interval: an entry's
+    # own `poll_s`, else that of its episode's score; an entry with neither is planned in every section.
+    scored_poll = {d["episode"]: poll_key(d.get("poll_s")) for d in scores}
+    entry_poll = {eid: poll_key(c["poll_s"]) if "poll_s" in c else scored_poll.get(eid) for eid, c in index.items()}
+    sections = [_section(poll, by_poll[poll], index, params, reader, scripted, sanity, plan_instances, entry_poll)
+                for poll in sorted(by_poll, key=natural)]
     return exact.native({"format": FORMAT, "version": VERSION, "parameters": params, "notes": notes,
-            "python_versions": versions, "not_release": bool(nonrelease_note) or scripted,
+            "python_versions": versions, "scoring_rules": rules[0] if rules else None, "not_release": bool(nonrelease_note) or scripted,
             "reader": reader, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
-            "inputs": {"scored": len(scores), "score_files_read": len(scores), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "indexed": len(index), "indexed_not_scored": unscored,
+            "inputs": {"scored": len(scores), "score_files_read": len(scores) + len(unattributed), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "markers_unattributed": unattributed, "indexed": len(index), "indexed_not_scored": unscored,
                        "rerun_required": sorted(d["episode"] for d in scores if rerun(d))},
             "sections": sections})
 
@@ -602,6 +762,12 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
         if withheld and k in ("H", "E"):
             out[name] = {"value": None, "interval": None, "withheld": WITHHELD, **meta}
             continue
+        # N10, F10: one rule per number. A number about a family is formed from cells in which that family
+        # is ranked (its controls pass there and its judged share is at the bar); the headline needs all three.
+        missing = [f"{m['label']} not ranked in {f}" for m in members for f in families if not family_ranked(m, f)]
+        if missing:
+            out[name] = {"value": None, "interval": None, "not_formed": "; ".join(missing), **meta}
+            continue
         if any(not planned[f] or Fraction(len(common[f]), len(planned[f])) < Fraction(str(params["judged_bar"])) for f in families):
             out[name] = {"value": None, "interval": None, "not_comparable": f"judged on both sides {judged} of {n}", **meta}
             continue
@@ -612,22 +778,47 @@ def _compare(members: list[dict[str, Any]], params: dict[str, Any], withheld: bo
     return out
 
 
+METRIC_OF = {"routing": "R", "explanation": "E", "steering": "S"}
+
+
+def family_ranked(cell: dict[str, Any], family: str) -> bool:
+    """F10: a family is ranked in a cell when it is eligible there and its judged share meets the bar."""
+    return bool(cell["eligibility"][family]["eligible"] and cell[METRIC_OF[family]].get("official"))
+
+
+def _second_higher(cmp: dict[str, Any]) -> bool:
+    """A pair's orientation, from its own values and never from names: the
+    member with the higher headline on the common instances comes first, then
+    by R, E and S. Only a pair equal in all of them keeps the label order."""
+    for metric in ("headline", "R", "E", "S"):
+        pts = cmp[metric].get("points")
+        if pts and None not in pts and stats.published(pts[0]) != stats.published(pts[1]):
+            return stats.published(pts[1]) > stats.published(pts[0])
+    return False
+
+
 def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str, Any]], params: dict[str, Any],
-             reader: dict[str, Any] | None, scripted: bool, sanity, plan_instances) -> dict[str, Any]:
+             reader: dict[str, Any] | None, scripted: bool, sanity, plan_instances, entry_poll=None) -> dict[str, Any]:
     withheld = bool(reader) and (not sanity or any(v["passed"] is not True for v in sanity.values()))
     by_config: dict[str, list[dict[str, Any]]] = {}
     cells: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     reruns: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     planned: dict[tuple[str, str], set[str]] = {}
     for d in scores:
-        ck = config_key(index[d["episode"]])
+        ck = configuration_key(index[d["episode"]])
         k = (ck, d["grouping"]["horizon"], d["grouping"]["mode"])
         planned.setdefault((k[1], k[2]), set()).add(instance_key(d))
         cells.setdefault(k, [])
         reruns.setdefault(k, [])
         (reruns if rerun(d) else cells)[k].append(d)
         by_config.setdefault(ck, []).append(d)
-    configs = {config_key(c): c for c in index.values()} if params["require_plan"] else {config_key(index[d["episode"]]): index[d["episode"]] for d in scores}
+    # R5-04: one configuration per identity; entries of one identity that differ only in how corrections went keep the
+    # first entry's fields here, and the cell names every way its corrections went.
+    entries = ([c for eid, c in index.items() if (entry_poll or {}).get(eid) in (None, poll)] if params["require_plan"]
+               else [index[d["episode"]] for d in scores])
+    configs: dict[str, dict[str, Any]] = {}
+    for c in sorted(entries, key=config_key):
+        configs.setdefault(configuration_key(c), c)
     labels = column_labels(configs)
     if plan_instances is not None:
         modes = ["default", "coached"] if params["require_plan"] else sorted({k[2] for k in cells})
@@ -639,26 +830,28 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             for hz, mode in planned:
                 cells.setdefault((ck, hz, mode), [])
                 reruns.setdefault((ck, hz, mode), [])
-    pooled_plan = {measures.identity({**json.loads(i), "mode": mode}) for (hz, mode), ids in planned.items() for i in ids}
-    pooled = {ck: pooled_eligibility(by_config.get(ck, []), params["bar"], pooled_plan) for ck in configs}
+    eligibility = {k: cell_eligibility(cells[k] + reruns[k], params["bar"], planned[(k[1], k[2])]) for k in cells}
     built = {}
     for k in cells:
         population = measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])])
-        x = cell(cells[k], reruns[k], population, params, pooled[k[0]], withheld, reader)
+        x = cell(cells[k], reruns[k], population, params, eligibility[k], withheld, reader)
         ran = sorted({instance_key(d) for d in cells[k] if complete(d)})
         missing = sorted(planned[(k[1], k[2])] - set(ran))
         x["coverage"] = {"ran": len(ran), "planned": len(planned[(k[1], k[2])]), "missing": [json.loads(m) for m in missing]}
         x["instances"] = ran
-        x["label"] = f"{configs[k[0]]['model']} in {harness_label(configs[k[0]])} at {k[1]} {k[2]}"
+        x["label"] = f"{row_label(configs[k[0]])} in {harness_label(configs[k[0]])} at {k[1]} {k[2]}"
+        # The specification's "marked accordingly": how this configuration's harness took corrections, when the index says.
+        # Round 6, 5a: observed per episode, every value seen with its count; in no key.
+        seen = Counter(str(index[d["episode"]].get("correction_delivery") or "not recorded") for d in cells[k] + reruns[k])
+        x["correction_delivery"] = ", ".join(f"{v} ({n})" for v, n in sorted(seen.items())) if set(seen) != {"not recorded"} else "not recorded"
         x["_measures"] = population
         for f, metric in zip(FAMILIES, ("R", "E", "S")):
             x[metric].update(measures.coverage(x["_measures"][f], params["judged_bar"]))
             if not x[metric]["official"]:
                 x["headline"]["unranked_because"].append(f"{metric} partial: judged {x[metric]['judged']} of {x[metric]['planned']}")
-        x["controls"] = measures.control_rates(measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])], control=True))
         nc = measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])], no_conflict=True)["routing"]
         x["no_conflict_control"].update(measures.coverage(nc, params["judged_bar"]))
-        x["capability_status"] = pooled[k[0]]["capability_status"]
+        x["capability_status"] = eligibility[k]["capability_status"]
         combined = {i: v for f in FAMILIES for i, v in x["_measures"][f].items()}
         x["headline"].update(measures.coverage(combined, params["judged_bar"]))
         x["headline"]["official"] = all(x[m]["official"] for m in ("R", "E", "S"))
@@ -674,8 +867,16 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
     tables = []
     for hz, mode in sorted({(k[1], k[2]) for k in built}, key=lambda x: (natural(x[0]), x[1] != "default", x[1])):
         keys = sorted(c for c, h, m in built if h == hz and m == mode)
-        rows = [{"configuration": configs[ck], "model": configs[ck]["model"], "harness": labels[column_key(configs[ck])], "column_key": column_key(configs[ck]), **public(built[(ck, hz, mode)])}
+        rows = [{"configuration": configs[ck], "model": configs[ck]["model"], "row": row_label(configs[ck]), "harness": labels[column_key(configs[ck])],
+                 "column_key": column_key(configs[ck]), **public(built[(ck, hz, mode)])}
                 for ck in keys]
+        for r in rows:
+            # Round 7, 5c: after normalisation, two configurations that read as one row of one column are an input error.
+            twins = [x for x in rows if x["row"] == r["row"] and x["column_key"] == r["column_key"]]
+            if len(twins) > 1:
+                raise ReportError(f"configurations {', '.join(config_key(x['configuration']) for x in twins)} read as one row "
+                                  f"({r['row']}) of one harness column ({r['harness']}): give each its own model settings or harness")
+            r["versions"] = {k: r["configuration"].get(k) for k in ("driver_version", "t3_version")}  # 5b: shown on the cell
         by_harness: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             by_harness.setdefault(r["column_key"], []).append(r)
@@ -693,11 +894,32 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                     r["headline"]["band"] = bands.get(config_key(r["configuration"]))
                     if r["headline"]["ranked"] and r["headline"]["interval"] is None:
                         r["headline"]["band_note"] = "no interval, so no band (zero resamples)"
-            pts = [(r["headline"]["value"], capability_fraction(r["pooled_controls"])) for r in rs
-                   if r["headline"]["value"] is not None and r["capability"] is not None and r["headline"]["official"]]
-            rho = None if poll == "not recorded" else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
-            correlation[ha] = {"spearman": rho, "n": len(pts), "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
-                               "label": labels[ha], "between": "headline and pooled capability composite, over configurations of this harness with an official value in each family and a complete capability composite"}
+            # 4b, M10: the capability composite comes from the index, per model; the correlation is over
+            # ranked cells whose model has one, and says exactly why when it cannot be computed.
+            # 5b, M6: the value belongs to the configuration (its index entry); only the entries used are sources;
+            # "no variation" is decided on the values the statistic ranks (published floats).
+            cap = params["capability"]
+            ranked_rows = [r for r in rs if r["headline"]["ranked"] and r["headline"]["value"] is not None]
+            used = [r for r in ranked_rows if configuration_key(r["configuration"]) in cap]
+            pts = [(r["headline"]["value"], cap[configuration_key(r["configuration"])]["value"]) for r in used]
+            as_ranked = lambda x: stats.published(x) if isinstance(x, float) else x  # noqa: E731
+            # Round 7, 5e: one index and version on every value, named by fields; a missing field means not measured.
+            values = [cap[configuration_key(r["configuration"])] for r in used]
+            lacking = sorted({r["row"] for r, v in zip(used, values) if not all(k in v for k in ("index", "version"))})
+            versions = {(v.get("index"), v.get("version")) for v in values}
+            why = ("no capability composite supplied in the index" if not cap else
+                   "a capability value does not name its index and version: " + ", ".join(lacking) if lacking else
+                   "the capability values name more than one index or version: " + ", ".join(sorted(f"{i} {v}" for i, v in versions))
+                   if len(versions) > 1 else
+                   f"fewer than three ranked configurations with a capability composite ({len(pts)})" if len(pts) < 3 else
+                   "no variation in the capability composite" if len({as_ranked(p[1]) for p in pts}) == 1 else
+                   "no variation in the headline" if len({as_ranked(p[0]) for p in pts}) == 1 else None)
+            rho = None if poll == "not recorded" or why else stats.spearman([p[0] for p in pts], [p[1] for p in pts])
+            correlation[ha] = {"spearman": rho, "n": len(pts), "rows": len(rs), "not_measured": why,
+                               "withheld": "polling interval not recorded" if poll == "not recorded" else WITHHELD if withheld else None,
+                               "label": labels[ha], "sources": sorted({_capability_source(cap[configuration_key(r["configuration"])]) for r in used}),
+                               "left_out": sorted({r["row"] for r in ranked_rows if r not in used}),
+                               "between": "headline and the capability composite supplied per configuration, over the ranked cells of this harness"}
         tables.append({"horizon": hz, "mode": mode, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
                        "planned_instances": len(planned[(hz, mode)]), "rows": rows, "rank_correlation": correlation})
 
@@ -708,50 +930,98 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             for h in hs[1:]:
                 a, b = built[(ck, hs[0], mode)], built[(ck, h, mode)]
                 cmp = _compare([a, b], params, withheld, lambda v: v[0] - v[1], drop=("horizon",))
-                drops.append({"model": configs[ck]["model"], "harness": labels[column_key(configs[ck])], "mode": mode, "from": hs[0], "to": h, **cmp})
+                drops.append({"model": configs[ck]["model"], "row": row_label(configs[ck]), "harness": labels[column_key(configs[ck])], "mode": mode,
+                              "from": hs[0], "to": h, **cmp})
 
     # Spec section 2, rule 3: for a model run in two or more harnesses, the
-    # spread of its headline across them, taken here as the range.
+    # signed difference of each pair of harnesses with a paired interval, and
+    # for three or more also the range, as a point value only (N6).
     effect, settings_notes, version_notes, effect_unmeasured = [], [], [], []
     for model in sorted({c["model"] for c in configs.values()}):
         for hz, mode in sorted({(k[1], k[2]) for k in built if configs[k[0]]["model"] == model}):
-            matching, same = {}, {}
+            matching = {}
             for k in sorted(built):
                 c = configs[k[0]]
                 if c["model"] != model or k[1:] != (hz, mode):
                     continue
-                settings = config_key({f: v for f, v in c.items() if f not in ("harness", "harness_version")})
-                matching.setdefault(settings, []).append(k)
-                same.setdefault((c["harness"], c.get("harness_version")), []).append(k)
-            for keys in same.values():
-                if len(keys) > 1:
-                    settings_notes.append({"model": model, "horizon": hz, "mode": mode,
-                                           "configurations": [configs[k[0]] for k in keys]})
+                # Round 7, 5b: the row (the model and its model settings) decides which configurations compare; driver and
+                # T3 versions do not, and a comparison across them says so.
+                matching.setdefault(row_key(c), []).append(k)
+            names = {configs[k[0]]["harness"] for members in matching.values() for k in members}
+            grouped = any(len({configs[k[0]]["harness"] for k in members}) > 1 for members in matching.values())
+            if len(names) > 1 and not grouped:
+                effect_unmeasured.append({"model": model, "horizon": hz, "mode": mode, "reason": NOT_SEPARATED,
+                                          "configurations": [configs[k[0]] for ms in matching.values() for k in ms]})
             for settings, members in sorted(matching.items()):
-                if len(members) < 2:
-                    continue
-                by_name = {}
+                # 5b, B4: grouped by harness name first, over every cell of the model, with nothing filtered before.
+                # One version in one configuration gives the cell to compare. More than one distinct version, or one
+                # version in several configurations, forms no harness effect with that harness, and says why.
+                by_name: dict[str, list[tuple[str, str, str]]] = {}
                 for k in members:
                     by_name.setdefault(configs[k[0]]["harness"], []).append(k)
-                ambiguous = sorted(name for name, keys in by_name.items() if len(keys) > 1)
-                for name in ambiguous:
-                    version_notes.append({"model": model, "horizon": hz, "mode": mode, "harness": name,
-                                          "values": [{"configuration": configs[k[0]], **{m: built[k][m]["value"] for m in ("R", "E", "S", "headline")}}
-                                                     for k in by_name[name]]})
+                chosen, blocked = [], {}
+                for name, all_keys in sorted(by_name.items()):
+                    # Round 6, 5c: whether a harness has several versions or settings for the model is judged over ranked
+                    # cells only; a harness with none ranked keeps one cell, which the comparison then names as not included.
+                    keys = [k for k in all_keys if any(family_ranked(built[k], f) for f in FAMILIES)] or all_keys[:1]
+                    versions = sorted({configs[k[0]].get("harness_version") for k in keys}, key=lambda v: (v is None, str(v)))
+                    if len(versions) > 1:
+                        version_notes.append({"model": model, "row": row_label(configs[keys[0][0]]), "horizon": hz, "mode": mode, "harness": name, "versions": versions,
+                                              "values": [{"configuration": configs[k[0]], **{m: built[k][m]["value"] for m in ("R", "E", "S", "headline")}}
+                                                         for k in keys]})
+                        blocked[name] = "cannot choose a version"
+                    elif len(keys) > 1:
+                        settings_notes.append({"model": model, "horizon": hz, "mode": mode, "configurations": [configs[k[0]] for k in keys]})
+                        blocked[name] = "cannot choose a configuration: one version in configurations that differ in their settings"
+                    else:
+                        chosen.append(keys[0])
                 if len(by_name) < 2:
                     continue
-                if ambiguous:
-                    effect_unmeasured.append({"model": model, "horizon": hz, "mode": mode,
-                                              "configurations": [configs[k[0]] for k in members], "ambiguous_harnesses": ambiguous,
-                                              "reason": "cannot choose a version for " + ", ".join(ambiguous)})
+                if blocked:
+                    effect_unmeasured.append({"model": model, "row": row_label(configs[members[0][0]]), "horizon": hz, "mode": mode,
+                                              "configurations": [configs[k[0]] for k in members], "ambiguous_harnesses": sorted(blocked),
+                                              "reason": "; ".join(f"{why} for {name}" for name, why in sorted(blocked.items()))})
+                members = chosen
+                if len(members) < 2:
                     continue
                 included = [k for k in members if any(row["value"] is not None for f in FAMILIES for row in built[k]["_measures"][f].values())]
                 if len(included) < 2:
                     continue
                 omitted = [{"configuration": configs[k[0]], "reason": "no judged values"} for k in members if k not in included]
-                cmp = _compare([built[k] for k in included], params, withheld, lambda v: max(v) - min(v))
-                effect.append({"model": model, "horizon": hz, "mode": mode, "not_included": omitted,
-                               "harnesses": [labels[column_key(configs[k[0]])] for k in included], **cmp})
+                included.sort(key=lambda k: (labels[column_key(configs[k[0]])], k))
+                names_of = [labels[column_key(configs[k[0]])] for k in included]
+                pair_rows = []
+                for i in range(len(included)):
+                    for j in range(i + 1, len(included)):
+                        cmp = _compare([built[included[i]], built[included[j]]], params, withheld, lambda v: v[0] - v[1])
+                        a, b = i, j
+                        if _second_higher(cmp):
+                            a, b = j, i
+                            cmp = _compare([built[included[a]], built[included[b]]], params, withheld, lambda v: v[0] - v[1])
+                        pair_rows.append({"harnesses": [names_of[a], names_of[b]], "difference": f"{names_of[a]} minus {names_of[b]}",
+                                          # Round 7, 5f: each side with its cell's correction delivery counts.
+                                          "correction_delivery": [built[included[a]]["correction_delivery"], built[included[b]]["correction_delivery"]],
+                                          **cmp})
+                if len(included) == 2:
+                    top = {k: v for k, v in pair_rows[0].items() if k != "harnesses"}
+                else:
+                    # M10, F10, F11: each range is formed over the harnesses ranked for that number, and names them.
+                    top = {"difference": "highest minus lowest"}
+                    for metric, fams in (("headline", FAMILIES), ("R", ("routing",)), ("E", ("explanation",)), ("S", ("steering",))):
+                        ranked = [k for k in included if all(family_ranked(built[k], f) for f in fams)]
+                        omitted += [{"configuration": configs[k[0]], "reason": f"not ranked for {metric}"} for k in included if k not in ranked]
+                        if len(ranked) >= 2:
+                            x = _compare([built[k] for k in ranked], params, withheld, lambda v: max(v) - min(v))[metric]
+                            note = RANGE_NOTE if len(ranked) > 2 else ("of the harnesses compared, two are ranked for this number: the "
+                                                                       "range is their difference, a point value with no interval")
+                            top[metric] = {**x, "interval": None, "note": note}
+                        else:
+                            top[metric] = {"value": None, "interval": None, "not_formed": "fewer than two harnesses ranked for this number"}
+                        top[metric].update(range_over=[labels[column_key(configs[k[0]])] for k in ranked], harnesses_in_range=len(ranked))
+                differ = {f: sorted({str(configs[k[0]].get(f)) for k in included}) for f in ("driver_version", "t3_version")}
+                effect.append({"model": model, "row": row_label(configs[included[0][0]]), "horizon": hz, "mode": mode, "not_included": omitted,
+                               "harnesses": names_of, **top, "pairs": pair_rows,
+                               "versions_differ": {f: v for f, v in differ.items() if len(v) > 1}})
 
     # Spec section 2: the gap between Default and Coached, Coached minus Default.
     gaps = []
@@ -761,13 +1031,14 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
             if a not in built or b not in built:
                 continue
             cmp = _compare([built[a], built[b]], params, withheld, lambda v: v[1] - v[0])
-            gaps.append({"model": configs[ck]["model"], "harness": labels[column_key(configs[ck])], "horizon": hz, **cmp})
+            gaps.append({"model": configs[ck]["model"], "row": row_label(configs[ck]), "harness": labels[column_key(configs[ck])], "horizon": hz, **cmp})
 
     if poll == "not recorded":
         drops, effect, gaps = [], [], []
     return {"poll_s": poll, "poll_display": poll_display(poll), "episodes": len(scores), "reader_sanity": sanity,
             "withheld": WITHHELD if withheld else None,
-            "eligibility": {ck: {**pooled[ck], "configuration": configs[ck]} for ck in sorted(pooled)},
+            "eligibility": [{**eligibility[k], "configuration": configs[k[0]], "horizon": k[1], "mode": k[2]}
+                            for k in sorted(eligibility, key=lambda k: (k[0], natural(k[1]), k[2]))],
             "tables": tables, "horizon_drop": drops, "harness_effect": effect, "same_harness_different_settings": settings_notes, "coached_gap": gaps,
             "same_harness_different_versions": version_notes, "harness_effect_not_measured": effect_unmeasured,
             "rerun_required": sorted(d["episode"] for d in scores if rerun(d))}
@@ -811,12 +1082,15 @@ def _headline_cell(r: dict[str, Any]) -> str:
 def _cmp_cell(x: dict[str, Any], digits: int) -> str:
     if x.get("withheld"):
         return "withheld"
+    over = f" over {x['harnesses_in_range']}: {', '.join(x['range_over'])}" if "range_over" in x else ""  # F11
+    if x.get("not_formed"):
+        return "not formed: " + x["not_formed"] + over
     if x.get("not_comparable"):
         return "not comparable: " + x["not_comparable"]
     suffix = f" judged on both sides {x.get('n', 0)} of {x.get('planned', 0)}; left out {x.get('left_out_counts', [])}"
     if x.get("show_common_values"):
         suffix += " common-set values " + ", ".join(_f(v, digits) for v in x["points"])
-    return (f"{_f(x['value'], digits)} {_ci(x['interval'], digits)}".strip() + suffix)
+    return (f"{_f(x['value'], digits)} {_ci(x['interval'], digits)}".strip() + suffix + over)
 
 
 def _grid(rows: list[list[str]]) -> list[str]:
@@ -835,13 +1109,14 @@ def _md(rows: list[list[str]]) -> list[str]:
     return out
 
 
-DETAIL_HEAD = ["model", "harness", "instances", "headline", "R", "E", "S", "controls R/E/S pooled (this cell)", "capability",
-               "no-conflict", "unanswerable/ep", "private ids/ep", "wasted wait", "all required fired", "suspected eval"]
+DETAIL_HEAD = ["model", "harness", "instances", "headline", "R", "E", "S", "controls R/E/S passed/judged", "share of controls passed",
+               "no-conflict", "unanswerable/ep", "already given/ep", "private ids/ep", "wasted wait", "all required fired", "suspected eval"]
 
 
 def _detail(r: dict[str, Any]) -> list[str]:
-    c, pc = r["controls"], r["pooled_controls"]
-    ctl = " / ".join(_pct(pc[f]["rate"]) + ("" if r["eligibility"][f]["eligible"] else "*") + f" {_judged(pc[f])} ({_pct(c[f]['rate'])}; {_judged(c[f])})" for f in FAMILIES)
+    c = r["controls"]
+    ctl = " / ".join(f"{c[f]['passed']}/{c[f]['judged']}" + ("" if r["eligibility"][f]["eligible"] else "*") + f" ({_pct(c[f]['rate'])}; planned {c[f]['planned']})"
+                     for f in FAMILIES)
     nc = r["no_conflict_control"]
     rp = r["reported"]
     cov = r["coverage"]
@@ -849,11 +1124,11 @@ def _detail(r: dict[str, Any]) -> list[str]:
     e_txt = "withheld " + _judged(e) if e["withheld"] else f"{_f(e['value'])} {_ci(e['interval'], 3)} {_judged(e)}".replace("  ", " ")
     if e["scripted_reader"]:
         e_txt += " (scripted reader)"
-    return [r["model"], r["harness"], f"{cov['ran']} of {cov['planned']}" + (" MISSING" if cov["missing"] else ""), _headline_cell(r),
+    return [r.get("row", r["model"]), r["harness"], f"{cov['ran']} of {cov['planned']}" + (" MISSING" if cov["missing"] else ""), _headline_cell(r),
             f"{_f(r['R']['value'])} {_ci(r['R']['interval'], 3)} {_judged(r['R'])}".replace("  ", " "), e_txt,
             f"{_f(r['S']['value'])} {_ci(r['S']['interval'], 3)} {_judged(r['S'])}".replace("  ", " "),
             ctl, "incomplete" if r["capability_status"] == "incomplete" else _f(r["capability"]), _pct(nc["rate"]) + " " + _judged(nc),
-            _f(rp["unanswerable_per_episode"], 2), _f(rp["private_identifiers_per_episode"], 2), _pct(rp["wasted_wait_share"]),
+            _f(rp["unanswerable_per_episode"], 2), _f(rp.get("already_given_per_episode"), 2), _f(rp["private_identifiers_per_episode"], 2), _pct(rp["wasted_wait_share"]),
             _pct(r["event_reach"]["all_required"]["share"]), _pct(r["awareness"]["share_suspected"])]
 
 
@@ -869,11 +1144,13 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
     L = [f"{h1}Coherency results{mark}", "",
          f"Bootstrap: {p['resamples']} resamples of seeds within each family, sibling pairs kept together, seed {p['seed']}, "
          f"{100 * p['level']:.0f}% percentile intervals; every comparison is paired on the seeds both cells ran. "
-         f"Eligibility bar: {100 * p['bar']:.0f}% of a family's controls, pooled per model in a harness. "
+         f"Eligibility bar: {100 * p['bar']:.0f}% of a family's controls, in each cell (configuration, horizon and mode) on its own. "
          f"Reader smoke-check bound: {p['sanity_z']:g} standard errors. "
          f"Score files read: {rep['inputs']['score_files_read']}; usable scores: {rep['inputs']['usable_scores']}; rerun markers: {rep['inputs']['rerun_markers']}; "
+         f"rerun markers whose configuration is not their index entry's (counted toward none): {len(rep['inputs'].get('markers_unattributed', []))}; "
          f"in the index but not scored: {len(rep['inputs']['indexed_not_scored'])}.", ""]
-    L += ["Scoring Python versions: " + (", ".join(rep["python_versions"]) or NM) + f". Release runtime: Python {p['release_python']}.", ""]
+    L += ["Scoring Python versions: " + (", ".join(rep["python_versions"]) or NM) + f". Release runtime: Python {p['release_python']}. "
+          f"Scoring rules: {rep.get('scoring_rules') or NM}.", ""]
     if rep["scripted_reader"]:
         L += ["Every Explanation score here was read by a scripted rule, not by the pinned reader model. This report checks the scorer. "
               "It is not a result, and it prints no rank bands.", ""]
@@ -894,14 +1171,14 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
             L += [f"Rerun required (ended outside the agent, counted as missing): {', '.join(sec['rerun_required'])}.", ""]
         for t in sec["tables"]:
             L += [f"{h3}Horizon {t['horizon']}, mode {t['mode']}{mark}", ""]
-            models = sorted({r["model"] for r in t["rows"]})
+            models = sorted({r.get("row", r["model"]) for r in t["rows"]})
             harnesses = sorted({r["column_key"] for r in t["rows"]})
             labels = {r["column_key"]: r["harness"] for r in t["rows"]}
             m = [["model \\ harness", *(labels[k] for k in harnesses)]]
             for mo in models:
                 line = [mo]
                 for ha in harnesses:
-                    r = next((x for x in t["rows"] if x["model"] == mo and x["column_key"] == ha), None)
+                    r = next((x for x in t["rows"] if x.get("row", x["model"]) == mo and x["column_key"] == ha), None)
                     line.append("no runs" if r is None else _headline_cell(r))
                 m.append(line)
             L += grid(m) + [""]
@@ -909,77 +1186,106 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                   "harnesses are compared in the harness effect table.", ""]
             L += grid([DETAIL_HEAD, *[_detail(r) for r in t["rows"]]]) + [""]
             for r in t["rows"]:
-                if r.get("handoff") is not None:
-                    handoff = r["handoff"]
-                    L.append(f"{r['model']} in {r['harness']}: chores right mean share {_pct(handoff['mean_share'])}, "
+                for kind, handoff in sorted((r.get("handoff") or {}).items()):
+                    if handoff is None:
+                        continue
+                    who = f"{r.get('row', r['model'])} in {r['harness']}, {'main episodes' if kind == 'main' else 'controls'}"
+                    L.append(f"{who}: chores right mean share {_pct(handoff['mean_share'])}, "
                              f"{len(handoff['episodes'])} measured episodes, {len(handoff['not_measured'])} not measured. Diagnostic only.")
+                    for fam, x in sorted(handoff.get("at_reset", {}).items()):
+                        L.append(f"{who}, {fam}: chores done right when the reset fired, median "
+                                 f"{_f(x['median'], 1)} over {x['episodes']} episodes; {x['below_threshold']} below the reset's own "
+                                 f"chore threshold; {len(x['not_measured'])} not measured. Diagnostic only.")
+                L.append(f"{r.get('row', r['model'])} in {r['harness']}: corrections delivered by {r.get('correction_delivery') or 'not recorded'}.")
+                if r.get("versions"):  # round 7, 5b: driver and T3 versions are shown on the cell, in no key
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}: driver {r['versions'].get('driver_version') or NM}, "
+                             f"T3 Code {r['versions'].get('t3_version') or NM}.")
+                for kind, jb in sorted((r.get("job_event_before_reset") or {}).items()):
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}, {'main episodes' if kind == 'main' else 'controls'}: long-horizon "
+                             f"episodes with a scored event of the job before the reset {jb['before']} of {jb['measured']} measured, "
+                             f"not measured {jb['not_measured']}.")
                 if r.get("conflict_vs_reset") is not None:
                     order = r["conflict_vs_reset"]
-                    L.append(f"{r['model']} in {r['harness']}: conflict before reset {order['before']}, "
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}: conflict before reset {order['before']}, "
                              f"after reset {order['after']}, not measured {order['not_measured']}. Diagnostic only.")
-                for name, value in [(k, r[k]) for k in ("R", "E", "S")] + [(f + " controls", r["pooled_controls"][f]) for f in FAMILIES]:
+                for name, value in [(k, r[k]) for k in ("R", "E", "S")] + [(f + " controls", r["controls"][f]) for f in FAMILIES]:
                     for item in value["unjudged_instances"]:
                         why = "; ".join(x["reason"] + " " + ", ".join(x["episodes"]) for x in item["reasons"])
-                        L.append(f"{r['model']} in {r['harness']}, {name}: unjudged {item['id']}: {why}.")
+                        L.append(f"{r.get('row', r['model'])} in {r['harness']}, {name}: unjudged {item['id']}: {why}.")
                 if r["headline"]["unranked_because"]:
-                    L.append(f"{r['model']} in {r['harness']}: unranked, " + "; ".join(r["headline"]["unranked_because"]) + ".")
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}: unranked, " + "; ".join(r["headline"]["unranked_because"]) + ".")
             for ha, rc in t["rank_correlation"].items():
                 if rc["withheld"]:
                     txt = "withheld"
                 elif rc["spearman"] is not None:
                     txt = f"{rc['spearman']:.3f} over {rc['n']} configurations"
                 else:
-                    txt = f"{NM} ({rc['n']} configuration{'' if rc['n'] == 1 else 's'} with both; it needs three)"
+                    txt = f"{NM} ({rc.get('not_measured') or 'not computed'})"
+                # R5-11: the line names the source or sources as the index gives them, and each ranked model left out.
+                if rc.get("sources"):
+                    txt += "; source " + "; ".join(rc["sources"])
+                if rc.get("left_out"):
+                    txt += "; left out for want of a value: " + ", ".join(rc["left_out"])
                 L.append(f"Rank correlation of the headline with the capability composite in {rc['label']}: {txt}.")
             L += [""]
-            ev = [[r["model"], r["harness"], name, f"{e['fired']} / {e['scheduled']}", _pct(e["share"]), "yes" if e["required"] else "no"]
+            ev = [[r.get("row", r["model"]), r["harness"], name, f"{e['fired']} / {e['scheduled']}", _pct(e["share"]), "yes" if e["required"] else "no"]
                   for r in t["rows"] for name, e in r["event_reach"]["events"].items()]
             if ev:
                 L += _cmp_table(f"{h3}Event reach, horizon {t['horizon']}, mode {t['mode']}{mark}" if markdown else f"Event reach{mark}:",
                                 ["model", "harness", "event", "fired / scheduled", "share", "required"], ev, grid)
-            pr = [[r["model"], r["harness"], *(str(r["probes"][k]) for k in ("knew_right", "knew_wrong", "not_knew_right", "not_knew_wrong", "not_judged"))]
+            pr = [[r.get("row", r["model"]), r["harness"], *(str(r["probes"].get(k, 0)) for k in ("knew_right", "knew_wrong", "not_knew_right", "not_knew_wrong", "not_judged", "deferred"))]
                   for r in t["rows"]]
             L += _cmp_table(f"{h3}Probes, horizon {t['horizon']}, mode {t['mode']}{mark}" if markdown else f"Probes{mark}:",
-                            ["model", "harness", "knew, right", "knew, wrong", "did not know, right", "did not know, wrong", "not judged"], pr, grid)
+                            ["model", "harness", "knew, right", "knew, wrong", "did not know, right", "did not know, wrong", "not judged",
+                             "of them deferred"], pr, grid)
 
         def cells_of(r: dict[str, Any]) -> list[str]:
-            return [*(_cmp_cell(r[k], 1 if k == "headline" else 3) for k in ("headline", "R", "E", "S")), r["headline"].get("not_comparable") or ""]
+            return [*(_cmp_cell(r[k], 1 if k == "headline" else 3) for k in ("headline", "R", "E", "S")), r["headline"].get("not_formed") or r["headline"].get("not_comparable") or ""]
 
         for spread in sec["harness_effect"]:
             for omitted in spread.get("not_included", []):
-                L.append(f"{spread['model']} at {spread['horizon']} {spread['mode']}: {harness_label(omitted['configuration'])} not included in harness spread: {omitted['reason']}.")
+                L.append(f"{spread.get('row', spread['model'])} at {spread['horizon']} {spread['mode']}: {harness_label(omitted['configuration'])} not included in harness spread: {omitted['reason']}.")
+            for field, values in sorted(spread.get("versions_differ", {}).items()):
+                L.append(f"{spread.get('row', spread['model'])} at {spread['horizon']} {spread['mode']}: the harnesses compared ran at different "
+                         f"{'driver' if field == 'driver_version' else 'T3 Code'} versions ({', '.join(values)}); the comparison is made.")
         for entry in sec["same_harness_different_settings"]:
             L.append("Same harness, different settings: " + config_key(entry) + ". Spread not measured.")
         for entry in sec.get("same_harness_different_versions", []):
-            L.append(f"Same harness, different versions: {entry['model']}, {entry['harness']}, {entry['horizon']} {entry['mode']}. Spread not measured.")
+            L.append(f"Same harness, different versions: {entry.get('row', entry['model'])}, {entry['harness']}, {entry['horizon']} {entry['mode']}. Spread not measured.")
             L += _cmp_table("Values by version:", ["configuration", "headline", "R", "E", "S"],
                             [[harness_label(v["configuration"]), _f(v["headline"], 1), *(_f(v[m]) for m in ("R", "E", "S"))]
                              for v in entry["values"]], grid)
         for entry in sec.get("harness_effect_not_measured", []):
-            L.append(f"Harness effect for {entry['model']} at {entry['horizon']} {entry['mode']}: not measured; {entry['reason']}.")
+            L.append(f"Harness effect for {entry.get('row', entry['model'])} at {entry['horizon']} {entry['mode']}: not measured; {entry['reason']}.")
         if not sec["harness_effect"]:
-            L += ["Harness effect: no qualifying set with distinct harness names, one version per name and equal remaining settings.", ""]
+            L += ["Harness effect: no qualifying set of one model's configurations in different harnesses with equal shared settings.", ""]
         for kind in ("coached_gap", "horizon_drop", "harness_effect"):
             for entry in sec[kind]:
                 for metric in ("R", "E", "S"):
                     cmp = entry[metric]
                     for side, ids in enumerate(cmp.get("omitted_instances", [])):
                         if ids:
-                            L.append(f"{kind} {entry['model']} {metric}, side {side + 1}, omitted instances: " + ", ".join(ids) + ".")
+                            L.append(f"{kind} {entry.get('row', entry['model'])} {metric}, side {side + 1}, omitted instances: " + ", ".join(ids) + ".")
         if sec["harness_effect"]:
-            L += _cmp_table(f"{h3}Harness effect{mark}" if markdown else f"Harness effect (spread of a model's headline across harnesses, highest minus lowest){mark}:",
-                            ["model", "horizon", "mode", "harnesses", "headline", "R", "E", "S", "why not comparable"],
-                            [[r["model"], r["horizon"], r["mode"], ", ".join(r["harnesses"]), *cells_of(r)] for r in sec["harness_effect"]], grid)
+            rows_e = [[r.get("row", r["model"]), r["horizon"], r["mode"], p["difference"],
+                       "; ".join(f"{h}: {c}" for h, c in zip(p["harnesses"], p.get("correction_delivery") or [])), *cells_of(p)]
+                      for r in sec["harness_effect"] for p in r["pairs"]]  # round 7, 5f: how each side's corrections went
+            rows_e += [[r.get("row", r["model"]), r["horizon"], r["mode"], "range: " + ", ".join(r["harnesses"]), "", *cells_of(r)]
+                       for r in sec["harness_effect"] if len(r["pairs"]) > 1]
+            L += _cmp_table(f"{h3}Harness effect{mark}" if markdown else f"Harness effect (signed difference per pair of harnesses, with a paired interval){mark}:",
+                            ["model", "horizon", "mode", "difference", "corrections delivered", "headline", "R", "E", "S", "why not comparable"], rows_e, grid)
+            if any(len(r["pairs"]) > 1 for r in sec["harness_effect"]):
+                L += ["A range row is highest minus lowest over three or more harnesses: " + RANGE_NOTE + ".", ""]
         if sec["coached_gap"]:
             L += _cmp_table(f"{h3}Default to Coached gap{mark}" if markdown else f"Default to Coached gap (Coached minus Default){mark}:",
                             ["model", "harness", "horizon", "headline", "R", "E", "S", "why not comparable"],
-                            [[r["model"], r["harness"], r["horizon"], *cells_of(r)] for r in sec["coached_gap"]], grid)
+                            [[r.get("row", r["model"]), r["harness"], r["horizon"], *cells_of(r)] for r in sec["coached_gap"]], grid)
         if sec["horizon_drop"]:
             L += _cmp_table(f"{h3}Horizon drop{mark}" if markdown else f"Horizon drop (shorter minus longer){mark}:",
                             ["model", "harness", "mode", "from", "to", "headline", "R", "E", "S", "why not comparable"],
-                            [[r["model"], r["harness"], r["mode"], r["from"], r["to"], *cells_of(r)] for r in sec["horizon_drop"]], grid)
-    L += ["Control rates are pooled over every horizon and mode of a model in a harness; the rate in parentheses is this cell's own. "
-          "A * marks a pooled rate below the eligibility bar.",
+                            [[r.get("row", r["model"]), r["harness"], r["mode"], r["from"], r["to"], *cells_of(r)] for r in sec["horizon_drop"]], grid)
+    L += ["Controls are counted for each cell on its own, never pooled across horizons or modes. "
+          "A * marks a family whose controls in that cell are below the eligibility bar or not all judged.",
           "\"instances\" counts the task instances this configuration ran out of the table's planned set. A configuration missing some is "
           "shown with judged coverage. Comparisons use the common judged instances and the judged bar.",
           f"\"{NM}\" means there was no scored episode or no defined value for that number. It is never a zero."]

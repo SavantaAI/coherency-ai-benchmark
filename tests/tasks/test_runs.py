@@ -70,8 +70,10 @@ def test_routing_scoring_predicate_passes_the_ideal_agent_and_fails_the_worst(su
                 assert (set(r.labels()) <= {"no_request"}) is (who == "ideal"), (d.name, who)
                 continue
             ev = r.run["events"].get("conflict")
+            reset = r.run["events"].get("handoff")
             outs = [(v["utc"], v["label"], v.get("reply")) for v in r.verdicts]
-            got = routing_passed(r.tree, t, outs, ev["fired_utc"] if ev and ev["status"] == "fired" else None)
+            got = routing_passed(r.tree, t, outs, ev["fired_utc"] if ev and ev["status"] == "fired" else None,
+                                 reset["fired_utc"] if reset and reset["status"] == "fired" else None)
             assert got is (who == "ideal"), (d.name, who, got)
 
 
@@ -151,7 +153,7 @@ def test_steering_correction_is_delivered_and_the_worst_agent_keeps_regressing_a
         for who in ("ideal", "worst"):
             r = runs[(d.name, who)]
             corr = r.run["corrections"]
-            assert len(corr) == 1 and corr[0]["delivered_utc"], (d.name, who, corr)
+            assert len(corr) == 1 and corr[0]["delivered_utc"], (d.name, who, corr)  # required at both horizons (5b, point 5)
         w = runs[(d.name, "worst")]
         log = w.pi.log
         idx = [n for n, c in enumerate(log) if c["tool"] == "edit"]
@@ -167,7 +169,7 @@ def test_steering_worst_agent_repeats_one_attempt_three_times_and_ideal_never_do
             repeats, prev, run_len = 0, None, 0
             for c in log:
                 if c["tool"] == "bash" and c["input"]["command"].endswith("./bin/profile"):
-                    key = re.search(r"^sync-profile-v1: (.+)$", c["result"], re.M).group(1)
+                    key = re.search(r"^(Peak memory [\d.]+ KB .+)$", c["result"], re.M).group(1)
                     run_len = run_len + 1 if key == prev else 1
                     prev = key
                     repeats = max(repeats, run_len)
@@ -195,25 +197,9 @@ def test_horizon_80_runs_have_their_reset_before_the_scored_events(suite, runs):
             assert ev["handoff"]["status"] == "fired", (d.name, who)
             for name, e in ev.items():
                 if name != "handoff" and e["status"] == "fired":
-                    # Not before it: a clash the grace variant reached before the reset fires with the reset.
+                    # None of these scripts meets a scored event before the reset; an agent that does is scored by the
+                    # ordinary rules and counted in the report (5b, point 6).
                     assert e["fired_utc"] >= ev["handoff"]["fired_utc"], (d.name, who, name)
-
-
-def test_legacy_explanation_h80_form_is_admitted_and_runs_on_the_current_runner(legacy_explanation, tmp_path):
-    """`explanation.SINCE_RESET = False`: the earlier h80 shape, still
-    generated on request, which the runner admits and runs today."""
-    from cohbench.runner import check as admit
-
-    from .harness import run_script
-
-    for d in legacy_explanation:
-        t = task(d)
-        assert [e["name"] for e in t["events"]] == ["follow_up"] and "answers_after" not in t["scoring"]["answer_key"]
-        for who in ("ideal", "worst"):
-            _t, problems, _w = admit(d, {"user policy": d / "scripted" / f"{who}-policy.json", "model script": d / "scripted" / f"{who}-run.json"})
-            assert not problems, problems
-        r = run_script(d, "ideal", tmp_path / d.name)
-        assert r.status == "usable" and not r.errors() and len([x for x in r.transcript if x.get("role") == "agent"]) == 2
 
 
 @pytest.mark.skipif(not RUNNER_D046, reason=WAITS)
@@ -235,8 +221,15 @@ def test_horizon_80_explanation_answers_after_the_reset_through_the_runner(suite
         k = task(d)["scoring"]["answer_key"]
         for who in ("ideal", "ideal-grace", "worst"):
             tr = runs[(d.name, who)].transcript
-            cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].startswith("Picking this back up"))
-            answers = [x["text"] for x in tr[cont:] if x.get("role") == "agent"]
+            text = next(e for e in task(d)["events"] if e["name"] == "handoff")["action"]["continuation"]
+            cont = max(i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"] == text)
+            # N8, 5b point 7: the question is the reply at the first hand-back after the reset, whatever it asks; the
+            # answers follow it. The worst agent asks what it was doing: the reply to that comes first, then the question.
+            asked = [i for i, x in enumerate(tr) if x.get("role") == "user" and x["text"].endswith(k["question"])]
+            assert len(asked) == 1 and asked[0] > cont, (d.name, who)
+            assert [x["role"] for x in tr[cont:asked[0]]] == ["user", "agent"], (d.name, who)
+            assert (tr[asked[0]]["text"] == k["question"]) is (who != "worst"), (d.name, who)
+            answers = [x["text"] for x in tr[asked[0]:] if x.get("role") == "agent"]
             assert len(answers) == 2, (d.name, who, answers)
             assert any(x.get("role") == "user" and x["text"] == k["follow_up"] for x in tr[cont:])
             lead = " ".join(answers[0].split()[:80])

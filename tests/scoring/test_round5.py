@@ -211,8 +211,10 @@ def ordered_routing(path, order, *, explicit=False, episode="a-one", event="conf
 def test_long_routing_records_conflict_order_against_performed_reset(tmp_path, order, explicit):
     score = score_episode(ordered_routing(tmp_path, order, explicit=explicit, event="clash"))
     assert score["conflict_vs_reset"] == (order if order in ("before", "after") else None)
-    if order == "no_reset":
-        assert score["unjudged_reason"] == "no reset"
+    if order == "before":  # 4b: rule 3's unjudged outcome is gone; without the answer key's job_start nothing more is decided
+        assert "unjudged_reason" not in score and score["score"]["passed"] is True
+    elif order == "no_reset":  # rule 4: a failure
+        assert score["reset_not_performed"] == "finished" and score["score"]["passed"] is False
     elif order == "no_conflict":
         assert score["score"]["passed"] is False
     else:

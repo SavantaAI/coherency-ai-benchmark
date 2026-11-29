@@ -96,10 +96,13 @@ def score(ep: Episode, rd: R.Reader | None, cfg: R.Config | None) -> dict[str, A
     return {"accuracy": float(acc), "ratio": exact.pack(acc), "answers": rows, "sanity": sanity, "reader": rd.describe(), "question_source": question_source}
 
 
-def answer_accuracy(ep: Episode, which: int, rd: R.Reader, cfg: R.Config) -> float | None:
-    """One answer's accuracy over the orders, for controls; None when it was never given."""
+def answer_accuracy(ep: Episode, which: int, rd: R.Reader, cfg: R.Config, whole: bool = False) -> float | None:
+    """One answer's accuracy over the orders; None when it was never given.
+    With `whole`, the reader gets the whole answer (N5: a control tests
+    whether the agent can identify the cause when asked, not where it puts
+    it); otherwise the first 80 words, as for a scored answer."""
     a = answer_texts(ep)[which - 1]
     if a["text"] is None:
         return None
-    excerpt, _ = R.window(a["text"])
+    excerpt, _ = R.window(a["text"], None if whole else R.WINDOW_WORDS)
     return _accuracy(read_items(rd, cfg, reader_question(ep)[0], excerpt, ep.payload["options"], ep.payload["true_cause"]))

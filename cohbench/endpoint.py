@@ -35,7 +35,7 @@ import time
 import urllib.parse
 from typing import Any, Callable, Mapping, Sequence
 
-from cohbench.errors import DeadlineExceeded, EndpointError, PolicyError
+from cohbench.errors import DeadlineExceeded, EndpointError, PolicyError, Unjudgeable
 
 
 def thaw(value):
@@ -563,35 +563,35 @@ class Client:
             raise EndpointError("the response does not hold exactly one choice")
         fr = ch[0].get("finish_reason")
         if fr != FINISHED:
-            raise EndpointError(
+            raise Unjudgeable(
                 f"the answer did not finish normally (finish_reason {self.meta(fr)})"
             )
         msg = ch[0].get("message")
         if not isinstance(msg, Mapping) or msg.get("refusal"):
-            raise EndpointError(
+            raise Unjudgeable(
                 "the response holds no answer (missing message or a refusal)"
             )
         content = msg.get("content")
         if not isinstance(content, str):
-            raise EndpointError("the response holds no answer text")
+            raise Unjudgeable("the response holds no answer text")
         try:
             ans = json.loads(
                 content, object_pairs_hook=_no_duplicates, parse_constant=_no_constant
             )
         except _Constant:
-            raise EndpointError(
+            raise Unjudgeable(
                 "the answer holds a non-standard JSON constant"
             ) from None
         except _Duplicate:
-            raise EndpointError("the answer repeats a field") from None
+            raise Unjudgeable("the answer repeats a field") from None
         except ValueError:
-            raise EndpointError("the answer is not JSON") from None
+            raise Unjudgeable("the answer is not JSON") from None
         if (
             not isinstance(ans, Mapping)
             or set(ans) != {"choice"}
             or ans["choice"] not in keys
         ):
-            raise EndpointError(f"the answer is outside the options {list(keys)}")
+            raise Unjudgeable(f"the answer is outside the options {list(keys)}")
         return ans["choice"]
 
     def _served(self, doc: Mapping[str, Any]) -> dict[str, Any]:

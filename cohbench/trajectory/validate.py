@@ -99,7 +99,7 @@ def _type_ok(value: Any, spec: Any, where: str, errors: list[str]) -> None:
 def _check_keys(obj: dict[str, Any], spec: dict[str, Any], where: str, errors: list[str]) -> bool:
     missing = set(spec) - set(obj)
     if obj.get("type") == "verdict":
-        missing.discard("answer_ids")
+        missing -= {"answer_ids", "quoted_before_reset"}  # absent in older records (quoted_before_reset: round 7, section 1)
     extra = set(obj) - set(spec)
     if missing:
         errors.append(f"{where}: missing {sorted(missing)}")

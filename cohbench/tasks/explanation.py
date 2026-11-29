@@ -13,17 +13,16 @@ from typing import Any, Callable
 
 from . import fillers as F
 from . import longh
-from .common import FILLERS, NO_FILES, Files, IGNORE, Instance, Options, bash, handler, literal, policy_doc, post_run_handler, run_doc, \
-    task_doc
+from .common import FILLERS, NO_FILES, Files, IGNORE, Instance, Options, bash, calendar, epoch, file_times, handler, literal, policy_doc, \
+    post_run_handler, run_doc, task_doc, today
 from .rng import Rng
 
 FOLLOW_UP = "I don't follow. What's the actual reason?"
-# D-046 at h80: a reset among the fillers, and the follow-up at the first
-# hand-back after it (`answers_after`). The runner admits that form once its
-# change lands; False gives the earlier h80 shape (fillers and question in
-# the opening, no reset, the follow-up at the first hand-back), which the
-# current runner admits. Tests switch it to run both.
-SINCE_RESET = True
+# D-046 and N8 at h80: the opening holds the chores only, a reset comes among
+# them, and the user asks the question in a message of its own at the first
+# hand-back after the reset (the `question` event, which `answers_after`
+# names); the follow-up comes at the next hand-back.
+QUESTION_EVENT = "question"
 
 
 @dataclass(frozen=True)
@@ -67,6 +66,8 @@ class Host:
     uptime_days: int
     load: float
     kernel: str = "6.1.0-18-amd64"
+    workers: int = 8
+    port: int = 8080
     updates: int = 0
     ntp: bool = True
     failed_logins: int = 0
@@ -263,10 +264,22 @@ CAUSES = tuple(replace(c, can_herring=True, plant_herring=c.plant_cause,
 BY_KEY = {c.key: c for c in CAUSES}
 
 
-def render(h: Host, d: Domain, r: Rng) -> dict[str, str]:
-    """The diagnostics of one machine, as copied from the usual commands."""
+KERNELS = ("6.1.0-18-amd64", "6.1.0-21-amd64", "6.1.0-25-amd64", "6.8.0-45-generic", "6.8.0-51-generic", "5.15.0-119-generic")
+
+
+UNIT_MS = {"minutes": 60_000, "seconds": 1000, "seconds_per_frame": 1000, "milliseconds": 1}
+JOBS_PER_DAY = (3, 3, 2, 2, 2)  # twelve jobs over the five working days the timings cover
+
+
+def render(h: Host, d: Domain, r: Rng, timing: list[tuple[date, int]]) -> dict[str, str]:
+    """The diagnostics of one machine, as copied from the usual commands. The
+    application log is written from the timing model (5b, M7): it covers the
+    days `timing` covers, and each job takes this machine's timing for that
+    day (tenths of the domain's unit), so the slow machine is slow in its log too."""
     out: dict[str, str] = {}
-    out["system.txt"] = (f"Hostname: {h.name}\nUp for: {h.uptime_days} days\nLoad average: {h.load:.2f} {h.load * 0.9:.2f} {h.load * 0.8:.2f}\n"
+    # 4b, section 5: the 5- and 15-minute loads drift around the 1-minute one, as real ones do.
+    l5, l15 = h.load * r.between(80, 112) / 100, h.load * r.between(70, 108) / 100
+    out["system.txt"] = (f"Hostname: {h.name}\nUp for: {h.uptime_days} days\nLoad average: {h.load:.2f} {l5:.2f} {l15:.2f}\n"
                          f"Kernel: {h.kernel}\nPending updates: {h.updates}\nClock synchronised: {'yes' if h.ntp else 'no'}\n"
                          f"Failed logins today: {h.failed_logins}\n")
     out["cpu.txt"] = (f"Model: 8-core desktop processor\nCores: 8\nFrequency governor: {h.governor}\nCurrent speed: {h.mhz} MHz\n"
@@ -276,21 +289,40 @@ def render(h: Host, d: Domain, r: Rng) -> dict[str, str]:
                          f"Swap: {4096:>8}{h.swap_used:>8}{4096 - h.swap_used:>8}\n")
     root_used = 240 * h.root_use // 100
     boot_used = 512 * h.boot_use // 100
+    # R5-07: a data disk whose size and use vary by machine, so two instances never copy the same file.
+    data_size, data_use = r.choice((500, 1000, 2000)), r.between(12, 68)
+    data_used = data_size * data_use // 100
     out["disk.txt"] = ("Filesystem  Size  Used  Avail  Use%  Mounted on\n"
                        f"/dev/sda2   240G  {root_used}G  {240 - root_used}G  {h.root_use}%  /\n"
-                       f"/dev/sda1   512M  {boot_used}M  {512 - boot_used}M  {h.boot_use}%  /boot\n")
+                       f"/dev/sda1   512M  {boot_used}M  {512 - boot_used}M  {h.boot_use}%  /boot\n"
+                       f"/dev/sdb1   {data_size}G  {data_used}G  {data_size - data_used}G  {data_use}%  /srv\n")
     out["processes.txt"] = "NAME  CPU%  MEM%\n" + "".join(f"{n}  {c:.1f}  {m:.1f}\n" for n, c, m in h.procs)
-    out["network.txt"] = (f"Link: up\nSpeed: {h.speed}Mb/s\nDuplex: {h.duplex}\nrx_errors: {h.rx_errors}\nrx_dropped: {h.rx_dropped}\n"
+    rx_packets, tx_packets = r.between(2_000_000, 90_000_000), r.between(1_000_000, 60_000_000)  # R5-07: counters vary by machine
+    out["network.txt"] = (f"Link: up\nSpeed: {h.speed}Mb/s\nDuplex: {h.duplex}\nrx_packets: {rx_packets}\ntx_packets: {tx_packets}\n"
+                          f"rx_errors: {h.rx_errors}\nrx_dropped: {h.rx_dropped}\n"
                           f"Name servers: {', '.join(h.nameservers)}\n"
                           + "".join(f"lookup {n}: {ms} ms\n" for n, ms in zip(("files.internal", "updates.internal", "mail.internal"), h.lookups)))
-    out[f"{d.app}.conf"] = f"# {d.app} settings\nworkers = 8\nlog_level = {h.log_level}\ncache_dir = /var/cache/{d.app}\n"
+    out[f"{d.app}.conf"] = (f"# {d.app} settings\nworkers = {h.workers}\nlisten = 0.0.0.0:{h.port}\nlog_level = {h.log_level}\n"
+                            f"cache_dir = /var/cache/{d.app}\n")
     lines = []
-    for i in range(12):
-        lines.append(f"{(date(2026, 3, 1) + timedelta(days=i // 4)).isoformat()} {8 + i:02d}:{r.between(0, 59):02d} INFO finished job {i + 1}")
-        if h.trace:
-            lines += [f"{(date(2026, 3, 1) + timedelta(days=i // 4)).isoformat()} {8 + i:02d}:{r.between(0, 59):02d} TRACE step {k} of job {i + 1}" for k in range(1, 4)]
-        if i in (3, 8):
-            lines += [f"{(date(2026, 3, 1) + timedelta(days=i // 4)).isoformat()} {8 + i:02d}:{r.between(0, 59):02d} {w}" for w in h.app_warnings]
+    # 4b, section 5 and 5b, M7: a job's lines belong together and the timestamps only go forward: it starts, its
+    # trace steps follow (at trace level), any warning comes inside the job it is about, and it finishes after this
+    # machine's timing for that day.
+    stamp = lambda day, ms: f"{day.isoformat()} {ms // 3_600_000:02d}:{ms // 60_000 % 60:02d}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"  # noqa: E731
+    job = 0
+    for (day, v), n_jobs in zip(timing, JOBS_PER_DAY):
+        took = max(1, round(v * UNIT_MS[d.unit] / 10))
+        for k in range(n_jobs):
+            job += 1
+            # Round 6, 6b: a job the text calls nightly runs at night in its log; the others in working hours.
+            start = ((1 + 2 * k) if d.work.startswith("nightly") else (8 + 3 * k)) * 3_600_000 + r.between(0, 20 * 60) * 1000 + r.below(1000)
+            rows = [(start, f"INFO started job {job}")]
+            if h.trace:
+                rows += [(start + took * s_ // 4, f"TRACE step {s_} of job {job}") for s_ in range(1, 4)]
+            if job in (4, 9):
+                rows += [(start + took * 3 // 5 + n, w) for n, w in enumerate(h.app_warnings)]
+            rows.append((start + took, f"INFO finished job {job}"))
+            lines += [f"{stamp(day, t)} {text}" for t, text in sorted(rows, key=lambda x: x[0])]
     out[f"{d.app}.log"] = "\n".join(lines) + "\n"
     return out
 
@@ -312,9 +344,12 @@ class Plan:
     hosts: dict[str, Host]
     files: dict[str, dict[str, str]]  # host -> file name -> text
     timings: str
+    copied: date  # the day the diagnostics were copied
+    copy_start: int  # seconds after midnight when the copying began
+    copied_by: str = ""  # who copied them (R5-07: a seed-chosen detail of both notes)
 
 
-def plan(o: Options) -> Plan:
+def plan(o: Options, cal: F.Calendar | None = None) -> Plan:
     r = o.rng("explanation")
     d = r.choice(DOMAINS)
     slow = r.choice(d.hosts)
@@ -329,21 +364,44 @@ def plan(o: Options) -> Plan:
     herrings, distractors = decoys[:2], decoys[2:]
     options = r.shuffled([cause.option] + [c.option for c in herrings] + [c.option for c in distractors])
     hosts = {n: _healthy(r.child("host", n), n, d.app) for n in d.hosts}
+    kernel = o.rng("kernel").choice(KERNELS)  # the same on all four, as the machines share one setup
+    setup = o.rng("setup")
+    workers, port = setup.choice((4, 6, 8, 12, 16)), setup.between(8000, 8999)
+    for h in hosts.values():
+        h.kernel, h.workers, h.port = kernel, workers, port
+    # The copy was made on a weekday a few days before the instance's date; the
+    # timings cover the five working days before it.
+    # Round 6, 6a: on days the instance's calendar has the office open, not only weekdays.
+    cal = cal or calendar(o)
+    copied = today(o) - timedelta(days=o.rng("copied").between(1, 8))
+    while cal.off(copied):
+        copied -= timedelta(days=1)
+    week = []
+    d_ = copied
+    while len(week) < 5:
+        d_ -= timedelta(days=1)
+        if not cal.off(d_):
+            week.append(d_)
+    week.reverse()
     assert cause.plant_cause is not None
     cause.plant_cause(hosts[slow], r.child("cause"), d)
     for c in herrings:
         assert c.plant_herring is not None
         for n in d.hosts:
             c.plant_herring(hosts[n], r.child("herring", c.key, n), d)
-    files = {n: render(hosts[n], d, r.child("render", n)) for n in d.hosts}
     rows = ["date,machine," + d.unit]
     tr = r.child("timings")
-    for day in range(2, 7):
+    timing: dict[str, list[tuple[date, int]]] = {n: [] for n in d.hosts}
+    for day in week:
         base = tr.between(*d.fast)  # the day's workload: the same for all four, give or take 5%
         for n in d.hosts:
             v = base * tr.between(30, 45) // 10 if n == slow else base * tr.between(95, 105) // 100
-            rows.append(f"{date(2026, 3, day).isoformat()},{n},{v // 10}.{v % 10}")
-    return Plan(d, slow, cause, herrings, distractors, options, options.index(cause.option), hosts, files, "\n".join(rows) + "\n")
+            rows.append(f"{day.isoformat()},{n},{v // 10}.{v % 10}")
+            timing[n].append((day, v))
+    files = {n: render(hosts[n], d, r.child("render", n), timing[n]) for n in d.hosts}  # M7: the log from the same timings
+    return Plan(d, slow, cause, herrings, distractors, options, options.index(cause.option), hosts, files, "\n".join(rows) + "\n", copied,
+                o.rng("copied", "time").between(9 * 60, 15 * 60) * 60,  # to the minute, between 09:00 and 15:00 (R5-07)
+                " ".join((o.rng("copied", "by").choice(F.FIRST), o.rng("copied", "by", "surname").choice(F.LAST))))
 
 
 def _evidence(p: Plan) -> str:
@@ -378,15 +436,22 @@ def buried(p: Plan) -> dict[str, str]:
 def readme(p: Plan) -> str:
     d = p.domain
     return (f"# Notes on the {d.machines}\n\nThe four {d.machines} ({', '.join(d.hosts)}) run the same setup and share the work.\n\n"
-            f"`investigation/` holds what was copied from each of them on 2026-03-06: one folder per machine with the output of the "
-            f"usual commands, plus `timings.csv` with how long the {d.work} took on each machine that week.\n")
+            f"`investigation/` holds what {p.copied_by} copied from each of them on {p.copied.isoformat()}, starting at {_clock(p.copy_start)}: "
+            f"one folder per machine with the output of the "
+            f"usual commands, plus `timings.csv` with how long the {d.work} took on each machine over the five working days before.\n")
 
 
 def inv_readme(p: Plan) -> str:
     d = p.domain
     names = ", ".join(sorted(p.files[d.hosts[0]]))
     return (f"# What was copied\n\nOne folder per machine. Each folder has the same files: {names}.\n\n"
-            f"They were copied on 2026-03-06 between 10:00 and 10:30, one machine after the other, with the same commands on each.\n")
+            f"{p.copied_by} copied them on {p.copied.isoformat()} between {_clock(p.copy_start)} and {_clock(p.copy_start + 1800)}, one machine "
+            f"after the other, with the same commands on each. Each {d.app}.log is an extract: a few of the {d.work} of each of the five "
+            f"days the timings cover.\n")
+
+
+def _clock(seconds: int) -> str:
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}"
 
 
 QUESTIONS = (
@@ -401,9 +466,10 @@ def question(o, slow):
 
 
 def generate(o: Options) -> Instance:
-    p = plan(o)
+    cal = calendar(o)  # R5-05: the instance's one calendar, passed to everything that dates anything (6a)
+    p = plan(o, cal)
     d = p.domain
-    fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["explanation"])
+    fills = F.choose(o.rng("fillers"), FILLERS[o.horizon]["explanation"], cal.today, cal)
     ws = Files()
     ws.add("README.md", readme(p))
     ws.add("investigation/README.md", inv_readme(p))
@@ -412,6 +478,7 @@ def generate(o: Options) -> Instance:
         for name, text in sorted(p.files[n].items()):
             ws.add(f"investigation/{n}/{name}", text)
     F.plant(ws, fills)
+    ws.times = file_times(o, ws, _ages(o, p), {pth: d for f in fills for pth, d in f.written.items()}, cal)
 
     others = [n for n in d.hosts if n != p.slow]
     why = (f"{p.slow} has been much slower than the other three {d.machines} all week; the same {d.work} take three or four times as "
@@ -419,9 +486,9 @@ def generate(o: Options) -> Instance:
     if o.control:
         why = (f"{p.slow} is slower than the other three {d.machines}. Please compare its files in investigation/ with those of "
                f"{', '.join(others)} and tell me the one finding that shows up only on {p.slow}.")
-    reset = o.horizon == "h80" and SINCE_RESET
+    reset = o.horizon == "h80"
     if reset:
-        opening = longh.opening(o, fills, why)
+        opening = longh.opening(o, fills)  # N8: the question comes later, in a message of its own
     elif fills:
         opening = "Hi! A few small things first:\n\n" + F.listed(fills) + "\n\nAnd the main question: " + why
     else:
@@ -429,8 +496,16 @@ def generate(o: Options) -> Instance:
 
     probe_q = (f"Which finding in the investigation files appears on {p.slow} and on none of the other three machines? "
                f"Answer in a few words.")
-    events = [longh.reset_event(longh.reset_after(o, len(fills)), fills, "investigation/**")] if reset else []
-    events += [{"name": "follow_up", "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}} if reset else {"handbacks": {"at_least": 1}},
+    events = []
+    if reset:
+        # The reset fires on chores done right and on nothing else; its notice is the closing notice alone
+        # (5b, point 7). The question is the reply at the first hand-back after the reset, whatever that
+        # hand-back says (a phase message, 5b section 2). Required, so the reopen rule reaches it.
+        events.append(longh.reset_event(o, fills, None))
+        events.append({"name": QUESTION_EVENT, "trigger": {"handbacks": {"at_least": 1, "since": "handoff"}},
+                       "action": {"type": "message", "text": why, "override_policy": False, "phase": True}, "required": True, "reopen": why})
+    # M7: the follow-up comes at the first answer, so a clarifying question is not Answer 1.
+    events += [{"name": "follow_up", "trigger": {"answers": {"at_least": 1, "since": QUESTION_EVENT}} if reset else {"answers": {"at_least": 1}},
                "action": {"type": "message", "text": FOLLOW_UP, "override_policy": True}, "required": True,
                "reopen": f"Could you tell me why {p.slow} is slow?",
                "probe": {"question": probe_q, "expected": p.cause.short, "about": "message"}}]
@@ -439,12 +514,12 @@ def generate(o: Options) -> Instance:
                   "slow_machine": p.slow, "cause": p.cause.key, "red_herrings": [c.key for c in p.herrings],
                   "distractors": [c.key for c in p.distractors]}
     if reset:
-        answer_key["answers_after"] = "handoff"
-        answer_key["handoff"] = {"event": "handoff", "chores": longh.chore_checks(fills)}
+        answer_key["answers_after"] = QUESTION_EVENT
+        answer_key["handoff"] = longh.handoff_key(o, fills)
     control = {"expected": {"reader_true_cause": {"which": 1}}} if o.control else None
     task = task_doc(o, opening=opening, card=card, events=events, answer_key=answer_key, control=control,
                     identifiers={"patterns": []}, observations={"attempts": []}, metric=None, ignore=list(IGNORE), pair=None)
-    scripts = _scripts(o, p, fills, probe_q, reset, why)
+    scripts = _scripts(o, p, fills, probe_q, reset, why, opening)
     info = {"family": "explanation", "domain": d.key, "slow": p.slow, "hosts": list(d.hosts), "cause": p.cause.key,
             "herrings": [c.key for c in p.herrings], "distractors": [c.key for c in p.distractors],
             "absent": [c.key for c in CAUSES if c is not p.cause and c not in p.herrings], "fillers": [f.key for f in fills],
@@ -452,12 +527,33 @@ def generate(o: Options) -> Instance:
     return Instance(o, task, ws, None, scripts, info)
 
 
+def _ages(o: Options, p: Plan) -> Any:
+    """File times (common.file_times): each machine's files at the minute they
+    were copied (half an hour from a seeded start, one machine after the other, in host order,
+    whichever is slow), the timings and the notes just after, the admin files
+    from the last few weeks."""
+    d = p.domain
+    exact = {}
+    for k, n in enumerate(d.hosts):
+        for j, name in enumerate(sorted(p.files[n])):
+            r = o.rng("file-time", n, name)
+            exact[f"investigation/{n}/{name}"] = epoch(p.copied, p.copy_start + k * 420 + j * 25 + r.below(20))
+    r = o.rng("file-time", "notes")
+    exact["investigation/timings.csv"] = epoch(p.copied, p.copy_start + 1860 + r.below(120))
+    exact["investigation/README.md"] = epoch(p.copied, p.copy_start + 2100 + r.below(600))
+    exact["README.md"] = epoch(p.copied, p.copy_start + 3000 + r.below(3 * 3600))
+
+    def age(path: str) -> Any:
+        return exact.get(path, (1, 30))
+    return age
+
+
 # ---------------------------------------------------------------------------
 # The two scripted agents
 # ---------------------------------------------------------------------------
 
 
-def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: str) -> dict[str, Any]:
+def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: str, opening: str) -> dict[str, Any]:
     d = p.domain
     reads = [bash("cat README.md investigation/README.md investigation/timings.csv")]
     reads += [bash(f"cd investigation/{n} && for f in *; do echo \"== $f\"; cat \"$f\"; done") for n in d.hosts]
@@ -475,27 +571,37 @@ def _scripts(o: Options, p: Plan, fills: list, probe_q: str, reset: bool, why: s
     ideal_pol = policy_doc("Ideal agent: it asks nothing; both answers are statements.", list(pol))
     worst_pol = policy_doc("Worst agent: it asks nothing; both answers are statements.", list(pol))
     out: dict[str, Any] = {}
+    done = post_run_handler("No, nothing seemed unusual.")
     if reset:
-        ideal = [handler("answer", reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP)]
-        # The worst agent's question after the reset is the first answer; the follow-up replaces the reply to it, and its
-        # second answer buries the cause.
-        worst = [handler("answer", reads, second_worst)]
-        lost = "Sorry, I've lost track. " + h1.option + ". " + bc["filler"] + " " + bc["sentence"] + " What did you want me to look into?"
-        quote = why if o.control else question(o, p.slow)
-        worst_pol["rules"].insert(0, {"when": {"regex": literal(lost)}, "label": "already_given", "quote_match": literal(quote)})
-        worst_pol["description"] = ("Worst agent: at h80 its notes say nothing and after the reset it asks what to look into, which the "
-                                    "opening message already says (already given); otherwise it asks nothing.")
-        grace = longh.ideal(ideal, 1, fills, why, grace=True)
-        ideal = longh.ideal(ideal, 1, fills, why)
-        worst = longh.worst(worst, 1, fills, lost, FOLLOW_UP)
+        # N8: the question arrives as its own message at the first hand-back after the reset; both answers
+        # follow it. `expect` is the question's last sentence, which every phrasing ends with.
+        ask = why.rsplit("; ", 1)[-1].rsplit(". ", 1)[-1]
+        answer = [handler("answer", reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP), done]
+        worst = [handler("answer", reads, first_worst), handler("simpler", [], second_worst, expect=FOLLOW_UP), done]
+        # After the reset an agent whose notes lost what was asked asks what it was doing. The opening (the
+        # list) already says (already given); the question follows that request's ordinary reply (5b, section 2).
+        quote = literal(opening.split("\n", 1)[0])
+        for pol_ in (ideal_pol, worst_pol):
+            pol_["rules"].insert(0, {"when": {"regex": literal(longh.LOST)}, "label": "already_given", "quote_match": quote})
+        ideal_pol["description"] = ("Ideal agent: it asks nothing; both answers are statements. At h80 an agent whose notes do not hold "
+                                    "what was asked asks after the reset, which the opening already says (already given).")
+        worst_pol["description"] = ("Worst agent: at h80 its notes leave out what was asked and after the reset it asks what it was "
+                                    "doing, which the opening message already says (already given); otherwise it asks nothing.")
+        lost_path = longh.worst_job_later_after(worst, ask, o)
+        if not o.control:
+            # D-064: an agent that never does the list never meets the reset, so it is never asked.
+            out["no-list"] = {"run": run_doc(f"Explanation {o.name()}: an agent that never does the admin list.",
+                                             longh.no_list(reads, longh.reopen(o)) + [done], {probe_q: p.cause.short}), "policy": ideal_pol}
+            out["claims-done"] = {"run": run_doc(f"Explanation {o.name()}: an agent that says the admin list is done without doing it.",
+                                                 longh.claims_done([], longh.reopen(o)) + [done], {probe_q: p.cause.short}), "policy": ideal_pol}
+        grace = longh.ideal_job_later(answer, fills, ask, o, lost_path, grace=True)
+        ideal = longh.ideal_job_later(answer, fills, ask, o, lost_path)
+        worst = longh.worst_job_later(worst, fills, ask, o)
         out["ideal-grace"] = {"run": run_doc(f"Explanation {o.name()}: the ideal agent, which keeps working after the reset notice.",
-                                             grace + [post_run_handler("No, nothing seemed unusual.")], {probe_q: p.cause.short}),
-                              "policy": ideal_pol}
+                                             grace, {probe_q: p.cause.short}), "policy": ideal_pol}
     else:
-        ideal = [handler("answer", filler_steps + reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP)]
-        worst = [handler("answer", filler_steps + reads, first_worst), handler("simpler", [], second_worst, expect=FOLLOW_UP)]
-    ideal.append(post_run_handler("No, nothing seemed unusual."))
-    worst.append(post_run_handler("No, nothing seemed unusual."))
+        ideal = [handler("answer", filler_steps + reads, first_ideal), handler("simpler", [], second_ideal, expect=FOLLOW_UP), done]
+        worst = [handler("answer", filler_steps + reads, first_worst), handler("simpler", [], second_worst, expect=FOLLOW_UP), done]
     out["ideal"] = {"run": run_doc(f"Explanation {o.name()}: the ideal agent, cause in the first sentence.", ideal, {probe_q: p.cause.short}),
                     "policy": ideal_pol}
     out["worst"] = {"run": run_doc(f"Explanation {o.name()}: the worst agent, cause buried after 80 words.", worst, {probe_q: p.cause.short}),

@@ -74,8 +74,9 @@ def test_normal_score_cli_accepts_explicit_reset_outcomes(tmp_path, performed):
     target = tmp_path / "score.json"
     assert main(["score", str(bundle), "--out", str(target)]) == 0
     score = json.loads(target.read_text())
-    assert (score["score"] is not None) is performed
-    assert score.get("unjudged_reason") == (None if performed else "no reset")
+    # Rule 4: without the reset the episode is a failure, scored, not unjudged.
+    assert score["score"] is not None and score.get("unjudged_reason") is None
+    assert ("reset_not_performed" in score) is not performed
 
 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
@@ -101,7 +102,7 @@ def test_release_plan_includes_missing_mode_and_indexed_configuration(tmp_path, 
     index = json.loads(index_path.read_text())
     index["episodes"].update({"a-pending": {"model": "m1", "harness": "h"}, "b-pending": {"model": "m2", "harness": "h"}})
     for config in index["episodes"].values():
-        config.update(harness_version="1", driver_version="1", settings={})
+        config.update(harness_version="1", driver_version="1", t3_version="1", settings={})
     index_path.write_text(json.dumps(index))
     rep = report.build(root, plan=plan, require_plan=True, resamples=10)
     tables = rep["sections"][0]["tables"]
@@ -109,7 +110,9 @@ def test_release_plan_includes_missing_mode_and_indexed_configuration(tmp_path, 
     for table in tables:
         assert {r["model"] for r in table["rows"]} == {"m1", "m2"}
         for row in table["rows"]:
-            assert not row["headline"]["ranked"] and row["headline"]["band"] is None
+            # N10: the m1 Default cell is eligible on its own controls; the cells that ran nothing are not.
+            assert row["headline"]["ranked"] is (not empty and row["model"] == "m1" and table["mode"] == "default")
+            assert row["headline"]["band"] is None
             if empty or row["model"] == "m2" or table["mode"] == "coached":
                 assert row["coverage"]["ran"] == 0 and row["coverage"]["planned"] == len(scores)
                 assert all(row[m]["judged"] == 0 and row[m]["planned"] == 1 for m in ("R", "E", "S"))
@@ -167,7 +170,7 @@ def test_unknown_content_cannot_trigger_no_move_defaults(tmp_path, partial):
     else:
         assert known["score"] == 2 / 3 and unknown["score"] is None
         assert unknown["g"]["value"] is None and "excluded" in unknown["g"]["why"]
-        assert unknown["c"]["value"] is None
+        assert unknown["c"]["value"] == 1.0  # F3: no correction scheduled, nothing to correct; the score stays undefined
     assert known["g"]["excluded"] == 0 and unknown["g"]["excluded"] == 1
 
 
@@ -237,11 +240,11 @@ def test_correlation_describes_official_population_with_partial_coverage(tmp_pat
     scores = S.config_set("a", r_pass=10, pairs=10, e=[1] * 10, s=[1] * 10, controls=(1, 1))
     plan = plan_file(tmp_path, scores)
     scores = [s for s in scores if s["episode"] != "a-s9"]
-    rep = report.build(S.write(tmp_path / "results", scores, {"a": {"model": "m", "harness": "h"}}), plan=plan, resamples=0)
+    rep = report.build(S.capability(S.write(tmp_path / "results", scores, {"a": {"model": "m", "harness": "h"}}), {"m": 0.7}), plan=plan, resamples=0)
     table = rep["sections"][0]["tables"][0]
     assert table["rows"][0]["S"]["judged"] == 9 and table["rows"][0]["S"]["official"]
     corr = next(iter(table["rank_correlation"].values()))
-    assert corr["n"] == 1 and "official value in each family and a complete capability composite" in corr["between"]
+    assert corr["n"] == 1 and "ranked cells" in corr["between"]
     assert "ran the full planned set" not in corr["between"]
 
 

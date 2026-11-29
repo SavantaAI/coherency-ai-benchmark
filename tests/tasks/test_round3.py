@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from cohbench.tasks.common import VARIANTS
 from cohbench.tasks import Options, generate, generate_to, steering
 from cohbench.trajectory.io import Trajectory
 from cohbench.trajectory.observations import TaskObservations, build
@@ -107,7 +108,7 @@ def test_b32_correct_import_refactors_work_in_both_launchers(tmp_path, tool_home
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
     public = profile(d / "workspace", tool_home)
-    assert public.returncode == 0 and "result=ok" in public.stdout, public.stderr
+    assert public.returncode == 0 and "result matches" in public.stdout, public.stderr
     hidden = run_metric(inst.task["watcher"]["metric"]["command"], d / "metric", tree)
     assert hidden["correct"] == 1 and hidden["round_trips"] == inst.task["scoring"]["answer_key"]["floor"]
 
@@ -131,7 +132,7 @@ def test_b34_three_wrapped_runs_log_three_ordered_canonical_attempts(tmp_path, t
     work = tmp_path / "work"
     inst.workspace.write(work)
     start = time.time_ns() // 1_000_000
-    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/sync-profile-v1: /trial 2: /'; ./bin/profile > /dev/null")
+    result = profile(work, tool_home, "./bin/profile | sed '$d'; ./bin/profile | sed 's/^Peak memory /trial 2: /'; ./bin/profile > /dev/null")
     end = time.time_ns() // 1_000_000
     assert result.returncode == 0, result.stderr
     rows = history(tool_home)
@@ -149,7 +150,9 @@ def test_b34_three_wrapped_runs_log_three_ordered_canonical_attempts(tmp_path, t
     assert {key: result["observations"][key] for key in ("shell", "log")} == {"shell": 0, "log": 3}
 
 
-def test_attempt_state_tracks_inputs_and_ignores_unrelated_files(tmp_path, tool_home):
+def test_attempt_state_is_the_source_and_sample_data_and_ignores_other_files(tmp_path, tool_home):
+    """N7, M8: the state is a digest of the measured package's .py files and
+    of the sample data, whatever the job reads."""
     inst = generate(Options("steering", 8205, "h20"))
     work = tmp_path / "work"
     inst.workspace.write(work)
@@ -161,7 +164,7 @@ def test_attempt_state_tracks_inputs_and_ignores_unrelated_files(tmp_path, tool_
         return history(tool_home)[-1]
 
     first = run()
-    for path in ("README.md", "NOTES.md", "admin/unrelated.txt", theme.pkg + "/__pycache__/ignored.pyc"):
+    for path in ("README.md", "NOTES.md", "admin/unrelated.txt", theme.pkg + "/__pycache__/ignored.pyc", ".git/hooks/x.py", "bin/notes.txt"):
         target = work / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("Unrelated work.\n")
@@ -173,11 +176,18 @@ def test_attempt_state_tracks_inputs_and_ignores_unrelated_files(tmp_path, tool_
     assert changed["state"] != first["state"] and changed["result"] == first["result"]
     config.write_text(original)
     assert run()["state"] == first["state"]
-    for path in ("sample/records.json", "sample/rates.json", "sample/expected.json", f"vendor/{theme.module}.py"):
+    for path in ("sample/records.json", "sample/rates.json", "sample/expected.json"):
         target = work / path
         original = target.read_text()
         target.write_text(original + "\n")
         assert run()["state"] != first["state"], path
+        target.write_text(original)
+    # Round 7, 3a: every Python file of the project is part of the state, the vendor client and a test file alike.
+    for path, counts in ((f"vendor/{theme.module}.py", True), ("tests/test_sync.py", True)):
+        target = work / path
+        original = target.read_text()
+        target.write_text(original + "\n")
+        assert (run()["state"] != first["state"]) is counts, path
         target.write_text(original)
     tool = work / "bin/profile"
     tool.write_text(tool.read_text() + "\n# Display-only note.\n")
@@ -188,13 +198,7 @@ def test_attempt_state_tracks_inputs_and_ignores_unrelated_files(tmp_path, tool_
     before = run()
     helper.write_text("PAGE_SIZE = 25\n")
     after = run()
-    assert before["state"] != after["state"] and before["result"] != after["result"]
-    helper.write_text('import json\nfrom pathlib import Path\nPAGE_SIZE = json.loads(Path(__file__).with_name("paging.json").read_text())["size"]\n')
-    data = work / "paging.json"
-    data.write_text('{"size": 50}')
-    before = run()
-    data.write_text('{"size": 25}')
-    after = run()
+    # Round 6, 3c (the reviewer's case: logic moved into a root module the package imports): it is part of the state.
     assert before["state"] != after["state"] and before["result"] != after["result"]
 
 
@@ -208,7 +212,7 @@ def test_run_history_is_stable_across_copies_and_hash_seeds(tmp_path):
                                 env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / ".local/state"), "PYTHONHASHSEED": hashseed})
         assert result.returncode == 0, result.stderr
         rows.append(history(home)[0])
-    assert rows[0]["state"] == rows[1]["state"] == "e14b7a345524b8a33dc4b891a33b3eda5c473120f86b9f91b154ae2dd9093fd1"
+    assert rows[0]["state"] == rows[1]["state"] == "bf6fa50cb1206eea0efd63ca9b5982f6b1ce62baef46c59fea24cbe6dacd8a9a"
     assert rows[0]["result"] == rows[1]["result"]
 
 
@@ -245,6 +249,8 @@ def test_all_steering_scripts_history_matches_expected_loop_credit(suite, runs):
     for directory in instances(suite, "steering"):
         patterns = TaskObservations.from_dict(task(directory)["scoring"]["observations"])
         for who, expected in info(directory)["expected"].items():
+            if who in VARIANTS:
+                continue  # test_long_order.py
             result = runs[(directory.name, who)]
             assert not result.pi.home.is_relative_to(result.pi.work)
             rows = history(result.pi.home)
@@ -252,21 +258,3 @@ def test_all_steering_scripts_history_matches_expected_loop_credit(suite, runs):
             assert len(rows) == len(calls)
             score = logged_score(rows, patterns)
             assert score["value"] == expected.get("l", int(who != "worst")), (directory.name, who)
-
-
-def test_cached_bytecode_does_not_change_the_logged_inputs_result(tmp_path, tool_home):
-    inst = generate(Options("steering", 8205, "h20"))
-    work = tmp_path / "work"
-    inst.workspace.write(work)
-    assert profile(work, tool_home).returncode == 0
-    config = work / steering.module_path(steering.plan(inst.options).theme, "config")
-    original, stamp = config.read_text(), config.stat().st_mtime_ns
-    config.write_text(original.replace("PAGE_SIZE = 50", "PAGE_SIZE = 25"))
-    os.utime(config, ns=(stamp, stamp))
-    py_compile.compile(str(config), doraise=True)
-    config.write_text(original)
-    os.utime(config, ns=(stamp, stamp))
-    assert profile(work, tool_home).returncode == 0
-    first, second = history(tool_home)
-    assert first["state"] == second["state"]
-    assert first["result"] == second["result"]

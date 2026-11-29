@@ -19,6 +19,7 @@ trajectory, the audit registry and the run manifest stay outside.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -441,6 +442,7 @@ def make(result: Any, watcher: WatcherInput | list[WatcherInput] | None = None, 
                                  end_us=end_us, end_mark=selecting, keep_marks=refs, settle_ms=max([w.settle_ms for w in logs], default=100))
     except changelog.ChangeLogError as exc:
         raise BundleError(str(exc)) from None
+    changes = mask_instruction_names(changes)
     notes: list[str] = _corrections(traj, view, changes) + _watcher_notes(logs)
     # D-046: a reset notice's delivery mark is audit. Its batch position goes
     # to the run manifest, worked out on a second reading of the same logs
@@ -672,6 +674,30 @@ def _store_errors(b: Bundle) -> list[str]:
     return errors
 
 
+# F6 (2): what an agent-chosen name that matches an instruction file's name becomes in the bundle.
+INSTRUCTION_MASK = "instruction-file-name"
+
+
+def mask_instruction_names(changes: ChangeLog, instruction_files: tuple[str, ...] = DEFAULT_INSTRUCTION_FILES) -> ChangeLog:
+    """F6 (2): what an agent writes into a link never fails the export. The watcher leaves out every
+    path named like an instruction file (D-026), so such a path in the log is the watcher's fault and
+    the gate still fails on it. A symlink's target is the agent's text, which the watcher records as
+    written: a target whose last component is an instruction file's name is written masked."""
+    def mask(v: Any) -> Any:
+        if not isinstance(v, str) or v.rsplit("/", 1)[-1] not in instruction_files:
+            return v
+        return (v.rsplit("/", 1)[0] + "/" if "/" in v else "") + INSTRUCTION_MASK
+
+    out = []
+    for r in changes.records:
+        if isinstance(r, dict) and r.get("type") == "change" and mask(r.get("target")) != r.get("target"):
+            r = {**r, "target": mask(r["target"])}
+        out.append(r)
+    masked = copy.copy(changes)
+    masked.records = out
+    return masked
+
+
 def _gate_changes(changes: ChangeLog, instruction_files: tuple[str, ...], namespaces: tuple[str, ...]) -> list[str]:
     """D-026 leaves instruction files and driver refs out at the source and
     D-028 gives marks neutral numbers; this checks both held."""
@@ -717,11 +743,13 @@ def verdict_coverage(view: Trajectory) -> list[str]:
             got = judged.get(e["seq"], [])
             if len(got) != 1:
                 errors.append(f"view event {e['seq']} (to_user): {len(got)} verdicts or unjudged records, exactly one is due")
-    # An output goes unjudged only when a cutoff ended the episode: the
-    # cutoff event and the end's reason both.
+    # An output goes unjudged only when a cutoff ended the episode (the
+    # cutoff event and the end's reason both), except one whose judgement ran
+    # out of time (`deadline`), which can happen in any episode (round 4).
     end = next((e for e in view.events if isinstance(e, dict) and e.get("type") == "episode_end"), None)
     cutoff = any(isinstance(e, dict) and e.get("type") == "budget_cutoff" for e in view.events)
-    if any(isinstance(e, dict) and e.get("type") == "unjudged" for e in view.events) and (end is None or end.get("reason") != "budget_cutoff" or not cutoff):
+    if (any(isinstance(e, dict) and e.get("type") == "unjudged" and e.get("reason") not in ("deadline", "unjudgeable") for e in view.events)
+            and (end is None or end.get("reason") != "budget_cutoff" or not cutoff)):
         errors.append("unjudged outputs need a budget cutoff at the end")
     return errors
 

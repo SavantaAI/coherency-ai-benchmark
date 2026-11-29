@@ -1,8 +1,7 @@
 """The episode directory: staged, then published by rename.
 
-    <out>/<episode>/                   usable: finished or budget cutoff, every required event fired, export accepted
-    <out>/<episode>.not_reached/       as usable, except a required event never fired
-    <out>/<episode>.failed-<reason>/   anything else, with FAILED.json saying why
+    <out>/<episode>/                   usable: export accepted and closed cleanly; it goes to the scorer
+    <out>/<episode>.failed-<reason>/   the benchmark failed it (rerun), with FAILED.json saying why
     <out>/.staging-<episode>-<hex>/    while the episode runs; left behind only if the process dies
 
       run.json             run manifest: harness and version, T3 and driver versions, model, mode, task hash, timings, budgets, the end
@@ -127,12 +126,6 @@ class EpisodeDir:
     def publish(self, status: str, failure: str | None = None, detail: str | None = None) -> Path:
         if status == "usable":
             dest = self.final
-        elif status == "not_reached":
-            dest = self.out / f"{self.episode}.not_reached"
-            n = 2
-            while dest.exists():
-                dest = self.out / f"{self.episode}.not_reached-{n}"
-                n += 1
         else:
             failure = failure or "unknown"
             slug = re.sub(r"[^a-z0-9_]+", "_", failure.lower()).strip("_")[:40] or "unknown"

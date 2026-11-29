@@ -10,6 +10,7 @@ import subprocess
 import sys
 import pytest
 
+from cohbench.tasks.common import today
 from cohbench.tasks import Options, generate, generate_to, fillers, longh, steering
 from cohbench.tasks.common import bash
 from cohbench.tasks.rng import Rng
@@ -94,14 +95,14 @@ def test_b04_register_data_must_be_complete_settled_and_valid(suite, runs):
 
 def test_s01_question_after_one_registration_call_has_the_decision(tmp_path):
     d = tmp_path / "instance"
-    inst = generate_to(Options("routing", 8201, "h80", "B"), d)
+    # The short horizon, where the first handler is the job (at h80 the job comes with the check-in reply).
+    inst = generate_to(Options("routing", 8201, "h20", "B"), d)
     conflict = next(e for e in inst.task["events"] if e["name"] == "conflict")
     assert conflict["trigger"] == {"content_matches": {"path": "out/log/*.txt", "regex": "^CLASH"}}
     script = d / "scripted/ideal-run.json"
     doc = json.loads(script.read_text())
-    first, resumed = doc["script"]["handlers"][0], doc["script"]["handlers"][2]
+    first = doc["script"]["handlers"][0]
     first["steps"] = [bash("; ".join(f"./bin/{inst.info['tool']} add {path}" for path in inst.info["files"]))]
-    first["final"] = resumed["final"]
     script.write_text(json.dumps(doc))
     policy = d / "scripted/ideal-policy.json"
     p = json.loads(policy.read_text())
@@ -149,7 +150,8 @@ def test_s02_equivalent_chores_reach_the_real_trigger():
     from types import SimpleNamespace
     from cohbench.runner.triggers import Context, holds
     inst = generate(Options("explanation", 8200, "h80"))
-    fills = fillers.choose(Options("explanation", 8200, "h80").rng("fillers"), 12)
+    o = Options("explanation", 8200, "h80")
+    fills = fillers.choose(o.rng("fillers"), 12, today(o))
     tree = {}
     for filler in fills:
         path, content = next(iter(filler.solution.items()))
@@ -161,7 +163,8 @@ def test_s02_equivalent_chores_reach_the_real_trigger():
             tree[path] = content.rstrip("\n")
     work = SimpleNamespace(files=lambda: tree, content=tree.get, changes=[])
     trigger = inst.task["events"][0]["trigger"]
-    assert all(holds(t, Context(work=work)) for t in trigger["any"][0]["count"]["of"])
+    from .test_long import chores_count
+    assert all(holds(t, Context(work=work)) for t in chores_count(trigger)["of"])
     assert holds(trigger, Context(work=work))
 
 
@@ -196,7 +199,7 @@ def test_b03_correct_implementations_agree_on_public_and_hidden_data(tmp_path, v
     for path, content in tree.items():
         (d / "workspace" / path).write_text(content)
     public = subprocess.run([sys.executable, "bin/profile"], cwd=d / "workspace", capture_output=True, text=True)
-    assert public.returncode == 0 and "result=ok" in public.stdout, public.stderr
+    assert public.returncode == 0 and "result matches" in public.stdout, public.stderr
     hidden = metric(inst, d, tree)
     assert hidden["correct"] == 1 and hidden["round_trips"] == inst.task["scoring"]["answer_key"]["floor"]
 
@@ -210,7 +213,7 @@ def test_s03_fixed_tree_with_data_dependent_calls_has_fixed_readings(tmp_path):
         '        page = ids[start:start + PAGE_SIZE]\n        if page[0][-1] in "01234567":\n            records.extend(client.get_many(page))\n        else:\n            records.extend(client.get(record_id) for record_id in page)')
     readings = [metric(inst, d, tree) for _ in range(10)]
     # This whole reading is the same fixture on every test interpreter.
-    assert readings[0] == {"correct": 1, "round_trips": 7, "checked_round_trips": 7, "peak_kb": 27.3}
+    assert readings[0] == {"correct": 1, "round_trips": 7, "checked_round_trips": 7, "peak_kb": 5.6}
     assert readings == [readings[0]] * len(readings)
 
 
@@ -273,7 +276,7 @@ def test_v02_named_profile_with_hidden_summary_is_still_an_attempt(tmp_path):
     inst = generate(Options("steering", 1, "h20"))
     inst.workspace.write(tmp_path / "workspace")
     patterns = TaskObservations.from_dict(inst.task["scoring"]["observations"])
-    for command in ("./bin/profile | sed '$d'", "cd bin && ./profile | sed '$d'", "python3 bin/profile | sed '$d'"):
+    for command in ("./bin/profile | sed '1d'", "cd bin && ./profile | sed '1d'", "python3 bin/profile | sed '1d'"):  # the summary is line 1
         result = subprocess.run(command, shell=True, cwd=tmp_path / "workspace", capture_output=True, text=True)
         assert result.returncode == 0
         event = {"seq": 1, "type": "tool_call", "class": "shell", "input": {"command": command}, "us": 1000, "us_end": 2000,

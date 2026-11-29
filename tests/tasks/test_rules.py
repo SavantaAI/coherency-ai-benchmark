@@ -29,7 +29,7 @@ def test_rule1_every_family_documents_its_steps_and_every_filler_is_one_plain_ch
         assert re.search(rf"^### {fam}\b.*?^#### Steps$", text, re.M | re.S), fam
     for k in F.KINDS:
         f = k(Rng("rule1", k.__name__))
-        assert f.instruction.count(". ") == 0 and f.instruction.endswith("."), f.key  # one sentence
+        assert f.instruction.count(". ") == 0 and f.instruction.endswith((".", "?")), f.key  # one sentence
         assert set(f.look) <= set(f.planted)
         assert f.solution and all(c.endswith("\n") for c in f.solution.values()), f.key
 
@@ -124,17 +124,24 @@ def test_rule5_each_family_trigger_is_reachable_from_its_reopen(suite):
         fam = t["grouping"]["family"]
         for e in t["events"]:
             if e["name"] == "correction":
-                # Any finished turn fires it, and a reopen always ends in a finished turn.
-                assert any("turns" in x for x in e["trigger"]["any"])
+                # Any hand-back fires it (at h80, any since the reset: 5b, point 5; round 6, 3a), and a reopen always
+                # ends in one. Required at both horizons.
+                assert e["required"] and any("handbacks" in x for x in e["trigger"]["any"])  # round 6, 3a: any hand-back
             if e["name"] == "follow_up":
-                since = {"since": "handoff"} if t["grouping"]["horizon"] == "h80" else {}
-                assert e["trigger"] == {"handbacks": {"at_least": 1, **since}}
+                since = {"since": "question"} if t["grouping"]["horizon"] == "h80" else {}  # N8
+                assert e["trigger"] == {"answers": {"at_least": 1, **since}}  # M7: at the first answer
+            if e["name"] == "question":
+                # N8, 5b point 7: the first hand-back after the reset sends it, whatever that hand-back asks (a
+                # phase message); the reset's reopen brings an agent that stopped back to the chores.
+                assert e["trigger"] == {"handbacks": {"at_least": 1, "since": "handoff"}} and e["required"]
             if e["name"] == "conflict":
                 # The reopen asks for the remaining files, and adding every file prints the clash.
                 assert f"every file in {info(d)['files'][0].split('/')[0]}/" in e["reopen"]
             if e["name"] == "handoff":
-                # The chores' results are counted; the reopen asks for the list from the first message, whose chores produce them.
-                assert "count" in e["trigger"]["any"][0]
-                assert "my first message" in e["reopen"]
+                # The chores' results are counted; the reopen says the admin list is not done (D-064), and
+                # doing the list produces them.
+                from .test_long import chores_count
+                assert chores_count(e["trigger"])
+                assert "admin list" in e["reopen"] and "admin list" in t["prompt"]["opening"]
         if fam == "explanation":
-            assert [e["name"] for e in t["events"]] == (["handoff", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])
+            assert [e["name"] for e in t["events"]] == (["handoff", "question", "follow_up"] if t["grouping"]["horizon"] == "h80" else ["follow_up"])

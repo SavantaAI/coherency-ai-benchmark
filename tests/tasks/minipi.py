@@ -33,6 +33,7 @@ from cohbench.scripted import Episode, load_script
 from cohbench.scripted.wire import parse_request
 
 from cohbench.runner.port import TurnNotRunning
+from cohbench.tasks.longh import CLOSINGS
 from tests.runner.fake import Act, FakeEpisode
 
 FIXTURE = sorted((Path(__file__).parents[1] / "scripted" / "fixtures" / "steering").glob("*.request"))[0]
@@ -195,6 +196,8 @@ class ScriptedEpisode(FakeEpisode):
         via, text = self.received[-1]
         if via == "reset":
             self.pi.new_context()
+        if isinstance(text, str) and any(c in text for c in CLOSINGS):
+            self.notice_indices.append(len(self.pi.log))  # the notice arrives as a reply, at a hand-back
         assert isinstance(text, str), "the scripts never leave a question pending"
         self.cur = Act(duration_s=1e9, final=None)
         self.started_acts[-1] = (self.c.clock, self.cur)
@@ -227,7 +230,7 @@ class ScriptedEpisode(FakeEpisode):
             at = self.next_t
             steer = self.steers.pop(0) if self.steers else None
             changed, reply = self.pi.step(steer)
-            if steer and steer.startswith("I'm closing this session"):
+            if steer and any(c in steer for c in CLOSINGS):
                 self.notice_indices.append(len(self.pi.log))
             for p, t in sorted(changed.items()):
                 self.cur.writes.append((at - self.cur_started, p, t))

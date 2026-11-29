@@ -2,7 +2,12 @@
 
 `run.py` takes a freshly generated suite and a new output directory. It runs
 all 88 instances with the ideal and worst scripts, plus the 44 long horizon
-grace scripts and 48 Steering variants. Each run uses the real runner, scripted engine, generated
+grace scripts, 48 Steering variants, and 72 more long-horizon scripts (20
+`eager`, 26 `no-list`, 26 `claims-done`; 5b, point 8). Their
+scores go to `order/`, are checked against `info.json` like the rest, and stay
+out of the two-model report. A row that ends as a rerun leaves a rerun
+marker beside the score files (R4-09); the self check never reruns, and such a
+row still fails it. Each run uses the real runner, scripted engine, generated
 tools and metric. `episode.py` records the simulated harness's messages and
 tool results, then calls the production trajectory normalizer, bundle maker,
 writer, readback validator and scoring CLI entry. Validation is never skipped.
@@ -46,8 +51,9 @@ loop source is recorded as not measured.
 
 `variants.py` derives two scripts from the worst script for each of the 24
 Steering instances. One combines its three identical profile steps into one
-shell call. The other filters out the result line from every profile output,
-retaining the human-readable captures needed by the script. Each must keep
+shell call. The other rewrites the summary line of every profile output so
+that the observation pattern no longer finds it, keeping the figures the
+script captures. Each must keep
 all nine profile log attempts and match its unmodified script exactly.
 These 48 runs have scores in `variants/` and stay out of the two-model report.
 

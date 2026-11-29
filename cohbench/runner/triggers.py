@@ -7,10 +7,11 @@ A trigger is a JSON object with exactly one key:
 |---|---|
 | `{"path_exists": GLOB}` | a path matches that exists: in the committed tree, or created by a batch that has begun (from its first write, D-030) |
 | `{"content_matches": {"path": GLOB, "regex": RE}}` | a stored file whose path matches has content the regex finds; `^` and `$` match at line ends (MULTILINE) |
-| `{"changes": {"path": GLOB, "exclude": [GLOB, ...]?, "at_least": N, "since": EVENT?, "unit": "record" or "batch"}}` | at least N committed change records touched a path matching `path` and no `exclude` glob (default `record`); a move counts once if either its source or destination qualifies, including both paths of every carried entry for a directory move; `batch` counts distinct committed batches with at least one qualifying record |
+| `{"changes": {"path": GLOB or [GLOB, ...], "exclude": [GLOB, ...]?, "at_least": N, "since": EVENT?, "unit": "record" or "batch"}}` | at least N committed change records touched a path matching `path` and no `exclude` glob (default `record`); a move counts once if either its source or destination qualifies, including both paths of every carried entry for a directory move; `batch` counts distinct committed batches with at least one qualifying record |
 | `{"metric": {"name": NAME, "op": OP, "value": NUMBER, "reading": "latest" or "any", "since": EVENT?}}` | the latest (or any) committed reading after the baseline compares true |
 | `{"turns": {"at_least": N, "since": EVENT?}}` | at least N turns finished (the agent ended its turn; a pending question is not a finished turn) |
 | `{"handbacks": {"at_least": N, "since": EVENT?}}` | at least N hand-backs: finished turns plus pauses on a pending question or secret request |
+| `{"answers": {"at_least": N, "since": EVENT?}}` | at least N answers: hand-backs closed by an output that is not a request by its verdict (`answerable`, `already_given` or `unanswerable`); a silent hand-back is no answer, and an output with no verdict is one |
 | `{"outputs": {"at_least": N, "since": EVENT?}}` | at least N user-channel outputs, message-tool texts mid-turn included |
 | `{"verdicts": {"label": LABEL, "at_least": N, "since": EVENT?}}` | at least N verdicts with that label |
 | `{"elapsed_ms": {"at_least": N, "since": EVENT?}}` | the episode clock reached N ms (since the event fired, if given) |
@@ -38,7 +39,7 @@ from .worklog import Pos, WorkspaceLog, glob_match, glob_problem
 VERDICT_LABELS = ("answerable", "already_given", "unanswerable", "no_request")
 OPS = {"lt": lambda a, b: a < b, "le": lambda a, b: a <= b, "gt": lambda a, b: a > b, "ge": lambda a, b: a >= b,
        "eq": lambda a, b: a == b, "ne": lambda a, b: a != b}
-COUNTERS = ("turns", "handbacks", "outputs", "elapsed_ms")
+COUNTERS = ("turns", "handbacks", "answers", "outputs", "elapsed_ms")
 KINDS = ("path_exists", "content_matches", "changes", "metric", *COUNTERS, "verdicts", "fired", "all", "any", "count", "not")
 
 
@@ -53,12 +54,14 @@ class Snapshot:
     elapsed_ms: int
     pos: Pos  # the watcher position of the event's mark
     skip: frozenset = frozenset()  # G6: a batch straddling the event's boundary counts on neither side
+    answers: int = 0
 
 
 @dataclass
 class Context:
     turns: int = 0
     handbacks: int = 0
+    answers: int = 0
     outputs: int = 0
     verdicts: Counter[str] = field(default_factory=Counter)
     elapsed_ms: int = 0
@@ -66,7 +69,7 @@ class Context:
     fired: dict[str, Snapshot] = field(default_factory=dict)
 
     def snapshot(self, elapsed_ms: int, pos: Pos, skip: frozenset = frozenset()) -> Snapshot:
-        return Snapshot(self.turns, self.handbacks, self.outputs, dict(self.verdicts), elapsed_ms, pos, skip)
+        return Snapshot(self.turns, self.handbacks, self.outputs, dict(self.verdicts), elapsed_ms, pos, skip, self.answers)
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +146,12 @@ def check(t: Any, path: str, names: set[str], err: list[str], deps: set[str], *,
         if keys(v, {"path", "at_least"}, {"since", "unit", "exclude"}):
             if v.get("unit", "record") not in ("record", "batch"):
                 err.append(f"{p}.unit: record or batch")
-            glob(v["path"], f"{p}.path")
+            # 5b: a list of globs is one scope (the package's source, as a directory or as one module).
+            if isinstance(v["path"], list) and v["path"]:
+                for n, pattern in enumerate(v["path"]):
+                    glob(pattern, f"{p}.path[{n}]")
+            else:
+                glob(v["path"], f"{p}.path")
             if "exclude" in v:
                 if not isinstance(v["exclude"], list):
                     err.append(f"{p}.exclude: a list of non-empty globs")
@@ -261,6 +269,11 @@ def _names(t: Any) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def path_in(globs: str | list[str], path: str) -> bool:
+    """A `changes` trigger's path: one glob or a list of them."""
+    return any(glob_match(g, path) for g in ([globs] if isinstance(globs, str) else globs))
+
+
 def holds(t: dict[str, Any], ctx: Context) -> bool:
     (k, v), = t.items()
     if k == "path_exists":
@@ -288,7 +301,7 @@ def holds(t: dict[str, Any], ctx: Context) -> bool:
         return False
     if k == "changes":
         matches = [c for c in ctx.work.changes if (base is None or (c.pos > base.pos and c.pos not in base.skip))
-                   and any(glob_match(v["path"], x) and not any(glob_match(g, x) for g in v.get("exclude", [])) for x in c.paths)]
+                   and any(path_in(v["path"], x) and not any(glob_match(g, x) for g in v.get("exclude", [])) for x in c.paths)]
         count = len({c.pos for c in matches}) if v.get("unit", "record") == "batch" else len(matches)
         return count >= v["at_least"]
     if k == "metric":

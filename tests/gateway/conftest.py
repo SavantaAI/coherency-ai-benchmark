@@ -7,6 +7,8 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
+import ssl
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -102,6 +104,17 @@ class FakeUpstream(ThreadingHTTPServer):
         self.seen: list[Seen] = []
         self.behavior: Callable[[UpstreamHandler, Seen], None] = default_behavior
         self.state: dict = {}
+        self.resets: list[tuple[str, int]] = []
+
+    def handle_error(self, request, client_address) -> None:
+        """Round 7, 4d: the gateway cuts its upstream connection on purpose (a body over its cap, a client gone, a
+        refused response, an upstream certificate it does not trust), and the handler then meets a reset, a broken
+        pipe or the TLS alert. That is expected: it is recorded here instead of printed. Any other error is printed
+        as before."""
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, ssl.SSLError)):
+            self.resets.append(client_address)
+            return
+        super().handle_error(request, client_address)
 
     @property
     def url(self) -> str:

@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from cohbench.scoring.score import dumps
+from cohbench.scoring.score import SCORING_RULES, dumps
 from cohbench.scoring.exact import pack
 
 # A stand-in reader record. Its kind is "hosted" so that reports on synthetic
@@ -28,7 +28,7 @@ def base(eid: str, family: str, seed: int, *, horizon: str = "h20", mode: str = 
     # The task digest: by default a function of the instance, so every configuration faced the same suite.
     digest = task or hashlib.sha256(json.dumps(instance, sort_keys=True).encode()).hexdigest()
     return {
-        "classifier_config_sha256": "c" * 64,
+        "classifier_config_sha256": "c" * 64, "scoring_rules": SCORING_RULES,
         "python_version": f"{sys.version_info.major}.{sys.version_info.minor}",
         "task": {"sha256": digest, "instance": instance, "source": "derived"}, "rerun_required": rerun_required,
         "format": "cohbench-score", "version": 1, "episode": eid, "bundle_sha256": "0" * 64,
@@ -104,6 +104,17 @@ def write(root: Path, scores: list[dict[str, Any]], configs: dict[str, dict[str,
         (root / "scores" / f"{d['episode']}.score.json").write_text(dumps(d), encoding="utf-8")
     index = {d["episode"]: configs[d["episode"].split("-")[0]] for d in scores}
     (root / "index.json").write_text(json.dumps({"format": "cohbench-results-index", "version": 1, "episodes": index}, sort_keys=True), encoding="utf-8")
+    return root
+
+
+def capability(root: Path, values: dict[str, float], index: str = "a test composite", version: str = "v1", read: str = "2026-11-24") -> Path:
+    """4b, M10 and 5b, M6 (5): the capability composite, on each configuration's index entry (here by model), named by its
+    index, version and the day it was read (round 7, 5e)."""
+    doc = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    for entry in doc["episodes"].values():
+        if entry["model"] in values:
+            entry["capability"] = {"value": values[entry["model"]], "index": index, "version": version, "read": read}
+    (root / "index.json").write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
     return root
 
 

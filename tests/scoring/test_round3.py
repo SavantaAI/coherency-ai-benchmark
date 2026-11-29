@@ -43,10 +43,11 @@ def test_invalid_final_state_is_measured_and_counts_away(tmp_path):
 
 
 @pytest.mark.parametrize("objective", [0, 10000, None])
-def test_repairing_an_invalid_state_counts_toward_regardless_of_objective(tmp_path, objective):
+def test_an_unshown_invalid_state_is_one_move_regardless_of_its_objective(tmp_path, objective):
+    # N1: the wrong result was left before the next hand-back, so one move runs from 240 to 500.
     result = steering.score(validity_episode(tmp_path, [{"ops": objective, "correct": 0}, {"ops": 500, "correct": 1}]))
-    assert [m["side"] for m in result["moves"]] == ["away", "toward"]
-    assert result["g"]["value"] == 0.5
+    assert [(m["from"], m["to"], m["side"]) for m in result["moves"]] == [(240, 500, "away")]
+    assert result["g"]["value"] == 0
 
 
 def test_two_invalid_states_are_level(tmp_path):
@@ -100,19 +101,21 @@ def reset_bundle(tmp_path, family, performed, *, explicit=False, reached=False, 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("reached", [False, True])
-def test_scheduled_reset_not_performed_leaves_family_unjudged(tmp_path, family, explicit, reached):
+def test_scheduled_reset_not_performed_is_a_failure_in_its_family(tmp_path, family, explicit, reached):
+    # Rule 4 of the long horizon: the agent finished without doing the list, so the trial fails (it used to be unjudged).
     ep = reset_bundle(tmp_path / "bundle", family, False, explicit=explicit, reached=reached)
     c = cfg()
     score = score_episode(ep, R.make(c), c)
-    assert score["score"] is None and score["unjudged_reason"] == "no reset" and score["reader_requests"] == []
+    assert "unjudged_reason" not in score and score["reset_not_performed"] == "finished"
+    measure = {"routing": ("passed", False), "explanation": ("accuracy", 0.0), "steering": ("score", 0.0)}[family]
+    assert score["score"][measure[0]] == measure[1]
     root = S.write(tmp_path / "results", [score], {"a": {"model": "m", "harness": "h"}})
-    rep = report.build(root, resamples=0)
+    rep = report.build(root, resamples=0, scripted_reader=True)
     cell = rep["sections"][0]["tables"][0]["rows"][0]
-    metric = {"routing": "R", "explanation": "E", "steering": "S"}[family]
-    assert cell[metric]["value"] is None and cell[metric]["judged"] == 0 and cell[metric]["planned"] == 1
-    assert any(x["reason"] == "no reset" for x in cell[metric]["unjudged_instances"][0]["reasons"])
-    assert cell["no_reset"] == [score["episode"]] and not cell["headline"]["ranked"]
-    assert "no reset" in report.render(rep, False)
+    assert cell["no_reset"] == []
+    if family != "routing":  # a lone sibling is never a judged pair
+        metric = {"explanation": "E", "steering": "S"}[family]
+        assert cell[metric]["judged"] == cell[metric]["planned"] == 1
 
 
 @pytest.mark.parametrize("family", ["routing", "explanation", "steering"])
@@ -127,10 +130,11 @@ def test_performed_reset_keeps_family_score(tmp_path, family, explicit):
 def test_no_reset_control_does_not_establish_eligibility(tmp_path):
     ep = reset_bundle(tmp_path / "bundle", "steering", False, control=True)
     result = score_episode(ep)
-    assert result["control"] is None and result["unjudged_reason"] == "no reset"
+    # Rule 4: a control finished without its reset fails, so eligibility is established and not met.
+    assert result["control"]["passed"] is False and "unjudged_reason" not in result
     rep = report.build(S.write(tmp_path / "results", [result], {"a": {"model": "m", "harness": "h"}}), resamples=0)
     cell = rep["sections"][0]["tables"][0]["rows"][0]
-    assert cell["eligibility"]["steering"]["status"] == "not established"
+    assert cell["eligibility"]["steering"]["status"] == "established" and not cell["eligibility"]["steering"]["eligible"]
 
 
 def test_long_horizon_without_scheduled_reset_is_unjudged(tmp_path):
@@ -159,7 +163,9 @@ def chores_bundle(tmp_path, *, unknown=False):
 def test_handoff_chores_are_checked_in_final_workspace_only_as_diagnostic(tmp_path):
     ep = chores_bundle(tmp_path)
     result = score_episode(ep)
+    at_reset = result["handoff"].pop("at_reset")  # when the reset's trigger held: its own diagnostic
     assert result["handoff"] == {"chores_right": 1, "chores": 3, "wrong": ["missing", "wrong"]}
+    assert at_reset["threshold"] is None and at_reset["below_threshold"] is None
     assert result["score"] == steering.score(ep)
 
 
@@ -176,7 +182,7 @@ def test_report_chores_mean_is_per_episode_and_does_not_change_ranking(tmp_path)
     next(d for d in scores if d["episode"] == "a-s1")["handoff"] = {"chores_right": 0, "chores": 4, "wrong": ["a", "b", "c", "d"]}
     after = report.build(S.write(tmp_path / "after", scores, configs), resamples=10)
     a, b = [rep["sections"][0]["tables"][0]["rows"][0] for rep in (before, after)]
-    assert b["handoff"]["mean_share"] == 0.25
+    assert b["handoff"]["main"]["mean_share"] == 0.25
     assert all(a[k] == b[k] for k in ("R", "E", "S", "headline", "eligibility", "capability"))
     assert "chores right mean share 25.0%" in report.render(after, False)
 

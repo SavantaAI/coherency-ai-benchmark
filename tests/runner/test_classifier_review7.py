@@ -204,6 +204,9 @@ def test_r7_04_classifier_rejected_before_open_when_delay_too_short(run_factory,
 
 @pytest.mark.parametrize("queued", [False, True])
 def test_r7_06_carried_correction_uses_send_time_and_mark(run_factory, queued):
+    """Round 6, 3f replaces R7-06's send time: the carried correction's time and its watcher mark are the
+    receipt the port reports (here a second after the send), as the steer and restart routes do; it is
+    still queued at the send."""
     def edit(d):
         no_events(d)
         d["events"] = [
@@ -261,14 +264,16 @@ def test_r7_06_carried_correction_uses_send_time_and_mark(run_factory, queued):
     assert datetime.fromisoformat(
         carried["queued_utc"].replace("Z", "+00:00")
     ) == T0 + timedelta(seconds=3)
-    assert carried["delivered_utc"] == carried["queued_utc"]
+    assert datetime.fromisoformat(
+        carried["delivered_utc"].replace("Z", "+00:00")
+    ) == T0 + timedelta(seconds=4)
     mark = next(
         row
         for row in run.log
         if row["type"] == "mark" and row["label"] == carried["mark"]
     )
     assert datetime.fromisoformat(mark["at"].replace("Z", "+00:00")) == T0 + timedelta(
-        seconds=3
+        seconds=4
     )
 
 

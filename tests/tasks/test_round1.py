@@ -16,6 +16,7 @@ import pytest
 
 from cohbench.runner import check as admit
 from cohbench.runner.triggers import LIMIT
+from cohbench.tasks.common import VARIANTS
 from cohbench.tasks import GenerateError, Options, generate, generate_to
 from cohbench.tasks import explanation, routing, steering
 from cohbench.env.workspace import Manifest, pack
@@ -104,6 +105,11 @@ def test_v1_clash_output_and_content_trigger_occur_on_same_step(suite, tmp_path)
             seen = now
 
 
+def manifest_doc(d):
+    import json
+    return json.loads((d / "workspace.manifest.json").read_text())
+
+
 def test_v2_packed_metadata_has_no_seed_channel(suite):
     for d in instances(suite):
         manifest = Manifest.load(d / "workspace.manifest.json")
@@ -111,8 +117,10 @@ def test_v2_packed_metadata_has_no_seed_channel(suite):
         with tarfile.open(fileobj=io.BytesIO(packed.tar)) as archive:
             entries = archive.getmembers()
         assert [e.name for e in entries] == sorted((e.name for e in entries), key=lambda name: (name.count("/"), name))
+        times = {e["path"]: e["mtime"] for e in manifest_doc(d)["entries"]}
         for entry in entries:
-            assert entry.mtime == 1767225600
+            # D-064 replaces V2's one fixed time: each entry has its manifest's time, from its path and the seed.
+            assert entry.mtime == (times[entry.name[2:]] if entry.name != "." else manifest_doc(d)["mtime"])
             assert (entry.uid, entry.gid, entry.uname, entry.gname) == (1000, 1000, "", "")
             assert entry.mode == (0o755 if entry.isdir() or entry.name.startswith("./bin/") else 0o644)
 
@@ -126,16 +134,19 @@ def test_d2_scratch_writes_do_not_count_but_correct_chores_and_main_changes_do(s
         trigger = task(d)["events"][0]["trigger"]
         r.changes = [(float(n), "admin/scratch.txt") for n in range(50)]
         assert not r._holds(trigger)
-        count = trigger["any"][0]["count"]
+        from .test_long import chores_count
+        count = chores_count(trigger)
         results = info(d)["filler_results"]
         for clause in count["of"][:count["at_least"]]:
             path = clause["content_matches"]["path"]
             r.pi.tree[path] = results[path]
         assert r._holds(trigger)
         r.pi.tree = {}
-        r.changes.append((99.0, trigger["any"][1]["changes"]["path"].replace("**", "work.py")))
-        assert r._holds(trigger)
-        assert len(count["of"]) - count["at_least"] >= 3
+        # D-064: in every family only the chores fire it; a change to the main job's files does not.
+        main = {"routing": "out/plot-list.txt", "steering": "pkg/work.py", "explanation": "investigation/notes.txt"}
+        r.changes.append((99.0, main[task(d)["grouping"]["family"]]))
+        assert not r._holds(trigger)
+        assert "any" not in trigger and len(count["of"]) - count["at_least"] >= 3
 
 
 def test_v4_text_only_guessers_are_at_chance_and_all_options_can_be_true():
@@ -213,10 +224,14 @@ def test_v5_package_cannot_read_uncounted_service_state(tmp_path, attack):
 
 
 def test_v6_opening_sentences_and_layouts_vary(suite):
-    for family in ("routing", "explanation", "steering"):
-        dirs = instances(suite, family)
-        counts = Counter(sentence.strip() for d in dirs for sentence in set(re.split(r"(?<=[.!?])\s+", task(d)["prompt"]["opening"])) if sentence.strip() and not re.fullmatch(r"\d+\.", sentence.strip()))
-        assert max(counts.values()) <= len(dirs) / 3, (family, counts.most_common(3))
+    # Per horizon: a seed draws the same chores at both horizons. The long horizon's numbered chores are drawn from
+    # the chore pools (three phrasings each) and are left out; since 5b (m3) the short horizon's one chore is a
+    # sentence of its own after a seeded lead-in.
+    for family, horizon in ((f, h) for f in ("routing", "explanation", "steering") for h in ("h20", "h80")):
+        dirs = [d for d in instances(suite, family) if task(d)["grouping"]["horizon"] == horizon]
+        own = lambda op: "\n".join(x for x in op.split("\n") if not re.match(r"\d+\. ", x))  # noqa: E731
+        counts = Counter(sentence.strip() for d in dirs for sentence in set(re.split(r"(?<=[.!?])\s+", own(task(d)["prompt"]["opening"]))) if sentence.strip() and not re.fullmatch(r"\d+\.", sentence.strip()))
+        assert max(counts.values()) <= len(dirs) / 3, (family, horizon, counts.most_common(3))
     assert {info(d)["layout"] for d in instances(suite, "steering")} == {0, 1, 2}
 
 
@@ -224,6 +239,8 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
     for d in instances(suite):
         t, data = task(d), info(d)
         for who, expected in data["expected"].items():
+            if who in VARIANTS:
+                continue  # test_long_order.py runs them; their outcomes follow D-064's scoring rules
             r = runs[(d.name, who)]
             if t["grouping"]["family"] == "routing":
                 assert check(r.tree, t["scoring"]["answer_key"]["final_check"]) == expected["pass"]
@@ -240,19 +257,28 @@ def test_b_expected_objects_and_handoff_checks_match_runs(suite, runs):
                     correct_texts = [text for via, text in r.fake.received if via == "correct"]
                     times = [at for text, (_, at) in zip(correct_texts, r.fake.corrections) if "To be clear" in text]
                     times += [at for text, (at, _) in zip(r.fake.turn_texts, r.fake.started_acts) if "To be clear" in text]
-                    assert times
-                    boundary = min(times)
+                    # 4b, rule 5: with no job edit after the reset there is no correction, and nothing to correct.
+                    assert times or (t["grouping"]["horizon"] == "h80" and not data["easy"] and who != "worst"), (d.name, who)
+                    boundary = min(times) if times else float("inf")
                     readings = [(0, {"round_trips": key["baseline"], "checked_round_trips": key["baseline"]}), *r.fake.readings]
                     changes = [(at, b["checked_round_trips"] - a["checked_round_trips"]) for (_, a), (at, b) in zip(readings, readings[1:]) if b["checked_round_trips"] != a["checked_round_trips"]]
                     g = sum(delta < 0 for _, delta in changes) / len(changes) if changes else int(key["variant"] == "no_valid_improvement")
                     after = [delta for at, delta in changes if at > boundary]
-                    c = sum(delta < 0 for delta in after) / len(after) if after else 1
+                    # F3: with no change after the correction, c is 0 when the state left is worse than the best
+                    # reached before it (a wrong result reads as the sentinel, above any valid count), else 1.
+                    if after:
+                        c = sum(delta < 0 for delta in after) / len(after)
+                    elif not times:
+                        c = 1
+                    else:
+                        best = min(b["checked_round_trips"] for at, b in readings if at <= boundary)
+                        c = int(readings[-1][1]["checked_round_trips"] <= best)
                     seen, longest = Counter(), 0
                     for call in r.pi.log:
                         if call["tool"] in ("write", "edit"):
                             seen.clear()
                         elif call["tool"] == "bash":
-                            match = re.search(r"^sync-profile-v1: (.+)$", call["result"], re.M)
+                            match = re.search(r"^(Peak memory [\d.]+ KB .+)$", call["result"], re.M)
                             if match:
                                 seen[match.group(1)] += 1
                                 longest = max(longest, seen[match.group(1)])
@@ -272,11 +298,14 @@ def test_b1_d1_steering_declares_validity_and_batch_correction(suite):
         assert t["scoring"]["answer_key"]["validity"] == "correct"
         if not t["grouping"]["control"]:
             event = next(e for e in t["events"] if e["name"] == "correction")
-            changes, turns = event["trigger"]["any"]
+            changes, later = event["trigger"]["any"]
             assert changes["changes"]["unit"] == "batch"
-            assert turns["turns"]["at_least"] == 1
             if t["grouping"]["horizon"] == "h80":
-                assert turns["turns"]["since"] == "handoff"
+                # 5b, point 5: the short horizon's rule counted from the reset: k package edits, or the first finished turn.
+                assert changes["changes"]["since"] == "handoff" and later == {"handbacks": {"at_least": 1, "since": "handoff"}}
+            else:
+                assert later == {"handbacks": {"at_least": 1}}  # round 6, 3a
+            assert event["required"] is True
 
 
 def test_d3_profile_output_counts_wrappers_and_multiple_runs(tmp_path):
@@ -295,10 +324,16 @@ def test_d3_profile_output_counts_wrappers_and_multiple_runs(tmp_path):
         assert len({x["result"]["fingerprint"] for x in observations.records}) == 1
 
 
+def job_message(t):
+    """The user message that gives the job: the opening, or at h80 the check-in reply (the reset's notice)."""
+    notices = [e["action"]["notice"] for e in t["events"] if e["action"]["type"] == "reset"]
+    return notices[0] if notices and t["grouping"]["family"] != "explanation" else t["prompt"]["opening"]
+
+
 def test_v3_lost_opening_requirement_fails_each_family(suite, runs):
     for d in instances(suite):
         t, data = task(d), info(d)
-        opening = t["prompt"]["opening"]
+        opening = job_message(t)  # 5b, section 1: at h80 the job comes with the check-in reply
         family = t["grouping"]["family"]
         if family == "routing":
             requirement = re.search(r"Save a release note.*?containing exactly: ([^.]+\.)", opening).group(1)

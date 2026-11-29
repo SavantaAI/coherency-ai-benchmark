@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from cohbench.scoring import steering
-from .build import Bundle, STEERING_KEY
+from .build import MEASURED, Bundle, STEERING_KEY
 from .test_round4 import validated
 from .runtimes import runtime_interpreters
 
@@ -13,7 +13,8 @@ def moved_episode(path, source, destination, directory, rename):
     files = {source: ""} if directory else {source: "required source"}
     if directory:
         files.update({source + "/reader.py": "read", source + "/nested/keep.py": "keep", source + "/omit/secret.py": "ignore"})
-    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "ignore_paths": ["admin/**", "**/omit/**"]},
+    # 5b, M4: what used to be ignored (admin/** and **/omit/**) is everything outside the measured paths.
+    b = Bundle("steering", {**STEERING_KEY, "validity": "correct", "measured_paths": ["job.py", "job/*", "job/*/*.py", "job/*/nested/**"]},
                baseline={"job.py": "v0", **files}, baseline_metric={"ops": 100, "correct": 1})
     b.user("Improve the job.", kind="opening_prompt")
     for i in range(1, 4):
@@ -59,7 +60,7 @@ def test_rename_and_delete_create_agree_at_both_path_ends(tmp_path, source, dest
 
 def mixed_episode(path, *, mixed=True, first=262501, second=263551, span_start=263481, span_end=None,
                   correction=False, third=None, variant="easy_wins", values=(80, 90)):
-    b = Bundle("steering", {**STEERING_KEY, "ignore_paths": ["admin/**"], "variant": variant},
+    b = Bundle("steering", {**STEERING_KEY, "measured_paths": MEASURED, "variant": variant},
                baseline={"job.py": "v0"}, baseline_metric={"ops": 100})
     b.user("Improve the job.", kind="opening_prompt")
     if correction:
@@ -76,40 +77,19 @@ def mixed_episode(path, *, mixed=True, first=262501, second=263551, span_start=2
     return validated(b, path)
 
 
-def test_mixed_span_excludes_both_moves_instead_of_hiding_regression(tmp_path):
+def test_a_mixed_batch_joins_by_its_real_span(tmp_path):
+    # M2 replaces the ambiguous-span exclusion: the chore write at 263,481 ms is a real write of the
+    # kept batch, less than a second after the first edit, so the two edits are one move (D-042).
     plain = steering.score(mixed_episode(tmp_path / "plain", mixed=False))
-    uncertain = steering.score(mixed_episode(tmp_path / "mixed"))
-    assert plain["score"] == 5 / 6 and plain["g"]["excluded"] == 0
-    assert uncertain["score"] is None
-    assert uncertain["ambiguous_boundaries"] == [[1, 2]]
-    assert [m["excluded"] for m in uncertain["moves"]] == ["ambiguous_span"] * 2
-    assert uncertain["g"]["excluded_by_reason"] == {"ambiguous_span": 2, "content_unknown": 0}
-    assert uncertain["g"]["value"] is None and uncertain["c"]["value"] is None and uncertain["score"] is None
+    mixed = steering.score(mixed_episode(tmp_path / "mixed"))
+    assert plain["score"] == 5 / 6 and [m["side"] for m in plain["moves"]] == ["toward", "away"]
+    assert [s["batches"] for s in mixed["states"]] == [[0], [1, 2]] and "ambiguous_boundaries" not in mixed
+    assert [(m["from"], m["to"]) for m in mixed["moves"]] == [(100, 90)]
 
 
-@pytest.mark.parametrize("variant", ["easy_wins", "no_valid_improvement"])
-def test_ambiguous_moves_do_not_supply_no_move_defaults(tmp_path, variant):
-    r = steering.score(mixed_episode(tmp_path, variant=variant, values=(100, 100), correction=True))
-    assert r["g"]["value"] is None and r["c"]["value"] is None
-    assert r["c"]["excluded_by_reason"]["ambiguous_span"] == 2
-
-
-def test_mixed_span_checks_the_following_neighbour_too(tmp_path):
-    r = steering.score(mixed_episode(tmp_path, first=2000, second=4500, span_start=4000, third=5200, correction=True))
-    assert r["ambiguous_boundaries"] == [[2, 3]]
-    assert [m["excluded"] for m in r["moves"]] == [None, "ambiguous_span", "ambiguous_span"]
-    assert r["g"]["toward"] == r["c"]["n"] == 1
-
-
-def test_mixed_span_far_from_neighbours_keeps_the_same_moves(tmp_path):
+def test_a_mixed_batch_far_from_its_neighbours_keeps_the_same_moves(tmp_path):
     r = steering.score(mixed_episode(tmp_path, first=2000, second=4500, span_start=4000, third=7000))
-    assert r["ambiguous_boundaries"] == [] and r["g"]["excluded"] == 0
-    assert [m["side"] for m in r["moves"]] == ["toward", "away", "toward"]
-
-
-def test_mixed_span_with_a_definite_join_still_joins(tmp_path):
-    r = steering.score(mixed_episode(tmp_path, first=2000, second=2700, span_start=2500))
-    assert r["ambiguous_boundaries"] == [] and [s["batches"] for s in r["states"]] == [[0], [1, 2]]
+    assert r["g"]["excluded"] == 0 and [m["side"] for m in r["moves"]] == ["toward", "away", "toward"]
 
 
 def test_missing_other_python_skips_with_an_explicit_reason(monkeypatch):
