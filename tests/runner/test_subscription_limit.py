@@ -55,3 +55,29 @@ def test_a_batch_stops_launching_after_the_first_limit():
 
     assert stopped_by_limit([{"instance": "a", "end_reason": "finished"}]) is None
     assert stopped_by_limit([{"instance": "a", "end_reason": "finished"}, {"instance": "b", "end_reason": "subscription_limit"}])["instance"] == "b"
+
+
+def test_a_limit_first_seen_in_the_wind_up_names_the_end_through_the_one_handler(run_factory):
+    """The measurement branch's one wind-up handler (R4-07, R5-09) takes the
+    limit too: a finished episode whose final usage read meets it is rerun
+    as `subscription_limit`, with the step in the detail."""
+    from tests.runner.fake import Act, FakeEpisode
+
+    from cohbench.runner.port import EpisodeFailure
+
+    real_usage = FakeEpisode.usage
+
+    import inspect
+
+    def usage(self):
+        if any(f.function == "_finish" for f in inspect.stack()):  # the wind-up's final read only
+            raise EpisodeFailure("the model API refused the subscription's use (usage_limit_reached)", reason="subscription_limit")
+        return real_usage(self)
+
+    FakeEpisode.usage = usage
+    try:
+        r = run_factory([Act(final="Done.")]).go()
+    finally:
+        FakeEpisode.usage = real_usage
+    assert r.outcome.end_reason == "subscription_limit" and r.outcome.status == "failed"
+    assert "the final usage read failed" in (r.outcome.detail or "")

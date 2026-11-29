@@ -51,6 +51,12 @@ class Harness:
     # fixes. Part of the published configuration: every run record holds
     # them. Why each is set is in cohbench/driver/README.md.
     run_settings: dict[str, str] = field(default_factory=dict)
+    # How the harness takes a correction that becomes due while it works
+    # (the report's `correction_delivery`, R4-05): `native_steer`, steered
+    # into the running turn (T3's `supportsActiveSteering`, observed). With
+    # no run to steer, every harness gets it at the hand-back as the next
+    # message. Empty: not observed.
+    correction_delivery: str = ""
     exercised: bool = False
     notes: tuple[str, ...] = ()
 
@@ -99,6 +105,7 @@ HARNESSES: dict[str, Harness] = {
         instruction_file="AGENTS.md",
         question_tool=None,
         reference=True,
+        correction_delivery="native_steer",
         exercised=True,
         notes=("Stock Pi has no question tool; a question is plain text that ends the turn.",),
     ),
@@ -147,6 +154,9 @@ HARNESSES: dict[str, Harness] = {
         # T3's Codex adapter names MCP tools <server>.<tool> (observed).
         send_to_user_tools=("t3-code.send_to_user", "t3-code-direct.send_to_user"),
         reference=False,
+        # Native steer into the running turn: Codex takes it between commands
+        # and yields a command that is running (docs/driver-proof-codex.md, 4).
+        correction_delivery="native_steer",
         image_files=("/etc/codex/config.toml",),
         provider="chatgpt",
         run_settings={
@@ -170,6 +180,37 @@ HARNESSES: dict[str, Harness] = {
 # T3 Code's own git ref namespace in the workspace repository (its checkpoint
 # refs). The watcher never records it (D-026).
 DRIVER_REF_NAMESPACES = ("refs/t3/",)
+
+
+def run_settings(name: str, options: dict[str, str] | None = None) -> dict[str, str]:
+    """Every departure from the harness's defaults a run makes, name to value
+    (round neon, m2): the harness's own (`Harness.run_settings`) and each
+    model option that differs from the harness's default options
+    (`model_option.<name>`). The driver records it; a launcher puts it in the
+    configuration's identity as `harness_settings` (`launch_configuration`)."""
+    h = harness(name)
+    defaults = dict(h.options)
+    opts = defaults if options is None else dict(options)
+    extra = {f"model_option.{k}": str(v) for k, v in sorted(opts.items()) if defaults.get(k) != v}
+    return {**h.run_settings, **extra}
+
+
+def launch_configuration(name: str, model: str, options: dict[str, str] | None = None, **extra: str) -> dict:
+    """The configuration a launcher's marker and its check before a launch
+    name (`score.configuration_identity` takes it): harness, model, the
+    caller's other fields, and `harness_settings`, the run settings. The
+    reference harness's entry carries no `harness_settings`, as the
+    measurement branch's Pi entry has none (an open question: Pi's forced
+    `thinking: off` is a run setting all the same). `correction_delivery`
+    is the harness's own and never part of the identity (R4-05)."""
+    entry: dict = {"harness": name, "model": model, **extra}
+    if harness(name).correction_delivery:
+        entry["correction_delivery"] = harness(name).correction_delivery
+    if not harness(name).reference:
+        settings = run_settings(name, options)
+        if settings:
+            entry["harness_settings"] = settings
+    return entry
 
 
 def instruction_files() -> tuple[str, ...]:

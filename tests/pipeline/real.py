@@ -7,6 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from cohbench.driver.harness import launch_configuration
 from cohbench.runner import RunConfig, load, run_episode
 from cohbench.runner.adapter import open_episode
 from cohbench.scoring.__main__ import main as scoring_main
@@ -112,7 +113,7 @@ def run_live(suite, reference, output, harness="pi"):
             marker = rerun_marker(episode=opaque, grouping={"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling,
                                                             "control": g.control, "horizon": g.horizon},
                                   mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
-                                  configuration={"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker"},
+                                  configuration=launch_configuration(harness, MODELS[harness], execution="docker"),
                                   poll_s=config.poll_s, detail=outcome.detail)
             Path(outcome.path).mkdir(parents=True, exist_ok=True)
             (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")

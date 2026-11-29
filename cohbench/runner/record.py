@@ -147,6 +147,8 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "mode": cfg.mode,
         # Part of the published configuration (A-S3).
         "run_settings": dict(desc.run_settings) if desc else {},
+        # How the harness took corrections while it worked (R4-05); not part of the identity.
+        "correction_delivery": desc.correction_delivery if desc else None,
         "upstream": cfg.upstream[0],
         "task": {"instance": task.instance, "digest": task.digest, "dir": str(task.root.resolve()), "family": task.grouping.family},
         "after_deadline": list(r.after_deadline) if r else [],

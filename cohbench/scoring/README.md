@@ -147,8 +147,12 @@ the report as "in the index but not scored".
 
 ## Episodes ended outside the agent
 
-An episode whose end reason is `driver_failure` or `runner_abort` is never
-scored (D-034: it is rerun). The marker records `rerun_reason`, the end. The
+An episode whose end reason is `driver_failure`, `runner_abort`,
+`unmodelled_run` (a run T3 started on its own) or `subscription_limit` (a
+subscription's usage limit, cohbench/runner/README.md) is never scored
+(D-034: it is rerun). With the launcher's own reasons (`close_failed`,
+`export_failed`, `export_rejected`) these are the closed set
+`score.RERUN_REASONS`. The marker records `rerun_reason`, the end. The
 report counts reruns by reason in each cell (`reruns_by_reason`), and an
 instance with two rerun markers for the same reason and no usable score is
 unjudged with the reason `rerun twice for <reason>: unjudged` instead of

@@ -31,7 +31,9 @@ from .words import message_words
 # The ends that are the benchmark's own failure (rerun). A failure of the driver, the
 # classifier's endpoint or the end mark while an episode is wound up turns any other end
 # into one of these, whatever was recorded before it (R3-02).
-BENCHMARK_ENDS = ("driver_failure", "runner_abort", "unmodelled_run")
+# `unmodelled_run`: a run T3 started on its own (round 4); `subscription_limit`: the
+# subscription's usage was exhausted (round neon, M3). Both are reruns.
+BENCHMARK_ENDS = ("driver_failure", "runner_abort", "unmodelled_run", "subscription_limit")
 
 
 @dataclass(frozen=True)
@@ -576,6 +578,9 @@ class Runner:
             except Exception as exc:  # noqa: BLE001 - the one wind-up handler
                 if isinstance(exc, PolicyError):
                     step, kind = "the user policy failed on an output inside the episode", "runner_abort"
+                elif isinstance(exc, EpisodeFailure) and exc.reason in BENCHMARK_ENDS:
+                    # A driver failure with an end of its own (a subscription's usage limit) keeps it.
+                    kind = exc.reason
                 elif step == "the end replay failed":
                     kind = "driver_failure" if isinstance(exc, EpisodeFailure) else "runner_abort"
                     if isinstance(exc, EpisodeFailure):

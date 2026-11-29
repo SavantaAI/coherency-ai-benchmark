@@ -2048,9 +2048,9 @@ class Episode:
         value (round neon, m2): the harness's own (Harness.run_settings) and
         each model option a caller set that differs from the harness's
         default options (`model_option.<name>`)."""
-        defaults = dict(self.h.options)
-        extra = {f"model_option.{k}": str(v) for k, v in sorted(self.options.items()) if defaults.get(k) != v}
-        return {**self.h.run_settings, **extra}
+        from .harness import run_settings
+
+        return run_settings(self.h.name, self.options)
 
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.
@@ -2072,7 +2072,7 @@ class Episode:
         from . import driver_version
 
         return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode,
-                "run_settings": self.run_settings()}
+                "run_settings": self.run_settings(), "correction_delivery": self.h.correction_delivery or None}
 
     # ----- runner events and waits ---------------------------------------------------------
 

@@ -227,6 +227,8 @@ class Description:
     model: str
     # Departures from the harness's defaults, name to value (A-S3; round neon, m2).
     run_settings: dict[str, str] = field(default_factory=dict)
+    # How the harness takes a correction while it works (R4-05), None: not observed.
+    correction_delivery: str | None = None
 
 
 @dataclass

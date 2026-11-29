@@ -74,7 +74,7 @@ INSTANCE_KEYS = ("family", "seed", "pair", "sibling", "control", "horizon")
 
 
 # Every end of an episode that makes it a rerun (cohbench/runner/run.py): the launchers write a marker for each.
-RERUN_REASONS = ("close_failed", "driver_failure", "export_failed", "export_rejected", "runner_abort")
+RERUN_REASONS = ("close_failed", "driver_failure", "export_failed", "export_rejected", "runner_abort", "subscription_limit", "unmodelled_run")
 
 
 def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[str, Any]:

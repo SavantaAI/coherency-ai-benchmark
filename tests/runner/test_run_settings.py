@@ -34,6 +34,29 @@ def test_the_description_and_the_run_record_carry_them():
     assert '"run_settings": dict(desc.run_settings)' in inspect.getsource(run_manifest)
 
 
+def test_codex_s_correction_delivery_is_native_steer_recorded_and_never_part_of_the_identity():
+    """R4-05: how the harness took corrections is a harness field. Codex
+    steers into the running turn (T3's `supportsActiveSteering`); the run
+    record carries it and the configuration identity drops it."""
+    from cohbench.driver.harness import launch_configuration
+    from cohbench.scoring.score import configuration_identity
+
+    assert harness("codex").correction_delivery == "native_steer"
+    ep = SimpleNamespace(describe=lambda: {"harness": "codex", "harness_version": None, "t3_version": None, "driver_version": "d",
+                                           "model": "gpt-6-luna", "run_settings": {}, "correction_delivery": "native_steer"})
+    adapter = DriverEpisode.__new__(DriverEpisode)
+    adapter.ep = ep
+    assert adapter.describe().correction_delivery == "native_steer"
+    import inspect
+
+    from cohbench.runner.record import run_manifest
+
+    assert '"correction_delivery": desc.correction_delivery' in inspect.getsource(run_manifest)
+    entry = launch_configuration("codex", "gpt-6-luna")
+    assert entry["correction_delivery"] == "native_steer"
+    assert "correction_delivery" not in configuration_identity(entry, 0.5)
+
+
 def test_an_explicit_model_option_is_a_run_setting_and_reaches_the_episode(tmp_path):
     """The live suite runs Codex at low effort: an override of Codex's
     default, so a run setting, and carried from the CLI to the driver."""
@@ -79,7 +102,7 @@ def test_a_run_t3_started_on_its_own_makes_the_episode_unusable(run_factory):
 
     from tests.runner.fake import Act, FakeEpisode
 
-    from cohbench.runner.run import USABLE_ENDS
+    from cohbench.runner.run import SCOREABLE_ENDS
 
     real_wait = FakeEpisode.wait
 
@@ -92,6 +115,6 @@ def test_a_run_t3_started_on_its_own_makes_the_episode_unusable(run_factory):
         r = run_factory([Act(duration_s=5, final="Started it in the background.")]).go()
     finally:
         FakeEpisode.wait = real_wait
-    assert r.outcome.end_reason == "unmodelled_run" and r.outcome.status == "failed" and "unmodelled_run" not in USABLE_ENDS
+    assert r.outcome.end_reason == "unmodelled_run" and r.outcome.status == "failed" and "unmodelled_run" not in SCOREABLE_ENDS
     log = [json.loads(x) for x in (r.outcome.path / "runner" / "events.jsonl").read_text().splitlines()]
     assert [e["runs"] for e in log if e["type"] == "unmodelled_run"] == [["run-woken"]]

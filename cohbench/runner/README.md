@@ -76,6 +76,28 @@ option to T3 in place of the harness's default, for example
 the driver lists it among the episode's run settings (`run_settings` in the
 run manifest and the export) beside the harness's own.
 
+The configuration `launch.json` and the marker name is
+`score.configuration_identity` over `harness.launch_configuration`: harness,
+model, the polling interval and, for a harness other than the reference
+harness, `harness_settings`, the run settings as an object (the harness's
+own, such as Codex's `web_search: disabled`, and each model option that
+differs from the default, as `model_option.<id>`). Two settings objects are
+two configurations, so a launch at `reasoningEffort=low` is not counted
+against the reruns of one at the default. Pi's entry carries no
+`harness_settings`, as on the measurement branch; its forced `thinking: off`
+is recorded in the run manifest only. A marker is written for every end
+outside `run.SCOREABLE_ENDS`, so for every reason in `score.RERUN_REASONS`:
+`close_failed`, `driver_failure`, `export_failed`, `export_rejected`,
+`runner_abort`, `subscription_limit` and `unmodelled_run`.
+
+The run manifest's `correction_delivery` is the harness's own field
+(`Harness.correction_delivery`, R4-05), never part of the identity. Codex
+and Pi both say `native_steer`: a correction due while the agent works is
+steered into the running turn (T3 reports `supportsActiveSteering`). Codex
+takes the steer between commands and yields a command that is running. With
+no run to steer, every harness gets the correction at the hand-back as the
+next message.
+
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
 when given. `run_episode()` takes the policy as a kind and a file, `(kind,
@@ -1725,7 +1747,11 @@ On a subscription route, an answer that says the account's usage is
 exhausted or does not include what was asked (the gateway's
 `account_problem`) ends the episode with end reason `subscription_limit`
 (round neon, M3): the driver raises it at the hand-back that finds the
-record, and the episode is rerun, never scored as the agent's failure. The
+record, and the episode is rerun, never scored as the agent's failure. It
+ends the episode through the one ending path (`Runner._finish`): raised in
+the loop, it is the end's reason; raised by a wind-up step (the final usage
+read, the drain), the one wind-up handler keeps it as the reason when no
+other benchmark end came first (`BENCHMARK_ENDS`). The
 pipeline's live runner (`tests/pipeline/real.py`) stops launching on the
 route after the first such end and says why, so a batch does not burn
 through reruns against a wall; the runner's command line runs one episode,
@@ -1736,11 +1762,6 @@ so it has nothing to stop.
 Adding Codex as a harness (2026-11-23) changes these behaviours for Pi
 against `main` before it (`93e3eb9`). Each is deliberate:
 
-- **Loops with an uncollected log.** A Steering task that declares an
-  attempt log whose collection record is missing from the bundle leaves the
-  loop part unjudged (`l.why` "declared attempt log not collected"). Before,
-  Pi's shell observations stood in. Every generated Steering task collects
-  its log, so no current task's score changes (cohbench/scoring/README.md).
 - **The closing output is chosen by time, then position.** The driver's
   final message of a run and the normaliser's are one rule
   (`cohbench/trajectory/closing.py`): the run's items ordered by start time,
