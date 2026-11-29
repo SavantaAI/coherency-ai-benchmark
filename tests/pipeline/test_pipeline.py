@@ -1,6 +1,7 @@
 """Strict acceptance checks. An upstream fault remains a test failure."""
 
 import json
+import os
 import time
 import tempfile
 from datetime import datetime
@@ -29,7 +30,7 @@ def build_completed(_entry):
     for name in ("first", "second"):
         started = time.perf_counter()
         out = root / name
-        rows, reports = run_suite(suite, out)
+        rows, reports = run_suite(suite, out, workers=os.cpu_count() or 8, processes=True)
         print(f"{name}: {time.perf_counter() - started:.3f} seconds; {out}")
         outputs.append((out, rows, reports))
     write(root / "determinism.json", compare_artifacts(outputs[0][0], outputs[1][0]))

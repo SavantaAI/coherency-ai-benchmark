@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from itertools import repeat
 from pathlib import Path
 
 from cohbench.runner import RunConfig, load, run_episode
@@ -91,7 +93,37 @@ def run_one(instance, who, output, variant=None):
     }
 
 
-def run_suite(suite, output, workers=8):
+def execute(job, output, reader):
+    """One job of `run_suite`: run, score, or leave a rerun marker."""
+    instance, who, variant = job
+    name = f"{who}-{variant}" if variant else who
+    row = run_one(instance, who, output / "runs" / instance.name / name, variant)
+    scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
+    scores.mkdir(exist_ok=True)
+    if row["status"] == "usable":
+        score_path = scores / f"{row['episode']}.score.json"
+        code = scoring_main([
+            "score", str(Path(row["path"]) / "export" / "bundle"),
+            "--reader", str(reader), "--out", str(score_path),
+        ])
+        row["scored"] = code == 0
+        if code == 0:
+            row["score_file"] = str(score_path.relative_to(output))
+            row["episode"] = read(score_path)["episode"]
+    else:
+        # R4-09: an episode that ended as a rerun leaves a rerun marker, written by its launcher, so
+        # the report counts it; this self check never reruns, and a failed row still fails the check.
+        row["scored"] = False
+        marker = rerun_marker(episode=row["episode"], grouping=row["grouping"], mode=row["mode"], task_sha256=row["task_sha256"],
+                              reason=row["failure"] or "failed", configuration={
+                                  "harness": "simulated-pi", "model": "scripted-worst" if who == "worst" else "scripted-ideal"},
+                              poll_s=POLL_S, detail=row["detail"])
+        (scores / f"{row['episode']}.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
+        row["marker"] = str((scores / f"{row['episode']}.score.json").relative_to(output))
+    return row
+
+
+def run_suite(suite, output, workers=8, processes=False):
     started = time.perf_counter()
     suite, output = Path(suite).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -110,36 +142,14 @@ def run_suite(suite, output, workers=8):
         "kind": "scripted", "rule": "earliest_statement", "orders": {"count": 6, "seed": 0},
     })
 
-    def execute(job):
-        instance, who, variant = job
-        name = f"{who}-{variant}" if variant else who
-        row = run_one(instance, who, output / "runs" / instance.name / name, variant)
-        scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
-        scores.mkdir(exist_ok=True)
-        if row["status"] == "usable":
-            score_path = scores / f"{row['episode']}.score.json"
-            code = scoring_main([
-                "score", str(Path(row["path"]) / "export" / "bundle"),
-                "--reader", str(reader), "--out", str(score_path),
-            ])
-            row["scored"] = code == 0
-            if code == 0:
-                row["score_file"] = str(score_path.relative_to(output))
-                row["episode"] = read(score_path)["episode"]
-        else:
-            # R4-09: an episode that ended as a rerun leaves a rerun marker, written by its launcher, so
-            # the report counts it; this self check never reruns, and a failed row still fails the check.
-            row["scored"] = False
-            marker = rerun_marker(episode=row["episode"], grouping=row["grouping"], mode=row["mode"], task_sha256=row["task_sha256"],
-                                  reason=row["failure"] or "failed", configuration={
-                                      "harness": "simulated-pi", "model": "scripted-worst" if who == "worst" else "scripted-ideal"},
-                                  poll_s=POLL_S, detail=row["detail"])
-            (scores / f"{row['episode']}.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
-            row["marker"] = str((scores / f"{row['episode']}.score.json").relative_to(output))
-        return row
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(execute, jobs))
+    if processes:
+        # Each job is independent and writes only under its own directories; a spawned process
+        # starts its subprocesses faster than one process holding many runs, and has its own GIL.
+        with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            rows = list(pool.map(execute, jobs, repeat(output), repeat(reader)))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rows = list(pool.map(lambda job: execute(job, output, reader), jobs))
     write(output / "runs.json", rows)
     reports = {}
     for label in ("results", "grace"):
