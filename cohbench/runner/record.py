@@ -11,6 +11,8 @@ name. Consumed tokens are in the run manifest only (D-022).
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 from typing import Any
 
 from .port import Description, ExportHandoff, Interval
@@ -128,6 +130,27 @@ def handoff(task: Task, cfg: RunConfig, r: Runner, record: dict[str, Any], exclu
     )
 
 
+# What the run manifest records of a configuration (round 7, 4a; ruling b: the settings too).
+RECORDED = ("harness", "harness_version", "driver_version", "t3_version", "model", "settings", "harness_settings")
+
+
+def recorded_configuration(entry: dict[str, Any], episode_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Round 7, 4a, for every launcher: the configuration a launch record and a rerun marker name,
+    the launcher's `entry` with each field the run manifest recorded in its place (what ran), and
+    where the two disagree, field to `{flag, recorded}`. A field the run did not record (no
+    manifest, an episode never described) keeps the launcher's value."""
+    try:
+        ran = json.loads((Path(episode_dir) / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ran = {}
+    if not isinstance(ran, dict):
+        ran = {}
+    recorded = {**entry, **{k: ran[k] for k in RECORDED if ran.get(k) is not None}}
+    same = lambda a, b: a == b or (a in (None, {}) and b in (None, {}))  # noqa: E731  absent and empty settings are one
+    differ = {k: {"flag": entry[k], "recorded": recorded[k]} for k in RECORDED if k in entry and not same(entry[k], recorded[k])}
+    return recorded, differ
+
+
 def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description | None, *, started_utc: str, ended_utc: str,
                  wall_s: float, excluded: list[Interval], status: str, failure: str | None, detail: str | None,
                  export: dict[str, Any], close: dict[str, Any]) -> dict[str, Any]:
@@ -145,8 +168,10 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "driver_version": desc.driver_version if desc else None,
         "model": desc.model if desc else cfg.model,
         "mode": cfg.mode,
-        # Part of the published configuration (A-S3).
-        "run_settings": dict(desc.run_settings) if desc else {},
+        # Part of the published configuration (A-S3; ruling b): the model's settings, a row of the
+        # report, and the harness's own, a column; None when the run was never described.
+        "settings": dict(desc.settings) if desc else None,
+        "harness_settings": dict(desc.harness_settings) if desc else None,
         # How the harness took corrections while it worked (R4-05); not part of the identity.
         "correction_delivery": desc.correction_delivery if desc else None,
         "upstream": cfg.upstream[0],

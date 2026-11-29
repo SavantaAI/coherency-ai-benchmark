@@ -57,7 +57,7 @@ def wait_causes(w: dict) -> list[str]:
 HARNESS = os.environ.get("COHBENCH_HARNESS", "pi")
 MODEL = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}[HARNESS]
 # What `<harness> --version` prints in the pinned images.
-VERSION = {"pi": "1.6.0", "codex": "codex-cli 0.171.0"}
+VERSION = {"pi": "1.6.0", "codex": "0.171.0"}  # the number alone (ruling c)
 
 
 def test_demo_episode_end_to_end() -> None:

@@ -481,12 +481,13 @@ profile.
   record before any body, and a body that cannot be decoded hides nothing
   (A2-B5). On an API key route a 401 stays an ordinary refusal, as before.
 
-  Run settings. Where the specification's network rule (only the model API
-  endpoints the harness needs) and "at its defaults" collide, the network
-  rule wins, and each departure from Codex's defaults is a run setting
-  (`Harness.run_settings`, an object of name to value; round neon, m2),
-  written to the episode's configuration record (`describe()`, the export
-  manifest and the runner's `run_manifest`, key `run_settings`):
+  Harness settings. Where the specification's network rule (only the model
+  API endpoints the harness needs) and "at its defaults" collide, the
+  network rule wins, and each departure from Codex's defaults is a harness
+  setting (`Harness.harness_settings`, an object of name to value; round
+  neon, m2; round 7, ruling b), written to the episode's configuration
+  record (`describe()`, the export manifest and the runner's
+  `run_manifest`, key `harness_settings`):
   `analytics` off, `features.apps` off (ChatGPT apps, the owner's remote
   connectors), `features.plugins` off (the plugin catalog), `web_search`
   disabled (`/etc/codex/config.toml`; the provider would run the search
@@ -496,9 +497,14 @@ profile.
   falls back to HTTP (its effect on Codex's behaviour is not measured),
   Codex's user settings, usage and rate-limit reads (`wham/settings/user`,
   `wham/usage`, `wham/rate-limit-reset-credits`) refused with 403, and the
-  token refresh refused. Pi's one is `thinking` off, which the benchmark
-  sets. A model option a caller sets is `model_option.<name>`. The file
-  itself holds settings only, no commentary: why each is set is here.
+  token refresh refused. Pi has none. A model option is the model's, never
+  the harness's (ruling b): every option the harness passes on is in the
+  record's `settings` (`harness.model_settings`), under a key shared by the
+  harnesses where it means the same thing, `reasoning` for Codex's
+  `reasoningEffort` and Pi's `thinking` (`Harness.setting_keys`). Pi's
+  `thinking` off, which the benchmark sets, is `settings.reasoning: off`;
+  Codex at its default sends no option and has no settings. The file itself
+  holds settings only, no commentary: why each is set is here.
 
 `diagnostic_question_tool=True` installs the driver proof's diagnostic Pi
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking

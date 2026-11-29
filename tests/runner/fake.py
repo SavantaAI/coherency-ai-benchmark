@@ -283,7 +283,9 @@ class FakeEpisode:
         self.collected_files = dict(collected_files or {})
         self.harness_version = harness_version  # what the driver records for the harness it ran
         self.recorded = {"harness": "pi", "harness_version": harness_version, "t3_version": "0.1.12-nightly.20261121.5051",
-                         "driver_version": "driver-1", "model": "claude-haiku-5-5", **(recorded or {})}
+                         "driver_version": "driver-1", "model": "claude-haiku-5-5",
+                         # Pi's configuration as the driver records it (ruling b): its forced thinking, nothing of its own.
+                         "settings": {"reasoning": "off"}, "harness_settings": {}, **(recorded or {})}
         self.acts = list(acts)
         self.out = Path(out)
         self.c = clock
@@ -651,7 +653,8 @@ class FakeEpisode:
 
     def describe(self) -> Description:
         d = self.recorded
-        return Description(d["harness"], d["harness_version"], d["t3_version"], d["driver_version"], d["model"])
+        return Description(d["harness"], d["harness_version"], d["t3_version"], d["driver_version"], d["model"], dict(d["settings"]),
+                           dict(d["harness_settings"]))
 
     def wait(self, timeout_s: float) -> Turn:
         self._check("wait")

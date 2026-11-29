@@ -10,6 +10,7 @@ from pathlib import Path
 from cohbench.driver.harness import launch_configuration
 from cohbench.runner import RunConfig, load, run_episode
 from cohbench.runner.adapter import open_episode
+from cohbench.runner.record import recorded_configuration
 from cohbench.scoring.__main__ import main as scoring_main
 from cohbench.scoring.score import rerun_marker
 from cohbench.trajectory import bundle
@@ -113,7 +114,8 @@ def run_live(suite, reference, output, harness="pi"):
             marker = rerun_marker(episode=opaque, grouping={"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling,
                                                             "control": g.control, "horizon": g.horizon},
                                   mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
-                                  configuration=launch_configuration(harness, MODELS[harness], execution="docker"),
+                                  # Round 7, 4a, ruling c: what the run recorded (its versions and settings), as the command line's.
+                                  configuration=recorded_configuration(launch_configuration(harness, MODELS[harness], execution="docker"), outcome.path)[0],
                                   poll_s=config.poll_s, detail=outcome.detail)
             Path(outcome.path).mkdir(parents=True, exist_ok=True)
             (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")

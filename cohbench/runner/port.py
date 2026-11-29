@@ -225,8 +225,10 @@ class Description:
     t3_version: str | None
     driver_version: str | None
     model: str
-    # Departures from the harness's defaults, name to value (A-S3; round neon, m2).
-    run_settings: dict[str, str] = field(default_factory=dict)
+    # What the run was configured with (A-S3; round neon, m2; round 7, ruling b): the model's
+    # settings (a model option under its shared key, such as `reasoning`) and the harness's own.
+    settings: dict[str, str] = field(default_factory=dict)
+    harness_settings: dict[str, str] = field(default_factory=dict)
     # How the harness takes a correction while it works (R4-05), None: not observed.
     correction_delivery: str | None = None
 

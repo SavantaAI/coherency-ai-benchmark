@@ -249,16 +249,6 @@ def rerun(d: dict[str, Any]) -> bool:
     return bool(d.get("rerun_required"))
 
 
-def _rerun_by_reason(scores: list[dict[str, Any]], index: dict[str, dict[str, Any]]) -> dict[str, dict[str, int]]:
-    out: dict[str, dict[str, int]] = {}
-    for d in scores:
-        if rerun(d):
-            ck = config_key(index[d["episode"]]) if d.get("episode") in index else "not indexed"
-            reason = d.get("rerun_reason") or "not recorded"
-            out.setdefault(ck, {})[reason] = out.setdefault(ck, {}).get(reason, 0) + 1
-    return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}
-
-
 def check_inputs(scores: list[dict[str, Any]], index: dict[str, dict[str, Any]], scripted_reader: bool) -> dict[str, Any] | None:
     """Every refusal of the report, before anything is computed. Returns the
     one reader that read the report's Explanation scores, or None."""
@@ -735,9 +725,7 @@ def build(root: str | Path, resamples: int = 2000, seed: int = 0, level: float =
             "python_versions": versions, "scoring_rules": rules[0] if rules else None, "not_release": bool(nonrelease_note) or scripted,
             "reader": reader, "scripted_reader": scripted, "label": SCRIPTED if scripted else None,
             "inputs": {"scored": len(scores), "score_files_read": len(scores) + len(unattributed), "usable_scores": sum(not rerun(d) for d in scores), "rerun_markers": sum(rerun(d) for d in scores), "markers_unattributed": unattributed, "indexed": len(index), "indexed_not_scored": unscored,
-                       "rerun_required": sorted(d["episode"] for d in scores if rerun(d)),
-                       # Rerun markers by reason, for each configuration (round 4).
-                       "rerun_by_reason": _rerun_by_reason(scores, index)},
+                       "rerun_required": sorted(d["episode"] for d in scores if rerun(d))},
             "sections": sections})
 
 

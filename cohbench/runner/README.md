@@ -72,20 +72,28 @@ index entry that has the field.
 
 `--model-option` (repeatable, `RunConfig.model_options`) sends a model
 option to T3 in place of the harness's default, for example
-`reasoningEffort=low`. It is a departure from the harness's defaults, so
-the driver lists it among the episode's run settings (`run_settings` in the
-run manifest and the export) beside the harness's own.
+`reasoningEffort=low`. A model option is the model's setting (round 7,
+ruling b): the driver records it in the run manifest's `settings` under its
+shared key, `reasoning` for Codex's `reasoningEffort` and Pi's `thinking`,
+and the harness's own configuration (Codex's `web_search: disabled` and the
+rest) in `harness_settings`.
 
-The configuration `launch.json` and the marker name is
-`score.configuration_identity` over `harness.launch_configuration`: harness,
-model, the polling interval and, for a harness other than the reference
-harness, `harness_settings`, the run settings as an object (the harness's
-own, such as Codex's `web_search: disabled`, and each model option that
-differs from the default, as `model_option.<id>`). Two settings objects are
-two configurations, so a launch at `reasoningEffort=low` is not counted
-against the reruns of one at the default. Pi's entry carries no
-`harness_settings`, as on the measurement branch; its forced `thinking: off`
-is recorded in the run manifest only. A marker is written for every end
+The settings are known before a launch: without `--settings` or
+`--harness-settings`, `run` takes them from `harness.launch_configuration`
+(the harness's description and the model options), so the check before a
+launch compares them, an empty object included: a launch of Codex at its
+default reasoning is not counted against two failures at
+`reasoning: low`. A flag stands in place of what the description gives.
+The versions are known only from the flags (ruling c). The recorded
+harness version is the number alone for every harness
+(`Harness.version`): Codex's is `0.171.0`, not what `codex --version`
+prints, `codex-cli 0.171.0`, so `--harness-version 0.171.0` agrees with it. After the run, `launch.json`
+and the marker name what the run manifest recorded
+(`record.recorded_configuration`, used by every launcher, the pipeline's
+live runner included), the settings and versions among it, and a flag the
+record contradicts is in `flags_disagree`. A model at two reasoning
+settings is two rows of one harness column in the report; Pi's forced
+thinking is its `settings: {reasoning: off}`. A marker is written for every end
 outside `run.SCOREABLE_ENDS`, so for every reason in `score.RERUN_REASONS`:
 `close_failed`, `driver_failure`, `export_failed`, `export_rejected`,
 `runner_abort`, `subscription_limit` and `unmodelled_run`.
@@ -1738,8 +1746,8 @@ logs `unmodelled_run` and ends the episode with end reason
 other unusable episode. This is a limit of the benchmark under Codex, not a
 judgement of the agent: such a run has no user message, and nothing in the
 specification says how to score it. The scorer writes a rerun marker for
-it (`rerun_reason`), and the report counts rerun markers by reason for each
-configuration (`inputs.rerun_by_reason`; round 4).
+it (`rerun_reason`), and the report counts rerun markers by reason in each
+cell (`reruns_by_reason`).
 
 ## A subscription's usage limit
 
@@ -1781,10 +1789,13 @@ against `main` before it (`93e3eb9`). Each is deliberate:
 - **Model options.** `--model-option ID=VALUE` (`RunConfig.model_options`)
   sends a model option in place of the harness's default; Pi's default
   stays `thinking=off`. Before, the default could not be overridden.
-- **Run settings in manifests.** Every run record lists its run settings
-  (`run_settings` in the run manifest and the episode's configuration): the
-  harness's own departures from its defaults (none for Pi) and each model
-  option that differs from the default. The key is new for every harness.
+- **Settings in manifests** (ruling b). Every run record lists the model's
+  `settings` (each model option the harness passes on, under its shared
+  key) and the harness's own `harness_settings`, in the run manifest and
+  the export, and a launcher's identity carries both. For Pi that is
+  `settings: {reasoning: off}`, its forced thinking, and no harness
+  settings, so Pi's identity now holds `settings` where it held none. The
+  keys are new for every harness.
 - **A wider blindness name list.** The blindness gate also knows the words
   and shapes that give Codex away (`chatgpt`, Codex's call and response
   ids, `~/.codex`, `CODEX_` variables, rollout file names, Codex's tool
@@ -1813,8 +1824,6 @@ against `main` before it (`93e3eb9`). Each is deliberate:
   ordinary person, drawn from the episode's placeholder login seed (the
   same person a Codex placeholder login names); the image no longer bakes in
   `dev` and `dev@localhost`.
-- **Run settings are an object** (m2), name to value, and Pi's forced
-  `thinking: off` is one of them (before: an empty list for Pi).
 - **Settled usage has a number of tokens** (m1): zero, not None, when no
   call completed and every call is settled.
 

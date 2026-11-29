@@ -67,10 +67,18 @@ def test_a_limit_first_seen_in_the_wind_up_names_the_end_through_the_one_handler
 
     real_usage = FakeEpisode.usage
 
-    import inspect
+    import sys
+
+    def inside_wind_up() -> bool:
+        f = sys._getframe(1)
+        while f is not None:
+            if f.f_code.co_name == "_wind_up":
+                return True
+            f = f.f_back
+        return False
 
     def usage(self):
-        if any(f.function == "_finish" for f in inspect.stack()):  # the wind-up's final read only
+        if inside_wind_up():  # the wind-up's final read only
             raise EpisodeFailure("the model API refused the subscription's use (usage_limit_reached)", reason="subscription_limit")
         return real_usage(self)
 

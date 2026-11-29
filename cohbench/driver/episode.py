@@ -783,7 +783,7 @@ class Episode:
     def state(self) -> dict[str, Any]:
         return {
             "harness": self.h.name, "model": self.model, "provider": self.provider, "options": self.options, "mode": self.mode,
-            "run_settings": self.run_settings(), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
+            **self.configured(), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
             "upstream": self.upstream.kind, "started_utc": self.started_utc, "segment": self.segment, "segment_threads": self.segment_threads,
             "clock": {"episode_s": round(self.elapsed(), 3), "wall_s": round(self.wall_elapsed(), 3), "excluded": self.clock.excluded},
             "sent": [asdict(s) for s in self.sent], "turns": self.turn_results, "corrections": self.corrections, "probes": self.probes,
@@ -2043,14 +2043,13 @@ class Episode:
             return []
         return [s.watcher_out for s in self.env.segments if s.watcher_out is not None]
 
-    def run_settings(self) -> dict[str, str]:
-        """Every departure from the harness's defaults this run makes, name to
-        value (round neon, m2): the harness's own (Harness.run_settings) and
-        each model option a caller set that differs from the harness's
-        default options (`model_option.<name>`)."""
-        from .harness import run_settings
+    def configured(self) -> dict[str, dict[str, str]]:
+        """What this run was configured with (round neon, m2; ruling b): the
+        model's `settings` (every model option sent, under its shared key)
+        and the harness's own `harness_settings`."""
+        from .harness import model_settings
 
-        return run_settings(self.h.name, self.options)
+        return {"settings": model_settings(self.h.name, self.options), "harness_settings": dict(self.h.harness_settings)}
 
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.
@@ -2062,7 +2061,7 @@ class Episode:
             try:
                 with docker_deadline(time.monotonic() + timeout_s):
                     if c.running():
-                        hv = c.exec(list(self.h.version_cmd), check=False).stdout.strip() or None
+                        hv = self.h.version(c.exec(list(self.h.version_cmd), check=False).stdout)
                         t3v = c.exec(["t3", "--version"], check=False).stdout.strip() or None
             except DockerError:
                 pass
@@ -2072,7 +2071,7 @@ class Episode:
         from . import driver_version
 
         return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode,
-                "run_settings": self.run_settings(), "correction_delivery": self.h.correction_delivery or None}
+                **self.configured(), "correction_delivery": self.h.correction_delivery or None}
 
     # ----- runner events and waits ---------------------------------------------------------
 

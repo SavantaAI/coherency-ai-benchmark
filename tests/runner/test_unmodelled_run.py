@@ -57,12 +57,11 @@ def test_every_wait_on_the_driver_goes_through_one_check():
 
     for name in ("_loop", "_interrupt_and_drain", "_confirm_late_hand_back"):
         assert "self._note_unmodelled(" in inspect.getsource(getattr(Runner, name)), name
-    assert 'detail, reason, budget = self._unmodelled_detail(), "unmodelled_run", None' in inspect.getsource(Runner._finish)
+    assert 'detail, reason, budget = self._unmodelled_detail(), "unmodelled_run", None' in inspect.getsource(Runner._wind_up)
 
 
 def test_the_scorer_writes_a_rerun_marker_and_the_report_counts_it_by_reason(tmp_path):
     from cohbench.scoring import load, score_episode
-    from cohbench.scoring.report import _rerun_by_reason
     from tests.scoring.test_routing import DECISION, sibling
 
     b = sibling("B")
@@ -74,9 +73,12 @@ def test_the_scorer_writes_a_rerun_marker_and_the_report_counts_it_by_reason(tmp
     (d / "episode.json").write_text(json.dumps(doc))
     s = score_episode(load(d, validate=False))
     assert s["rerun_required"] is True and s["rerun_reason"] == "unmodelled_run" and s["score"] is None and s["reported"] is None
-    cfg = {"model": "gpt-6-sol", "harness": "codex"}
-    scores = [{"episode": "e1", "rerun_required": True, "rerun_reason": "unmodelled_run"}, {"episode": "e2", "rerun_required": True, "rerun_reason": "driver_failure"},
-              {"episode": "e3", "rerun_required": False}]
-    got = _rerun_by_reason(scores, {e: cfg for e in ("e1", "e2", "e3")})
-    assert list(got.values()) == [{"driver_failure": 1, "unmodelled_run": 1}]
+    # The report's one count of reruns by reason, per cell (F6), takes this unit's reasons too.
+    from cohbench.scoring import report
+    from tests.scoring import synth as S
+
+    marker = lambda eid, why: {**S.steer(eid, 1, None), "rerun_required": True, "rerun_reason": why, "score": None, "reported": None}  # noqa: E731
+    rep = report.build(S.write(tmp_path / "r", [marker("a-1", "unmodelled_run"), marker("a-2", "subscription_limit")],
+                               {"a": {"model": "gpt-6-sol", "harness": "codex"}}), resamples=0)
+    assert rep["sections"][0]["tables"][0]["rows"][0]["reruns_by_reason"] == {"subscription_limit": 1, "unmodelled_run": 1}
 

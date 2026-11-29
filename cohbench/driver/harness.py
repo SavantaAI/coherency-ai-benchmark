@@ -25,6 +25,10 @@ class Harness:
     model_formats: dict[str, str] = field(default_factory=dict)
     options: dict[str, str] = field(default_factory=dict)
     version_cmd: tuple[str, ...] = ()
+    # What `version_cmd` prints before the version number, left out of the
+    # recorded `harness_version` (ruling c): the version is the number alone
+    # for every harness, as a launcher's `--harness-version` names it.
+    version_prefix: str = ""
     # Where the harness keeps its own files inside the container.
     home_dirs: tuple[str, ...] = ()
     session_dir: str = ""
@@ -46,11 +50,16 @@ class Harness:
     # The model API account it runs on (cohbench/env/site.py PROVIDERS): the
     # gateway route, the credential and the placeholder in the container.
     provider: str = "anthropic"
-    # Every departure from the harness's own defaults, name to value (round
-    # neon, m2): those the network rule forces (A-S3) and those the benchmark
-    # fixes. Part of the published configuration: every run record holds
-    # them. Why each is set is in cohbench/driver/README.md.
-    run_settings: dict[str, str] = field(default_factory=dict)
+    # What the harness itself is configured with against its own defaults,
+    # name to value (round neon, m2; round 7, ruling b): those the network
+    # rule forces (A-S3). The configuration's `harness_settings`, a column of
+    # the report; every run record holds them. A model option is the model's
+    # (`model_settings`), never here. Why each is set is in
+    # cohbench/driver/README.md.
+    harness_settings: dict[str, str] = field(default_factory=dict)
+    # T3's model option id -> the key it takes in the model's `settings`, the
+    # same key for every harness where it means the same thing (ruling b).
+    setting_keys: dict[str, str] = field(default_factory=dict)
     # How the harness takes a correction that becomes due while it works
     # (the report's `correction_delivery`, R4-05): `native_steer`, steered
     # into the running turn (T3's `supportsActiveSteering`, observed). With
@@ -59,6 +68,14 @@ class Harness:
     correction_delivery: str = ""
     exercised: bool = False
     notes: tuple[str, ...] = ()
+
+    def version(self, printed: str) -> str | None:
+        """The harness version from `version_cmd`'s output: its first line,
+        without `version_prefix`; None for no output."""
+        line = (printed.strip().splitlines() or [""])[0].strip()
+        if self.version_prefix and line.startswith(self.version_prefix):
+            line = line[len(self.version_prefix):].strip()
+        return line or None
 
     def model_slug(self, model: str, provider: str = "anthropic") -> str:
         try:
@@ -90,10 +107,11 @@ HARNESSES: dict[str, Harness] = {
         profile="pi",
         provider_instance="pi",
         model_formats={"anthropic": "anthropic/{model}"},
-        options={"thinking": "off"},
         # The reference harness runs without extended thinking, set by the
-        # benchmark: a run setting like any other (round neon, m2).
-        run_settings={"thinking": "off"},
+        # benchmark: a model option, so the model's `settings` hold it as
+        # `reasoning: off` (round neon, m2; ruling b).
+        options={"thinking": "off"},
+        setting_keys={"thinking": "reasoning"},
         version_cmd=("pi", "--version"),
         home_dirs=("/home/node/.pi",),
         session_dir="/home/node/.pi/agent/sessions",
@@ -141,7 +159,9 @@ HARNESSES: dict[str, Harness] = {
         # section 2); a caller's `options` (T3's `reasoningEffort`) is an
         # explicit override.
         options={},
+        setting_keys={"reasoningEffort": "reasoning"},
         version_cmd=("codex", "--version"),
+        version_prefix="codex-cli ",  # `codex --version` prints `codex-cli 0.171.0`
         home_dirs=("/home/node/.codex",),
         session_dir="/home/node/.codex/sessions",
         status_cache="/home/node/.t3/caches/codex.json",
@@ -159,7 +179,7 @@ HARNESSES: dict[str, Harness] = {
         correction_delivery="native_steer",
         image_files=("/etc/codex/config.toml",),
         provider="chatgpt",
-        run_settings={
+        harness_settings={
             "analytics": "off",
             "features.apps": "off",
             "features.plugins": "off",
@@ -182,34 +202,32 @@ HARNESSES: dict[str, Harness] = {
 DRIVER_REF_NAMESPACES = ("refs/t3/",)
 
 
-def run_settings(name: str, options: dict[str, str] | None = None) -> dict[str, str]:
-    """Every departure from the harness's defaults a run makes, name to value
-    (round neon, m2): the harness's own (`Harness.run_settings`) and each
-    model option that differs from the harness's default options
-    (`model_option.<name>`). The driver records it; a launcher puts it in the
-    configuration's identity as `harness_settings` (`launch_configuration`)."""
+def model_settings(name: str, options: dict[str, str] | None = None) -> dict[str, str]:
+    """The model's settings a run sends, name to value (ruling b): every
+    model option the harness passes on (its defaults, or the caller's
+    `options` in their place), under its shared key (`Harness.setting_keys`,
+    `reasoning` for Codex's `reasoningEffort` and Pi's `thinking`), or under
+    its own id where no shared key is known. A row of the report: one model
+    at two reasoning settings is two rows of one column."""
     h = harness(name)
-    defaults = dict(h.options)
-    opts = defaults if options is None else dict(options)
-    extra = {f"model_option.{k}": str(v) for k, v in sorted(opts.items()) if defaults.get(k) != v}
-    return {**h.run_settings, **extra}
+    opts = dict(h.options if options is None else options)
+    return {h.setting_keys.get(k, k): str(v) for k, v in sorted(opts.items())}
 
 
 def launch_configuration(name: str, model: str, options: dict[str, str] | None = None, **extra: str) -> dict:
     """The configuration a launcher's marker and its check before a launch
     name (`score.configuration_identity` takes it): harness, model, the
-    caller's other fields, and `harness_settings`, the run settings. The
-    reference harness's entry carries no `harness_settings`, as the
-    measurement branch's Pi entry has none (an open question: Pi's forced
-    `thinking: off` is a run setting all the same). `correction_delivery`
-    is the harness's own and never part of the identity (R4-05)."""
+    caller's other fields (the versions it knows), the model's `settings`
+    and the harness's `harness_settings`, each left out when empty (absent
+    and empty are one). `correction_delivery` is the harness's own and never
+    part of the identity (R4-05)."""
+    h = harness(name)
     entry: dict = {"harness": name, "model": model, **extra}
-    if harness(name).correction_delivery:
-        entry["correction_delivery"] = harness(name).correction_delivery
-    if not harness(name).reference:
-        settings = run_settings(name, options)
-        if settings:
-            entry["harness_settings"] = settings
+    if h.correction_delivery:
+        entry["correction_delivery"] = h.correction_delivery
+    for key, value in (("settings", model_settings(name, options)), ("harness_settings", dict(h.harness_settings))):
+        if value:
+            entry[key] = value
     return entry
 
 
