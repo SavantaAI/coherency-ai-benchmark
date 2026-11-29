@@ -94,7 +94,7 @@ def key(name: str, patterns: tuple[str, ...], root: Path = ROOT) -> str:
 
 _RLOCK = type(threading.RLock())
 _LOCK = type(threading.Lock())
-_CLOSURES = {"ScriptedEpisode._wrap.<locals>.write", "ExportingEpisode._wrap.<locals>.write"}
+_CLOSURES = {"ScriptedEpisode._wrap.<locals>.write"}
 
 
 class _Closed:
