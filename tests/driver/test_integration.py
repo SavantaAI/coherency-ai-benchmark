@@ -702,7 +702,7 @@ def test_export_takes_the_runners_end_mark(images, workspace, tmp_path):
                   "planted": [], "reach": {"not_reached": [], "status": "reached"},
                   "answer_key": {"family": "routing", "payload": {"conflict": False, "criterion": None, "expected_decision": None, "settled_by_workspace": False}},
                   "control": None, "probes": [], "answers": None, "awareness": {"asked": False, "outcome": None}, "end": {"duration_ms": None, "reason": "finished"},
-                  "poll_s": 2.0}
+                  "poll_s": 2.0, "task_sha256": "0" * 64}  # the task instance's digest, required since D-046
         ep.env.harness.exec(["sh", "-c", f"echo late > {WS}/after_end.txt"], user="node")
         time.sleep(1.5)
         from cohbench.driver import TaskInfo

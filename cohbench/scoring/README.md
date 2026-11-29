@@ -122,11 +122,11 @@ Configurations enter only in `report`, from `RESULTS_DIR/index.json`:
 }
 ```
 
-An entry may also carry `harness_settings`, an object holding the settings
-that belong to the harness (its own options and the run settings recorded
-for it). `settings` then holds only what is shared across harnesses, such as
-the model's settings. The harness effect uses this separation (see
-"Comparisons").
+An entry may also carry `harness_settings`, an object holding only what
+the harness itself was configured with. A model option, such as a reasoning
+effort or thinking, belongs to `settings`, the model's settings, whichever
+harness passes it on: it makes another row, never another column (round 6,
+5a). The harness effect uses this separation (see "Comparisons").
 
 `model` and `harness` are required. With `--require-plan`, every indexed
 configuration also needs `harness_version`, `driver_version`, `t3_version`
