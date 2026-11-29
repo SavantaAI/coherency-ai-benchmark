@@ -56,11 +56,12 @@ class ExportRejected(RuntimeError):
     is where it failed, `reasons` says why, and `report` is the driver's
     export report as far as it got (empty when it gave none)."""
 
-    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
+    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None, end_reason: str | None = None):
         super().__init__(f"export rejected ({stage}): " + "; ".join(reasons[:10]))
         self.stage = stage
         self.reasons = reasons
         self.report = dict(report or {})
+        self.end_reason = end_reason  # the driver's own rerun reason for it (round 5, 1.2), else None
 
 
 @dataclass(frozen=True)

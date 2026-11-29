@@ -819,10 +819,14 @@ def test_a_request_declaring_a_server_side_tool_is_refused(chatgpt_factory, upst
 def test_anthropic_server_tools_are_refused_on_the_api_key_route_too(gateway, upstream):
     """Round neon, M4, every harness: Anthropic's server tools (web search,
     web fetch, code execution) and `mcp_servers` are the same door."""
-    for body, want in (({"model": "claude-x", "tools": [{"type": "web_search_20250305", "name": "web_search"}], "messages": []}, ["web_search_20250305"]),
-                       ({"model": "claude-x", "mcp_servers": [{"type": "url", "url": "https://x.invalid"}], "messages": []}, ["mcp_servers"])):
+    cases = (({"model": "claude-x", "tools": [{"type": "web_search_20250305", "name": "web_search"}], "messages": []}, ["web_search_20250305"]),
+             ({"model": "claude-x", "mcp_servers": [{"type": "url", "url": "https://x.invalid"}], "messages": []}, ["mcp_servers"]))
+    for n, (body, want) in enumerate(cases, start=1):
         resp, _ = gateway.request("POST", "/anthropic/v1/messages", body=json.dumps(body).encode())
-        line = gateway.log_lines(1)[-1]
+        # Its own line, the n-th: the log is written after the response, so an earlier line may be all there is yet.
+        lines = gateway.log_lines(n, timeout=30)
+        assert len(lines) >= n
+        line = lines[n - 1]
         assert resp.status == 403 and line["server_tools"] == want
     from gateway.usage import declared_server_tools
 

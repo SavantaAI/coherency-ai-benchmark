@@ -121,7 +121,14 @@ class DriverEpisode:
         elif kind == "real":
             # The credential file (an API key, or a Codex login for Codex) is
             # read here and copied into the gateway only.
-            upstream = Upstream.real(path, provider=provider)
+            try:
+                upstream = Upstream.real(path, provider=provider)
+            except ValueError as exc:
+                if provider.credential != "chatgpt_auth":
+                    raise
+                from cohbench.driver.episode import LoginRefused
+
+                raise LoginRefused(str(exc)) from None  # round 5, 1.2: an unusable or expiring login, the account's state
         else:
             raise ValueError(f"upstream {kind!r}")
         base = WatcherSpec()
@@ -465,7 +472,7 @@ class DriverEpisode:
             out = self.ep.export(Path(dest), task=task, end_reason=handoff.end_reason, user_kinds=handoff.user_kinds, answers=handoff.answers,
                                  marks=handoff.marks, probe_targets=targets, **kw)
         except ExportFailed as exc:
-            raise ExportRejected(exc.stage, list(exc.reasons), getattr(exc, "report", None)) from exc
+            raise ExportRejected(exc.stage, list(exc.reasons), getattr(exc, "report", None), getattr(exc, "end_reason", None)) from exc
         except Exception as exc:  # noqa: BLE001
             mapped = self._err(exc)
             if mapped is exc:

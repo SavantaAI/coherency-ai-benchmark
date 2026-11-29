@@ -96,7 +96,18 @@ settings is two rows of one harness column in the report; Pi's forced
 thinking is its `settings: {reasoning: off}`. A marker is written for every end
 outside `run.SCOREABLE_ENDS`, so for every reason in `score.RERUN_REASONS`:
 `close_failed`, `driver_failure`, `export_failed`, `export_rejected`,
-`runner_abort`, `subscription_limit` and `unmodelled_run`.
+`gateway_refusal`, `login_refused`, `provider_failure`, `runner_abort`,
+`subscription_limit` and `unmodelled_run`. Two of them are the account's
+state, not the instance's: `subscription_limit` and `login_refused` never
+count toward the rule that leaves an instance unjudged after two reruns
+for one reason (`score.NOT_COUNTED_REASONS`; round 5, 1.2).
+
+The run manifest also says which models and reasoning settings the
+gateway saw the model calls ask for, from the exported gateway log, with
+call counts (`models_observed`, `response_models_observed`,
+`reasoning_observed`), and names every model asked for that is not the
+tested one (`other_models`; round 5, 1.3). It reports; the outcome does not
+change.
 
 The run manifest's `correction_delivery` is the harness's own field
 (`Harness.correction_delivery`, R4-05), never part of the identity. Codex
@@ -1748,6 +1759,33 @@ judgement of the agent: such a run has no user message, and nothing in the
 specification says how to score it. The scorer writes a rerun marker for
 it (`rerun_reason`), and the report counts rerun markers by reason in each
 cell (`reruns_by_reason`).
+
+## What is not the agent's doing
+
+One rule, read from the gateway's records wherever the driver reads them
+(every hand-back on a subscription route, a turn that failed on any route,
+the stopped log at export, a probe copy's gateway; round 5, 1.2):
+
+- the account's limit (`account_problem`): `subscription_limit`;
+- a call the gateway itself refused or cut on a model call or a call the
+  harness needs to start (`gateway_log.GATEWAY_REFUSALS`: a response the
+  credential screen withheld, a failed projection, a body it could not
+  screen, a refused server tool, its own buffer or connection limit or an
+  internal error): `gateway_refusal`;
+- a failed turn whose last model call ended in an upstream 5xx or a
+  transport failure (`gateway_log.PROVIDER_FAULTS`): `provider_failure`;
+- a login refused before the episode could start (it expires within the
+  time budget plus 30 minutes, has no readable expiry, or is not a usable
+  login): `login_refused`.
+
+Everything else stays the product's behaviour: a turn that fails on its own
+is `harness_failure` and scored. So is an oversized event or body
+(`sse_event_too_large`, `response_too_large`): it can be the model's own
+output. The designed refusals (a WebSocket upgrade answered 426, a path off
+the allow list, an unknown TLS host, the blocked refresh host) and a
+client's own disconnect are no failure at all: Codex falls back from them.
+Each rerun reason is one of `score.RERUN_REASONS`; found first at export,
+the reason is kept rather than `export_rejected`.
 
 ## A subscription's usage limit
 

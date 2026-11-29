@@ -399,8 +399,17 @@ profile.
 
 - **Codex 0.171.0**, a native harness on the owner's ChatGPT subscription
   (provider `chatgpt`): model names as Codex has them (`gpt-6-luna`), no
-  option sent by default (a caller may send T3's `reasoningEffort`),
-  instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
+  option sent by default (a caller may send T3's `reasoningEffort`). The
+  episode's `~/.codex/config.toml` names the tested model, and the
+  reasoning effort when one was given (`Harness.child_model_files`; round
+  5, 1.3), so a child started without a model defaults to them, as Pi's
+  settings file does. Codex 0.171.0's own tools say a child inherits the
+  parent's model and effort when none is given (`spawn_agent`: "inherited
+  parent model is preferred", "Omit to inherit the parent effort"; T3's
+  `delegate_task`: given options "override inherited"); a child's
+  requests were not observed (the scripted front makes no direct tool
+  call), so the file holds whichever way Codex decides.
+  Instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
   under `~/.codex/sessions`, question tool `request_user_input_async` (it
   returns at once; T3 shows a pending `user_input` request whose
   `responseCapability` is `message`). Such a question does not block the
@@ -422,6 +431,17 @@ profile.
   the agent answered from it. What became of the
   request is recorded in the trajectory's manifest only. A question that
   blocks its run is a hand-back while the run lives, as before.
+
+  What is not the agent's doing ends the episode with a reason of its own
+  (round 5, 1.2): at every hand-back the driver reads the gateway's records
+  since its last look, and an account limit raises `SubscriptionLimit`, a
+  call the gateway itself refused or cut `GatewayRefusal`, and, when the
+  turn failed, an upstream 5xx or transport failure on the last model call
+  `ProviderFailure`. On an API key route the records are read when a turn
+  failed. The stopped log at export and a probe copy's gateway go through
+  the same rule (`check_stopped_gateway`). A login refused at the open is
+  `LoginRefused` (`login_refused`). Each is a `DriverFailure` with its
+  `end_reason` (cohbench/runner/README.md, "What is not the agent's doing").
 
   A run T3 starts on its own is not modelled (round 3, B-4): when a command
   started in a turn ends after it, T3 wakes Codex with a message of its own

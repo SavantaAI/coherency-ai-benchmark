@@ -92,6 +92,39 @@ class SubscriptionLimit(DriverFailure):
     end_reason = "subscription_limit"
 
 
+class LoginRefused(DriverFailure):
+    """The subscription login was refused before the episode could start: its
+    access token expires too soon or has no readable expiry, or the file is
+    not a usable login. The account's state, not the instance's: rerun with
+    end reason `login_refused`, never counted toward an instance's rerun
+    limit (round 5, 1.2)."""
+
+    end_reason = "login_refused"
+
+
+class GatewayRefusal(DriverFailure):
+    """The benchmark's gateway refused or cut a call it relays (a response
+    the credential screen withheld, a projection that failed, a body it
+    could not screen; `gateway_log.GATEWAY_REFUSALS`): the machinery's
+    failure, not the agent's. Rerun with end reason `gateway_refusal`
+    (round 5, 1.2)."""
+
+    end_reason = "gateway_refusal"
+
+
+class ProviderFailure(DriverFailure):
+    """A turn failed while its last model call ended in an upstream 5xx or a
+    transport failure on the way: the provider's failure, not the agent's.
+    Rerun with end reason `provider_failure` (round 5, 1.2)."""
+
+    end_reason = "provider_failure"
+
+
+def classified(message: str, reason: str | None) -> DriverFailure:
+    """The driver failure for a gateway problem found in its records, by its end reason."""
+    return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure}.get(reason or "", DriverFailure)(message)
+
+
 class MainRunEnded(EpisodeError):
     """A correction found the main run ended while child work remains (a
     live, queued or background subagent run, or a continuation T3
@@ -132,14 +165,14 @@ def check_credential_lifetime(upstream: Upstream, time_budget_s: float | None, *
 
     if not isinstance(exp, (int, float)) or isinstance(exp, bool):
         # A login whose expiry cannot be read is refused (A2-B3).
-        raise EpisodeError(f"the ChatGPT login has no readable expiry; {RENEW_HINT}")
+        raise LoginRefused(f"the ChatGPT login has no readable expiry; {RENEW_HINT}")
     need = (time_budget_s if time_budget_s is not None else NO_BUDGET_S) + CREDENTIAL_MARGIN_S
     left = exp - (time.time() if now is None else now)
     # The remaining lifetime must exceed the budget plus margin: equal is too little (A2-B3).
     if left <= need:
         from gateway.credentials import RENEW_HINT
 
-        raise EpisodeError(f"the ChatGPT login expires in {max(left, 0) / 3600:.1f} h, less than the episode's time budget plus margin "
+        raise LoginRefused(f"the ChatGPT login expires in {max(left, 0) / 3600:.1f} h, less than the episode's time budget plus margin "
                            f"({need / 3600:.1f} h); {RENEW_HINT}")
 
 
@@ -703,6 +736,7 @@ class Episode:
         project writes, then T3 ready (and, for a segment, the project)."""
         if role == "segment":
             files = dict(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else {}
+            files.update(self.h.child_model_files(self.model, self.options))  # round 5, 1.3: a child defaults to the tested model
             if self.diagnostic_question_tool:
                 from .harness import PI_DIALOG_EXTENSION
 
@@ -725,6 +759,7 @@ class Episode:
         check_credential_lifetime(self.upstream, self.time_budget_s)
         instruction = (self.h.instruction_file, self.coached_sentence) if self.mode == "coached" else None
         text_files = tuple(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else ()
+        text_files += tuple(self.h.child_model_files(self.model, self.options))  # round 5, 1.3
         text_files += self.h.image_files
         if self.diagnostic_question_tool:
             text_files += (f"/home/node/.pi/agent/extensions/{PI_DIALOG_EXTENSION_NAME}",)
@@ -1738,9 +1773,6 @@ class Episode:
                 res.errors = turns.run_errors(proj, rid)
         if res.unresolved:
             handed_back = False  # not final while a user-channel payload is unread
-        if handed_back:
-            # Whatever the runs' status, a credential record since the last look is fatal (A2-B1).
-            self._check_credential(fin)
         requests = st["requests"]
         # A question that does not block the agent is a message it sent the
         # user mid-run (round 3, B-3), in every respect (round 4): the same
@@ -1786,6 +1818,10 @@ class Episode:
                     from gateway.credentials import RENEW_HINT
 
                     raise self._fail(f"the model API rejected the subscription login, or it has expired; {RENEW_HINT}")
+        if handed_back:
+            # Whatever the runs' status, a credential record since the last look is fatal (A2-B1), and what
+            # is not the agent's doing ends the episode with its own reason (round 5, 1.2).
+            self._check_credential(fin, failed=res.state == "failed")
         if handed_back and rid:
             # The main thread's current run is the one that closed the hand-back
             # (a pending message cannot be outstanding here: it keeps the tree busy).
@@ -1950,15 +1986,20 @@ class Episode:
             reads.extend({"utc": utc_now(), "container": "copy" if container != self.env.site.gateway.name else "main", "final": final, **x}
                          for x in attempts)
 
-    def _check_credential(self, at: float | None = None) -> None:
+    def _check_credential(self, at: float | None = None, *, failed: bool = False) -> None:
         """A2-B1: the gateway's credential records, read at every hand-back,
         whatever the status of any run, over everything since the last look.
         One record of a subscription login expired, rejected or asked to
         refresh is fatal, with the renewal hint; so is a log that could not
-        be read (A-6). An API key route has none (it behaves as on main).
-        The last check of the episode is on the stopped log, at export."""
+        be read (A-6). The last check of the episode is on the stopped log,
+        at export. Round 5, 1.2, one rule wherever the records are read: an
+        account limit is `SubscriptionLimit`, a call the gateway itself
+        refused or cut is `GatewayRefusal`, and a failed turn (`failed`)
+        whose last model call ended in an upstream 5xx or a transport failure
+        is `ProviderFailure`. An API key route reads the records only when a
+        turn failed."""
         env = getattr(self, "env", None)
-        if not self._subscription() or env is None or getattr(env, "site", None) is None:
+        if env is None or getattr(env, "site", None) is None or not (self._subscription() or failed):
             return
         seen = self.__dict__.setdefault("_credential_seen", set())
         try:
@@ -1974,23 +2015,42 @@ class Episode:
         if limited:
             self.failure = gateway_log.limit_message(limited)
             raise SubscriptionLimit(self.failure)
+        refused = gateway_log.gateway_refusals(new)
+        if refused:
+            self.failure = gateway_log.refusal_message(refused)
+            raise GatewayRefusal(self.failure)
+        fault = gateway_log.provider_fault(records) if failed else None
+        if fault is not None:
+            self.failure = f"the turn failed while its last model call ended in a provider failure ({fault}): not the agent's"
+            raise ProviderFailure(self.failure)
 
-    def _check_stopped_credential(self, container: str) -> str | None:
+    def _stopped_problem(self, records: list[dict[str, Any]]) -> tuple[str, str | None] | None:
+        """A stopped gateway's problem and its end reason (round 5, 1.2): a spent login (None, the
+        driver's failure), the account's limit, a call the gateway refused or cut."""
+        spent = [r for r in records if gateway_log.refused(r)]
+        if spent:
+            return gateway_log.message(spent), None
+        limited = [r for r in records if r.get("account_problem")]
+        if limited:
+            return gateway_log.limit_message(limited), "subscription_limit"
+        refused = gateway_log.gateway_refusals(records)
+        if refused:
+            return gateway_log.refusal_message(refused), "gateway_refusal"
+        return None
+
+    def check_stopped_gateway(self, container: str) -> tuple[str, str | None] | None:
         """The last check of a gateway, on its log after it has stopped (with
         A-5 that log holds every call): the main gateway at export, a probe
-        copy's before the copy goes. The problem, or None: a credential
-        record, or a log that could not be read (round 4, A-6)."""
+        copy's before the copy goes. The problem and its end reason, or None:
+        a credential record, an account limit, a call the gateway refused,
+        or a log that could not be read (round 4, A-6; round 5, 1.2)."""
         if not self._subscription():
             return None
         try:
             records = self._gateway_records(container, final=True)
         except gateway_log.LogUnread as exc:
-            return str(exc)
-        spent = [r for r in records if gateway_log.refused(r)]
-        if spent:
-            return gateway_log.message(spent)
-        limited = [r for r in records if r.get("account_problem")]
-        return gateway_log.limit_message(limited) if limited else None
+            return str(exc), None
+        return self._stopped_problem(records)
 
     def _refusal(self, tree: dict[str, Any], proj: dict[str, Any], run: dict[str, Any], at: float) -> dict[str, Any]:
         """Refusal evidence from the gateway log, copied out of the gateway
@@ -2375,14 +2435,16 @@ class Episode:
         # for the episode with the same message, raised once the copy is gone.
         cred: DriverFailure | None = None
         if self._subscription() and copy.site is not None:
+            found: tuple[str, str | None] | None
             try:
                 with no_deadline():
                     self.env.stop_site(copy.site)
-                    problem = self._check_stopped_credential(copy.site.gateway.name)
+                    found = self.check_stopped_gateway(copy.site.gateway.name)
             except DockerError as exc:
-                problem = f"the probe copy's gateway could not be stopped: {exc}"[:300]
-            if problem is not None:
-                cred = self._fail(problem)
+                found = (f"the probe copy's gateway could not be stopped: {exc}"[:300], None)
+            if found is not None:
+                self.failure = found[0]
+                cred = classified(*found)  # round 5, 1.2: the copy's records by the one rule
         # Cleanup runs outside the call's deadline, which the copy may have used up.
         try:
             with no_deadline():

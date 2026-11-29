@@ -61,6 +61,57 @@ def limit_message(limited: list[dict[str, Any]]) -> str:
     return f"the model API refused the subscription's use ({limited[0].get('account_problem')}); {LIMIT_HINT}"
 
 
+# Round 5, 1.2: what a gateway's records say about a failure that is not the
+# agent's doing. Errors the gateway itself raised against a response or a
+# request on a call it relays (a model call, or a call the harness needs to
+# start, such as the accounts check's projection): the benchmark's machinery,
+# never the product. `sse_event_too_large` and `response_too_large` are left
+# out: an oversized event or body can be the model's own output, so it is the
+# product's behaviour and scored. The designed refusals (a WebSocket upgrade
+# answered 426, a path off the allow list, an unknown TLS host, a blocked
+# refresh host) are left out too: the harness falls back from them, and a
+# client's own disconnect (`client_gone`, `incomplete_request`) is the
+# client's. `gateway_stopped` is written at the gateway's stop, after the end.
+GATEWAY_REFUSALS = frozenset({
+    "credential_in_response", "credential_in_response_head", "upstream_encoding_not_screenable", "upstream_bad_framing",
+    "upstream_protocol_switch", "projection_failed", "buffer_limit", "internal_error", "connection_limit", "server_tool_refused",
+})
+# A provider's fault on a call the gateway relayed: no answer, a cut or a
+# timeout on the way (the gateway's own names for them), or an upstream 5xx.
+PROVIDER_FAULTS = frozenset({"upstream_truncated", "upstream_timeout", "upstream_unreachable", "timeout"})
+
+
+def gateway_refusals(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The records whose call the gateway itself refused or cut (`GATEWAY_REFUSALS`)."""
+    return [r for r in records if isinstance(r, dict) and r.get("gateway_error") in GATEWAY_REFUSALS]
+
+
+def refusal_message(refused_calls: list[dict[str, Any]]) -> str:
+    kinds = sorted({str(r.get("gateway_error")) for r in refused_calls})
+    return f"the benchmark's gateway refused or cut {len(refused_calls)} call(s) ({', '.join(kinds)}): the machinery's failure, not the agent's"
+
+
+def provider_fault(records: Iterable[dict[str, Any]]) -> str | None:
+    """Why the last model call failed on the provider's side, or None: an
+    upstream 5xx, or a transport failure the gateway recorded on it
+    (`PROVIDER_FAULTS`, or an `upstream_error` after the head)."""
+    from gateway.summary import _kind
+
+    calls = sorted((r for r in records if isinstance(r, dict) and r.get("method") and _kind(r)),
+                   key=lambda r: (str(r.get("time") or ""), str(r.get("id") or "")))
+    if not calls:
+        return None
+    last = calls[-1]
+    status = last.get("upstream_status") if isinstance(last.get("upstream_status"), int) else last.get("status")
+    if isinstance(status, int) and not isinstance(status, bool) and 500 <= status < 600 and last.get("gateway_error") not in GATEWAY_REFUSALS:
+        return f"upstream {status}"
+    if last.get("gateway_error") in PROVIDER_FAULTS:
+        return str(last["gateway_error"])
+    if last.get("upstream_error") and not last.get("gateway_error"):
+        return f"transport: {str(last['upstream_error'])[:80]}"
+    return None
+
+
 def read(container: str, keys: Iterable[Any], *, dest: Path | None = None, attempts: int = ATTEMPTS, attempt_s: float = ATTEMPT_S,
          sleep: Callable[[float], None] = time.sleep, log: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Every record of the gateway's request log. With `dest`, the copied log

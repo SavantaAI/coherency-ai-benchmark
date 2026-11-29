@@ -61,11 +61,14 @@ class ExportFailed(RuntimeError):
     artifacts, credential, server_tools, watcher, trajectory, bundle,
     blindness) and `reasons` lists why."""
 
-    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
+    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None, end_reason: str | None = None):
         super().__init__(f"export unusable ({stage}): " + "; ".join(reasons[:10]))
         self.stage = stage
         self.reasons = reasons
         self.report = report or {}
+        # An end reason of its own (round 5, 1.2): the account's limit or the gateway's refusal, first
+        # found on the stopped log, is that rerun reason rather than `export_rejected`.
+        self.end_reason = end_reason
 
 
 def server_tool_problem(usage: dict[str, Any]) -> str | None:
@@ -418,9 +421,9 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                 raise ExportFailed("server_tools", [problem])
         # The last credential check, on the stopped main gateway's log, read
         # by the one function for it (round 4, A-6).
-        problem = ep._check_stopped_credential(env.site.gateway.name)
-        if problem is not None:
-            raise ExportFailed("credential", [problem])
+        found = ep.check_stopped_gateway(env.site.gateway.name)
+        if found is not None:
+            raise ExportFailed("credential", [found[0]], end_reason=found[1])
         if reasons:
             raise ExportFailed("artifacts", reasons)
 

@@ -167,10 +167,29 @@ A route's `credential` has a `kind`:
   owner (round neon, M7; `credentials.identifying_strings`): each token's
   payload and signature segments, and every identifying claim decoded from
   them (mail address, user, account and organisation ids, organisation
-  titles, session ids, subject, token and group ids), with a floor of 8
-  characters (12 for an organisation title, often an ordinary word such as
-  "Personal") so that short common strings do not become needles. A JWT's
-  header segment is the issuer's, the same for every user, and is no needle.
+  titles, session ids, subject, token and group ids, the full name and the
+  user name), with a floor of 8 characters (12 for an organisation title,
+  a full name or a user name, any of which can be an ordinary word such as
+  "Personal"; round 5, 1.5) so that short common strings do not become
+  needles. Given and family names alone are not needles: they are ordinary
+  words. A JWT's header segment is the issuer's, the same for every user,
+  and is no needle. Each needle has a class, never a value
+  (`ChatGPTAuth.needle_labels`): `access_token`, `account_id`,
+  `refresh_token`, `id_token`, `segment:<token>.payload|signature` or
+  `claim:<name>`. A screened unit that matched records the classes in
+  `screen_match` (round 5, 1.1).
+- **The owner's claims in a response** (round 5, 1.1). ChatGPT's response
+  stream names the owner's user id (`chatgpt_user_id`, observed live on
+  2026-11-30: every `/backend-api/codex/responses` call was cut at its
+  first event). Before screening, each identifying claim value of the
+  owner in a response unit is replaced by the same claim's value in the
+  placeholder login the client holds, read from the client's own bearer
+  token, as the accounts check's projection puts the placeholder's account
+  id where the owner's was. The claim names replaced are logged in
+  `claims_projected`. A whole token or a token segment is never projected,
+  nor a claim the placeholder lacks: the screen then cuts the call as
+  before, so no value that identifies the owner reaches the container or a
+  stored file.
   The same list goes to the gateway's screening and redaction and to the
   host-side scans of run directories and exports (`KeySource`), and is held
   only where the login is: the gateway process and the host-side scan.
@@ -197,7 +216,13 @@ token, which would sign the owner's own Codex out. So:
 On a subscription route the gateway also records the account's own limit:
 a 429 whose error type or code is `usage_limit_reached` or
 `usage_not_included` gets `account_problem` with that type in its log line
-(round neon, M3; `credentials.account_problem`). The driver ends such an
+(round neon, M3; `credentials.account_problem`), and so does an event that
+names that limit: an `error` event of an event-stream 429, or a
+`response.failed` event of a 200 stream (round 5, 1.2;
+`credentials.account_problem_event`). Every model call's log line also
+records the reasoning setting it asked for (`reasoning`: OpenAI's
+`reasoning.effort`, or Anthropic's `thinking` type, `off` when none; round
+5, 1.3). The driver ends such an
 episode with end reason `subscription_limit`, one to rerun: the benchmark's
 failure, not the agent's. An ordinary rate limit that the harness retries
 and survives is not this.

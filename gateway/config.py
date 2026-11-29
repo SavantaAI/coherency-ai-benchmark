@@ -92,6 +92,9 @@ class Route:
     # Further secret values of the credential (refresh and id tokens): never
     # sent, but redacted and screened like the key.
     other_secrets: list[str] = field(default_factory=list, repr=False)
+    # chatgpt_auth only: each secret's class, by its index in `secrets()`
+    # (`credentials.ChatGPTAuth.needle_labels`); never a value.
+    secret_labels: list[str] = field(default_factory=list, repr=False)
     # When the credential stops being valid (Unix time), if it says.
     expires_at: float | None = None
     # Hostnames the TLS listener answers for and refuses every request to,
@@ -121,6 +124,24 @@ class Route:
         if self.key is None:
             return []
         return [v for v in (self.key, self.account_id, *self.other_secrets) if v]
+
+    def labelled_secrets(self) -> list[tuple[str, str]]:
+        """`secrets()` with each one's class (`secret_labels`, else `key`)."""
+        if self.key is None:
+            return []
+        values = [self.key, self.account_id, *self.other_secrets]
+        labels = list(self.secret_labels) if len(self.secret_labels) == len(values) else ["key", "account_id", *(["other"] * len(self.other_secrets))]
+        return [(lab, v) for lab, v in zip(labels, values) if v]
+
+    def owner_claims(self) -> dict[str, str]:
+        """chatgpt_auth only: the login's identifying claims, name to value
+        (from `secret_labels`), for the response projection (round 5, 1.1)."""
+        out: dict[str, str] = {}
+        for label, value in self.labelled_secrets():
+            for part in label.split(", "):
+                if part.startswith("claim:"):
+                    out.setdefault(part[len("claim:"):], value)
+        return out
 
     def credential_headers(self) -> list[tuple[str, str]]:
         """The headers the gateway adds upstream, in order."""
@@ -226,6 +247,10 @@ class Config:
 
     def secrets(self) -> list[str]:
         return [v for r in self.routes for v in r.secrets()]
+
+    def labelled_secrets(self) -> list[tuple[str, str]]:
+        """Every route's secrets with their classes, labelled `<route>:<class>`."""
+        return [(f"{r.name}:{lab}", v) for r in self.routes for lab, v in r.labelled_secrets()]
 
     def active_routes(self) -> list[Route]:
         return [r for r in self.routes if r.enabled]
@@ -378,6 +403,7 @@ def load_credential(route: "Route", stdin_credential: bytes | None = None) -> No
             route.key, route.disabled_reason = None, "the login's access token has no readable expiry (exp)"
             return
         route.key, route.account_id, route.other_secrets, route.expires_at = auth.access_token, auth.account_id, auth.other_secrets, auth.expires_at
+        route.secret_labels = list(auth.needle_labels)
         route.disabled_reason = None
         return
     route.key, route.disabled_reason = read_key(route.key_file, data)

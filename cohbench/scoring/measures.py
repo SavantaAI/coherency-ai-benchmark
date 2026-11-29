@@ -20,9 +20,11 @@ def exhausted(reruns):
     """The reason an instance is no longer rerun for, from its rerun markers' reasons (R4-09):
     the alphabetically first reason with `RERUN_LIMIT` or more markers, or None. A launcher asks the
     same question before it reruns an instance that has no usable episode."""
+    from .score import NOT_COUNTED_REASONS
+
     counts = {}
     for why in reruns:
-        if why is not None:
+        if why is not None and why not in NOT_COUNTED_REASONS:  # round 5, 1.2: the account's state
             counts[why] = counts.get(why, 0) + 1
     over = sorted(why for why, n in counts.items() if n >= RERUN_LIMIT)
     return over[0] if over else None

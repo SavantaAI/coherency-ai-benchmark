@@ -100,6 +100,20 @@ class Harness:
             return {"/home/node/.pi/agent/settings.json": json.dumps(body, indent=2) + "\n"}
         raise ValueError(f"no default-model file for {self.name}")
 
+    def child_model_files(self, model: str, options: dict[str, str] | None = None) -> dict[str, str]:
+        """Round 5, 1.3: a native harness whose children could fall back to
+        its own built-in default model gets the tested model (and the
+        reasoning effort, when one was given) as its user configuration's
+        default, so a child started without one runs on them, as Pi's
+        settings file does. Codex only; empty for every other harness."""
+        if self.name != "codex":
+            return {}
+        opts = dict(self.options if options is None else options)
+        body = f"model = {json.dumps(model)}\n"
+        if opts.get("reasoningEffort"):
+            body += f"model_reasoning_effort = {json.dumps(str(opts['reasoningEffort']))}\n"
+        return {"/home/node/.codex/config.toml": body}
+
 
 HARNESSES: dict[str, Harness] = {
     "pi": Harness(

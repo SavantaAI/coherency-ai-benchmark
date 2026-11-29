@@ -1715,7 +1715,7 @@ def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(m
     ep2._check_credential(_t.monotonic() + 30)
     assert len(seen) == 2
     src = inspect.getsource(Episode.wait)
-    assert "if handed_back:\n            # Whatever the runs' status" in src and "self._check_credential(fin)" in src
+    assert "if handed_back:\n            # Whatever the runs' status" in src and 'self._check_credential(fin, failed=res.state == "failed")' in src
 
 
 @pytest.mark.parametrize("bad", ["missing file", "malformed line", "not utf-8", "copy failed", "copy timed out"])
@@ -1755,15 +1755,15 @@ def test_the_last_check_of_every_gateway_is_on_its_stopped_log(monkeypatch):
     from cohbench.driver.episode import Episode
 
     ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
-    assert "run `codex` once on the host" in ep._check_stopped_credential("gw-main") and ep.credential_reads[-1]["final"] is True
+    assert "run `codex` once on the host" in ep.check_stopped_gateway("gw-main")[0] and ep.credential_reads[-1]["final"] is True
     ep, seen = _cred_episode(monkeypatch, [None])
-    assert "could not be read" in ep._check_stopped_credential("gw-main")
+    assert "could not be read" in ep.check_stopped_gateway("gw-main")[0]
     ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)})])
-    assert ep._check_stopped_credential("gw-main") is None
+    assert ep.check_stopped_gateway("gw-main") is None
     src = inspect.getsource(export_mod)
-    assert "problem = ep._check_stopped_credential(env.site.gateway.name)" in src and 'raise ExportFailed("credential", [problem])' in src
+    assert "found = ep.check_stopped_gateway(env.site.gateway.name)" in src and 'raise ExportFailed("credential", [found[0]], end_reason=found[1])' in src
     probe = inspect.getsource(Episode._probe)
-    assert probe.index("self.env.stop_site(copy.site)") < probe.index("self._check_stopped_credential(copy.site.gateway.name)") < probe.index("removal = copy.close()")
+    assert probe.index("self.env.stop_site(copy.site)") < probe.index("self.check_stopped_gateway(copy.site.gateway.name)") < probe.index("removal = copy.close()")
     assert "if cred is not None:\n            raise cred" in probe and "except DriverFailure:\n                raise" in inspect.getsource(Episode.probe)
 
 

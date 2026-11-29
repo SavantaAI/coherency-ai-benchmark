@@ -47,6 +47,23 @@ ANTHROPIC_SERVER_TOOL_PREFIXES = ("web_search_", "web_fetch_", "code_execution_"
 SERVER_TOOL_FIELDS = ("mcp_servers", "web_search_options")
 
 
+def declared_reasoning(body: object) -> str | None:
+    """The reasoning setting a model call asks for (round 5, 1.3): OpenAI's
+    `reasoning.effort`, or Anthropic's `thinking.type` (`off` when the call
+    asks for none); None when the body says nothing either way."""
+    if not isinstance(body, dict):
+        return None
+    reasoning = body.get("reasoning")
+    if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
+        return reasoning["effort"]
+    thinking = body.get("thinking")
+    if isinstance(thinking, dict) and isinstance(thinking.get("type"), str):
+        return "off" if thinking["type"] == "disabled" else thinking["type"]
+    if "messages" in body and "thinking" not in body:
+        return "off"
+    return None
+
+
 def declared_server_tools(body: object) -> list[str]:
     """Every server-side tool a parsed request body declares: in `tools`,
     in Codex's `additional_tools` input items and their namespaces, and the

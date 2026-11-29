@@ -201,7 +201,7 @@ def run_episode(task: Task, cfg: RunConfig, factory: Factory, policy: tuple[str,
                 s.ep = factory(spec_for(task, cfg, d.path("driver"), staged))
             except Exception as exc:  # noqa: BLE001
                 log.write("error", where="open", error=repr(exc), traceback=traceback.format_exc())
-                s.fail("driver_failure", f"the episode could not be opened: {exc!r}")
+                s.fail(getattr(exc, "end_reason", None) or "driver_failure", f"the episode could not be opened: {exc!r}")
         if s.ep is not None:
             _drive(task, cfg, s, policy, log, d, sleep, utcnow)
     except BaseException as exc:
@@ -223,7 +223,8 @@ def run_episode(task: Task, cfg: RunConfig, factory: Factory, policy: tuple[str,
             status = "usable"
         _write_json(d.path("run.json"), record.run_manifest(task, cfg, r, s.desc, started_utc=started_utc, ended_utc=utc_iso(utcnow()),
                                                               wall_s=time.monotonic() - t0, excluded=s.excluded, status=status, failure=s.failure,
-                                                              detail=s.detail, export=s.export_info, close=s.close_info))
+                                                              detail=s.detail, export=s.export_info, close=s.close_info,
+                                                              observed=record.observed_models(d.path("export"), cfg.model)))
         index = d.write_index(s.export_files)
         log.write("published", status=status, failure=s.failure, detail=s.detail, missing=[i["item"] for i in index["items"] if not i["present"]])
         log.close()
@@ -276,7 +277,7 @@ def _drive(task: Task, cfg: RunConfig, s: _State, policy: Any, log: EventLog, d:
     except ExportRejected as exc:
         s.export_info = {"ok": False, "error": str(exc), "stage": exc.stage, "reasons": exc.reasons, "report": exc.report}
         log.write("export_rejected", stage=exc.stage, reasons=exc.reasons, report=exc.report)
-        s.fail("export_rejected", str(exc))
+        s.fail(exc.end_reason or "export_rejected", str(exc))  # round 5, 1.2: a limit or a gateway refusal keeps its reason
     except Exception as exc:  # noqa: BLE001
         s.export_info = {"ok": False, "error": repr(exc)}
         log.write("error", where="export", error=repr(exc), traceback=traceback.format_exc())

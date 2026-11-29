@@ -246,7 +246,8 @@ class SharedState:
 
     def __init__(self, config: Config, ssl_context: ssl.SSLContext | None = None):
         self.redactor = Redactor(config.secrets())
-        self.screen = Screen(config.secrets())
+        labelled = config.labelled_secrets()
+        self.screen = Screen([v for _, v in labelled], [lab for lab, _ in labelled])
         self.request_log = RequestLog(config.log_dir, self.redactor)
         self.body_store = (
             BodyStore(config.log_dir, self.redactor, config.max_stored_body_bytes) if config.store_bodies else None
@@ -1215,6 +1216,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if parsed is _UNREADABLE:
                 narrowing["server_tools_unchecked"] = True
             else:
+                from .usage import declared_reasoning
+
+                # Round 5, 1.3: the reasoning setting the call asked for, so the export can say what ran.
+                narrowing["reasoning"] = declared_reasoning(parsed)
                 refused = [t for t in declared_server_tools(parsed) if t not in route.server_tools]
                 if refused:
                     self.close_connection = True
@@ -1397,6 +1402,7 @@ class Relay:
         self.sent = 0
         self.head_clean = False
         self.client_headers: list[list[str]] | None = None  # as sent to the client (_send_head)
+        self._claims: list[tuple[bytes, bytes, str]] | None = None  # round 5, 1.1: owner claim -> the placeholder's
         self.refused = False
         self._finished = False
 
@@ -1612,7 +1618,10 @@ class Relay:
                 print(f"gateway: cannot project {self.h._route_path}: {exc}", file=sys.stderr)
                 raise Refuse(502, "projection_failed") from None
             self.record["projected"] = projection
+        if projection is None:
+            data = self._project_claims(data)
         if self.screen.body(data):
+            self.record["screen_match"] = self.screen.which(data)
             self._alert("body")
             raise Refuse(502, "credential_in_response")
         if framing == "length":
@@ -1684,15 +1693,47 @@ class Relay:
         if chunked:
             self._write_end()
 
+    def _project_claims(self, data: bytes) -> bytes:
+        """Round 5, 1.1: the owner's identifying claim values in a response
+        unit, replaced by the placeholder login's values for the same claims
+        (`credentials.claim_projection`), before screening; the claim names
+        replaced are recorded (`claims_projected`), never a value."""
+        if self.route.credential_kind != "chatgpt_auth":
+            return data
+        if self._claims is None:
+            from .credentials import claim_projection
+
+            auth = self.h.headers.get("Authorization") or ""
+            token = auth[7:].strip() if auth[:7].lower() == "bearer " else None
+            self._claims = claim_projection(self.route.owner_claims(), token)
+        for owner, client, name in self._claims:
+            if owner in data:
+                data = data.replace(owner, client)
+                names = self.record.setdefault("claims_projected", [])
+                if name not in names:
+                    names.append(name)
+                    names.sort()
+        return data
+
     def _event(self, event: bytes, chunked: bool, dispatched: bool) -> None:
         """Screen, send and record one event. Its bytes are already charged."""
         if len(event) > self.cfg.max_sse_event_bytes:
             self._withhold()
             raise Cut("sse_event_too_large")
+        event = self._project_claims(event)
         if self.screen.event(event):
+            self.record["screen_match"] = self.screen.which(event)
             self._alert("event")
             self._withhold()
             raise Cut("credential_in_response")
+        if self.route.credential_kind != "api_key" and "account_problem" not in self.record:
+            # The account's own limit, in an event-stream 429 or a `response.failed` event (round 5, 1.2).
+            from .credentials import account_problem_event
+            from .screen import sse_data
+
+            problem = account_problem_event(self.record.get("status") or 0, sse_data(event))
+            if problem is not None:
+                self.record["account_problem"] = problem
         self._write(event, chunked)
         if dispatched:
             self.parser.event(event)

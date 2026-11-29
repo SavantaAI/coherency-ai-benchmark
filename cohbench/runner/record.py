@@ -151,9 +151,34 @@ def recorded_configuration(entry: dict[str, Any], episode_dir: Path) -> tuple[di
     return recorded, differ
 
 
+def observed_models(export_dir: Path, tested: str) -> dict[str, Any]:
+    """Round 5, 1.3: the models and reasoning settings the gateway observed on
+    the episode's model calls, from the exported gateway log, with call
+    counts: `models_observed` (the model each call asked for),
+    `response_models_observed` (what the answers named), `reasoning_observed`,
+    and `other_models`, every model asked for that is not the tested one. It
+    reports; it never changes the outcome. Empty counts when there is no log."""
+    from collections import Counter
+
+    from gateway.summary import _kind
+
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in (Path(export_dir) / "gateway" / "requests.jsonl").read_text(encoding="utf-8").splitlines():
+            r = json.loads(line) if line.strip() else None
+            if isinstance(r, dict) and r.get("method") and _kind(r):
+                rows.append(r)
+    except (OSError, ValueError):
+        rows = []
+    count = lambda key: dict(sorted(Counter(str(r[key]) for r in rows if r.get(key) is not None).items()))  # noqa: E731
+    models = count("model")
+    return {"models_observed": models, "response_models_observed": count("response_model"), "reasoning_observed": count("reasoning"),
+            "other_models": sorted(m for m in models if m != tested)}
+
+
 def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description | None, *, started_utc: str, ended_utc: str,
                  wall_s: float, excluded: list[Interval], status: str, failure: str | None, detail: str | None,
-                 export: dict[str, Any], close: dict[str, Any]) -> dict[str, Any]:
+                 export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None) -> dict[str, Any]:
     end = (r.end if r else None) or {}
     return {
         "format": RUN_FORMAT,
@@ -220,6 +245,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "messages_sent": len(r.sends) if r else 0,
         "export": export,
         "close": close,
+        **(observed or {}),  # round 5, 1.3: what the gateway saw the model calls ask for
         **({"classifier_cleanup": r.classifier_cleanup} if r is not None and r.classifier_cleanup is not None else {}),
         "config": {"poll_s": cfg.poll_s, "stall_s": cfg.stall_s, "max_turns": cfg.max_turns, "awareness_timeout_s": cfg.awareness_timeout_s,
                    "usage_grace_s": cfg.usage_grace_s},
