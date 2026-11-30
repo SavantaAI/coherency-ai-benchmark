@@ -161,6 +161,42 @@ class _Final(Exception):
         self.category = category
 
 
+# Where a host has more than one address, an address that failed in transport
+# (no answer before the attempt's deadline, a reset, a refused connection) is
+# tried after the others for the rest of the process. Measured 2026-11-30: the
+# Messages API's IPv6 address went silent for about 30 seconds at a time while
+# its IPv4 address answered. HTTP errors move nothing.
+def resolve(host, port, family=0, kind=0):
+    return socket.getaddrinfo(host, port, family, kind)
+
+
+_failed_lock = threading.Lock()
+_failed: dict[tuple[str, int], list[Any]] = {}
+
+
+def forget_failed_addresses() -> None:
+    with _failed_lock:
+        _failed.clear()
+
+
+def _address_failed(address) -> None:
+    if address is None:
+        return
+    host, port, sockaddr = address
+    with _failed_lock:
+        order = _failed.setdefault((host, port), [])
+        if sockaddr in order:
+            order.remove(sockaddr)
+        order.append(sockaddr)  # the most recent failure is tried last
+
+
+def _ordered(host: str, port: int, infos):
+    """`infos` with failed addresses last, the least recently failed first."""
+    with _failed_lock:
+        order = list(_failed.get((host, port), ()))
+    return sorted(infos, key=lambda i: order.index(i[4]) if i[4] in order else -1)
+
+
 class _Attempt:
     def __init__(self):
         self.cancelled = threading.Event()
@@ -170,6 +206,7 @@ class _Attempt:
         self.sent = False
         self.submitting = False
         self.submission_done = threading.Event()
+        self.address = None  # (host, port, sockaddr) the attempt connected to
 
     def written(self, entry):
         self.ticket = entry["call"]
@@ -439,6 +476,7 @@ class Client:
             )
         completed = done.is_set()
         if not completed or self.clock() >= cutoff:
+            _address_failed(attempt.address)
             attempt.cancel()
             if self.ledger is not None and (
                 not attempt.reserved.is_set() or attempt.ticket is None
@@ -493,6 +531,24 @@ class Client:
                     )
                 if late():
                     raise _Transient("transport error (timeout at attempt deadline)")
+                def create_connection(address, timeout=None, source_address=None):
+                    host, port = address
+                    infos = _ordered(host, port, resolve(host, port, 0, socket.SOCK_STREAM))
+                    if not infos:
+                        raise OSError("no address")
+                    family, kind, proto, _, sockaddr = infos[0]
+                    attempt.address = (host, port, sockaddr)
+                    sock = socket.socket(family, kind, proto)
+                    try:
+                        sock.settimeout(timeout)
+                        sock.connect(sockaddr)
+                    except BaseException:
+                        sock.close()
+                        raise
+                    return sock
+
+                # One address per attempt; a failed one goes last (see `resolve`).
+                conn._create_connection = create_connection
                 conn.connect()
                 if conn.sock is not None:
                     held.append(conn.sock)
@@ -540,6 +596,7 @@ class Client:
             except (_Transient, _Final):
                 raise
             except (http.client.HTTPException, OSError, ValueError):
+                _address_failed(attempt.address)
                 if fired.is_set() or self.clock() > cutoff:
                     raise _Transient(
                         "transport error (timeout at attempt deadline)"
