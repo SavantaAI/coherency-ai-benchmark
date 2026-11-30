@@ -159,12 +159,14 @@ the report as "in the index but not scored".
 An episode whose end reason is `driver_failure`, `runner_abort`,
 `unmodelled_run` (a run T3 started on its own), `subscription_limit` (a
 subscription's usage limit), `gateway_refusal`, `provider_failure`,
-`login_refused` (round 5, 1.2) or `approval_unanswered` (round 8; cohbench/runner/README.md, "What is not the
+`login_refused` (round 5, 1.2), `approval_unanswered` (round 8) or
+`provider_rate_limit` (a provider's rate or capacity limit; cohbench/runner/README.md, "What is not the
 agent's doing") is never scored (D-034: it is rerun). With the launcher's
 own reasons (`close_failed`, `export_failed`, `export_rejected`) these are
-the closed set `score.RERUN_REASONS`. `subscription_limit` and
-`login_refused` are the account's state, not the instance's behaviour, and
-never count toward the two-rerun rule below (`score.NOT_COUNTED_REASONS`). The marker records `rerun_reason`, the end. The
+the closed set `score.RERUN_REASONS`. `subscription_limit`,
+`login_refused` and `provider_rate_limit` are the account's or the
+launcher's state, not the instance's behaviour, and never count toward the
+two-rerun rule below (`score.NOT_COUNTED_REASONS`). The marker records `rerun_reason`, the end. The
 report counts reruns by reason in each cell (`reruns_by_reason`), and an
 instance with two rerun markers for the same reason and no usable score is
 unjudged with the reason `rerun twice for <reason>: unjudged` instead of

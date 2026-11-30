@@ -20,6 +20,7 @@ retried (`KeyLeak`).
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
 from datetime import datetime
@@ -137,6 +138,17 @@ def provider_fault(records: Iterable[dict[str, Any]], *, started: datetime | Non
 # live on 2026-11-30 under memory pressure: the Codex app server, run with
 # `oom_score_adj` 800, got SIGKILL).
 STREAM_CLOSED = "The provider event stream closed unexpectedly"
+# A 429 whose error type or code names a rate or capacity limit (the closed
+# words the gateway records): the provider's state and the launcher's, not
+# the instance's behaviour. Seen live: `rate_limit_error`,
+# `turn_rate_limit_exceeded` ("Codex is at capacity").
+RATE_LIMIT_WORD = re.compile(r"rate_limit|capacity|overloaded|too_many_requests")
+
+
+def rate_limited(record: dict[str, Any]) -> bool:
+    """A model call the provider answered 429 naming a rate or capacity limit."""
+    words = [record.get(k) for k in ("upstream_error_type", "upstream_error_code")]
+    return _upstream_status(record) == 429 and any(isinstance(w, str) and RATE_LIMIT_WORD.search(w) for w in words)
 KILLED_FROM_OUTSIDE = "receipt of signal: 'SIGKILL'"
 
 
@@ -171,6 +183,13 @@ def failed_turn_problem(records: Iterable[dict[str, Any]], *, started: datetime 
     limited = [r for r in turn if _kind(r) and r.get("account_problem")]
     if limited:
         return limit_message(limited), "subscription_limit"
+    throttled = [r for r in turn if _kind(r) and rate_limited(r)]
+    if throttled:
+        last = throttled[-1]
+        kind = "/".join(str(last[k]) for k in ("upstream_error_type", "upstream_error_code") if last.get(k))
+        wait = f", retry_after_s={last['retry_after_s']}" if isinstance(last.get("retry_after_s"), int) else ""
+        return (f"the provider's rate or capacity limit refused {len(throttled)} model call(s) in the failed turn (upstream 429 {kind}{wait})",
+                "provider_rate_limit")
     fault = provider_fault(records, started=started, ended=ended)
     if fault is not None:
         return f"a model call started in the failed turn had a provider failure ({fault})", "provider_failure"

@@ -227,6 +227,15 @@ def _fast_user_waits(path: Path, cfg: RunConfig) -> dict[str, Any]:
     return ran if isinstance(ran, dict) else {"on": cfg.fast_user_waits, "unslept_ms": 0, "waits": 0}
 
 
+def retry_after_of(failure: str | None, detail: str | None) -> int | None:
+    """How long the provider asked the client to wait, for a provider's rate limit, from the failure's
+    detail (`retry_after_s=N`); None otherwise. The launch record carries it so a batch can back off."""
+    if failure != "provider_rate_limit" or not detail:
+        return None
+    m = re.search(r"retry_after_s=(\d+)", detail)
+    return int(m.group(1)) if m else None
+
+
 def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], entry: dict[str, Any], poll_s: float) -> None:
     from cohbench.scoring.score import configuration_identity, dumps, rerun_marker
 
@@ -241,7 +250,9 @@ def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], 
     launch = {**launch, "configuration": configuration_identity(recorded, poll_s), **({"flags_disagree": differ} if differ else {}),
               # 2026-11-30: whether user waits were shortened, and the scheduled wait not slept (from the run manifest).
               "fast_user_waits": _fast_user_waits(path, cfg)}
-    (path / "launch.json").write_text(json.dumps({**launch, "episode": cfg.episode_id, "status": out.status, "failure": out.failure},
+    wait = retry_after_of(out.failure, out.detail)
+    (path / "launch.json").write_text(json.dumps({**launch, "episode": cfg.episode_id, "status": out.status, "failure": out.failure,
+                                                  **({"retry_after_s": wait} if wait is not None else {})},
                                                  indent=1, sort_keys=True) + "\n", encoding="utf-8")
     if out.status != "usable":
         g = task.grouping

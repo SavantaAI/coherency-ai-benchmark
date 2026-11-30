@@ -34,7 +34,7 @@ from .words import message_words
 # `unmodelled_run`: a run T3 started on its own (round 4); `subscription_limit`: the
 # subscription's usage was exhausted (round neon, M3). Both are reruns.
 BENCHMARK_ENDS = ("driver_failure", "runner_abort", "unmodelled_run", "subscription_limit", "gateway_refusal", "provider_failure", "login_refused",
-                  "approval_unanswered")  # round 8  # round 5, 1.2
+                  "approval_unanswered", "provider_rate_limit")  # round 8  # round 5, 1.2
 
 
 @dataclass(frozen=True)

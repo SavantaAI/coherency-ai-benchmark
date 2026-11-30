@@ -93,6 +93,17 @@ class SubscriptionLimit(DriverFailure):
     end_reason = "subscription_limit"
 
 
+class ProviderRateLimit(DriverFailure):
+    """A failed turn whose model calls the provider answered 429 naming a
+    rate or capacity limit: the provider's and the launcher's state (too
+    many episodes on one model at once), not the instance's behaviour.
+    Rerun with end reason `provider_rate_limit`, never counted toward an
+    instance's rerun limit; the failure carries `retry_after_s` when the
+    provider gave one."""
+
+    end_reason = "provider_rate_limit"
+
+
 class LoginRefused(DriverFailure):
     """The subscription login was refused before the episode could start: its
     access token expires too soon or has no readable expiry, or the file is
@@ -130,7 +141,8 @@ class ProviderFailure(DriverFailure):
 def classified(message: str, reason: str | None) -> DriverFailure:
     """The driver failure for a gateway problem found in its records, by its end reason."""
     return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure,
-            "approval_unanswered": ApprovalUnanswered, "login_refused": LoginRefused}.get(reason or "", DriverFailure)(message)
+            "approval_unanswered": ApprovalUnanswered, "login_refused": LoginRefused,
+            "provider_rate_limit": ProviderRateLimit}.get(reason or "", DriverFailure)(message)
 
 
 class MainRunEnded(EpisodeError):

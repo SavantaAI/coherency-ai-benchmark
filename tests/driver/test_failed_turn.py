@@ -34,9 +34,35 @@ KILLED_LOG = ("  [cause]: CodexAppServerTransportError: Codex App Server transpo
               "      [cause]: Error: Process interrupted due to receipt of signal: 'SIGKILL'\n")
 
 
-def test_a_failed_turn_whose_model_calls_ended_in_the_provider_s_rate_limit_is_a_provider_failure():
+def test_a_failed_turn_whose_model_calls_ended_in_the_provider_s_rate_limit_is_provider_rate_limit_with_its_retry_after():
+    """Ruling: a 429 naming a rate or capacity limit is the provider's and the launcher's state, a rerun of its own."""
     msg, reason = gateway_log.failed_turn_problem(RATE_LIMITED, started=T0, ended=T1)
-    assert reason == "provider_failure" and "429" in msg and "turn_rate_limit_exceeded" in msg
+    assert reason == "provider_rate_limit" and "turn_rate_limit_exceeded" in msg and "retry_after_s=414" in msg
+
+
+def test_a_429_that_names_neither_a_usage_nor_a_rate_limit_stays_provider_failure():
+    other = [rec("2026-11-30T14:30:33.793Z", **CALL, status=429, upstream_error_type="invalid_request_error", upstream_error_code="something_else")]
+    bare = [rec("2026-11-30T14:30:33.793Z", **CALL, status=429)]
+    for records in (other, bare):
+        msg, reason = gateway_log.failed_turn_problem(records, started=T0, ended=T1)
+        assert reason == "provider_failure" and "429" in msg
+
+
+def test_provider_rate_limit_is_a_rerun_that_does_not_count_toward_the_two_rerun_limit():
+    from cohbench.driver.episode import ProviderRateLimit, classified
+    from cohbench.scoring.measures import exhausted
+    from cohbench.scoring.score import NOT_COUNTED_REASONS, RERUN_REASONS
+
+    assert isinstance(classified("x", "provider_rate_limit"), ProviderRateLimit) and ProviderRateLimit.end_reason == "provider_rate_limit"
+    assert "provider_rate_limit" in RERUN_REASONS and "provider_rate_limit" in NOT_COUNTED_REASONS
+    assert exhausted(["provider_rate_limit"] * 3) is None and exhausted(["provider_failure"] * 2) == "provider_failure"
+
+
+def test_the_launch_record_carries_the_retry_after():
+    from cohbench.runner.__main__ import retry_after_of
+
+    assert retry_after_of("provider_rate_limit", "driver: a model call ... (upstream 429 rate_limit_error/turn_rate_limit_exceeded, retry_after_s=414)") == 414
+    assert retry_after_of("provider_failure", "retry_after_s=414") is None and retry_after_of("provider_rate_limit", "no hint") is None
 
 
 def test_the_account_s_usage_limit_on_a_model_call_is_subscription_limit():
