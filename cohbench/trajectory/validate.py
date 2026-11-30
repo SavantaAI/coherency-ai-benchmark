@@ -80,6 +80,9 @@ def _type_ok(value: Any, spec: Any, where: str, errors: list[str]) -> None:
             and isinstance(q["options"], list)
             and all(isinstance(o, dict) and set(o) == {"label", "description"} and isinstance(o["label"], str) and (o["description"] is None or isinstance(o["description"], str)) for o in q["options"])
             for q in value))
+    elif spec == F.PLAN_STEPS:
+        ok = isinstance(value, list) and all(isinstance(s, dict) and set(s) == {"text", "status"} and isinstance(s["text"], str)
+                                             and (s["status"] is None or s["status"] in F.PLAN_STEP_STATUSES) for s in value)
     elif spec == F.SECRET:
         ok = value is None or (
             isinstance(value, dict) and set(value) == {"label", "reason", "fields"}

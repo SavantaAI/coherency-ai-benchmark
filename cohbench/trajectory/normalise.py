@@ -655,6 +655,18 @@ class _Builder:
         elif typ == "reasoning":
             # Round 8: the model's own working, audit only, under Pi as under Codex.
             self.ev("reasoning", agent, ts, item, turn=turn, text=item.get("text") if isinstance(item.get("text"), str) else "")
+        elif typ == "todo_list":
+            # Round 8: the agent's own plan, audit only: each step's text and status, the explanation if any.
+            steps = [{"text": s.get("text") if isinstance(s.get("text"), str) else "", "status": s.get("status") if s.get("status") in F.PLAN_STEP_STATUSES else None}
+                     for s in (item.get("steps") or []) if isinstance(s, dict)]
+            self.ev("todo_list", agent, ts, item, turn=turn, steps=steps,
+                    explanation=item.get("explanation") if isinstance(item.get("explanation"), str) else None)
+        elif typ == "proposed_plan":
+            self.ev("proposed_plan", agent, ts, item, turn=turn, markdown=item.get("markdown") if isinstance(item.get("markdown"), str) else "")
+        elif typ == "system_notice":
+            level = item.get("level")
+            self.ev("system_notice", agent, ts, item, turn=turn, message=item.get("message") if isinstance(item.get("message"), str) else "",
+                    level=level if level in ("info", "warning", "error") else None)
         elif typ == "approval_request":
             # Round 8: audit only; what was asked is kept in the event's notes, never shown to the user.
             kind = item.get("requestKind")

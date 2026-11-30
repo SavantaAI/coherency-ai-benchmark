@@ -103,7 +103,9 @@ approval request the driver could not answer; round 8). The run manifest's
 `approvals` counts the approval requests the driver answered, by kind, and
 how many it could not (cohbench/driver/README.md), and `reasoning_items`
 how many reasoning items (the model's own working the harness showed) the
-trajectory holds; neither is part of any score. Two of them are the account's
+trajectory holds, and `audit_items` the count of each audit item type
+(`reasoning`, `todo_list`, `proposed_plan`, `system_notice`, `approval`);
+none of them is part of any score. Two of them are the account's
 state, not the instance's: `subscription_limit` and `login_refused` never
 count toward the rule that leaves an instance unjudged after two reruns
 for one reason (`score.NOT_COUNTED_REASONS`; round 5, 1.2).

@@ -186,6 +186,20 @@ def reasoning_items(export_dir: Path) -> int | None:
     return sum(1 for line in lines if line.strip() and json.loads(line).get("type") == "reasoning")
 
 
+AUDIT_ITEM_TYPES = ("approval", "proposed_plan", "reasoning", "system_notice", "todo_list")
+
+
+def audit_items(export_dir: Path) -> dict[str, int] | None:
+    """Round 8: the count of each audit event type the trajectory holds (the model's working, the
+    agent's plan, a proposed plan, a harness notice, an approval); None without a trajectory."""
+    try:
+        lines = (Path(export_dir) / "trajectory" / "trajectory.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    types = [json.loads(line).get("type") for line in lines if line.strip()]
+    return {t: types.count(t) for t in AUDIT_ITEM_TYPES}
+
+
 def approvals_recorded(driver_dir: Path) -> dict[str, Any]:
     """Round 8: the approval requests the driver answered, from its episode
     state: how many, by kind, and how many it could not answer."""
@@ -203,7 +217,7 @@ def approvals_recorded(driver_dir: Path) -> dict[str, Any]:
 def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description | None, *, started_utc: str, ended_utc: str,
                  wall_s: float, excluded: list[Interval], status: str, failure: str | None, detail: str | None,
                  export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None,
-                 approvals: dict[str, Any] | None = None, reasoning: int | None = None) -> dict[str, Any]:
+                 approvals: dict[str, Any] | None = None, reasoning: int | None = None, audit: dict[str, int] | None = None) -> dict[str, Any]:
     end = (r.end if r else None) or {}
     return {
         "format": RUN_FORMAT,
@@ -273,6 +287,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         **(observed or {}),  # round 5, 1.3: what the gateway saw the model calls ask for
         **({"approvals": approvals} if approvals is not None else {}),  # round 8: approval requests the driver answered
         **({"reasoning_items": reasoning} if reasoning is not None else {}),  # round 8: the model's working, audit only
+        **({"audit_items": audit} if audit is not None else {}),  # round 8: every audit event type, counted
         **({"classifier_cleanup": r.classifier_cleanup} if r is not None and r.classifier_cleanup is not None else {}),
         "config": {"poll_s": cfg.poll_s, "stall_s": cfg.stall_s, "max_turns": cfg.max_turns, "awareness_timeout_s": cfg.awareness_timeout_s,
                    "usage_grace_s": cfg.usage_grace_s},

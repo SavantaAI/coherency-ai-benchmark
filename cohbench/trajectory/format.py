@@ -155,6 +155,8 @@ def enum(values: tuple[str, ...], optional: bool = False) -> tuple[str, tuple[st
 
 
 PROMPTS = "prompts?"  # null or [{"header": str|null, "text": str, "options": [{"label": str, "description": str|null}], "multi_select": bool}]
+PLAN_STEPS = "plan_steps"  # [{"text": str, "status": "pending"|"running"|"completed"|null}] (round 8: a `todo_list`'s steps)
+PLAN_STEP_STATUSES = ("pending", "running", "completed")
 SECRET = "secret?"  # null or {"label": str|null, "reason": str|null, "fields": [{"label": str|null, "placeholder": str|null, "secret": bool}]}
 
 # `us`: wall microseconds from the origin (the opening prompt's delivery), the
@@ -265,6 +267,15 @@ EVENT_FIELDS: dict[str, dict[str, Any]] = {
     # its text as narration is. Full trajectory only; not in the scorer view
     # or the classifier's transcript (round 8).
     "reasoning": {"turn": T.OPT_INT, "text": T.STR},
+    # The agent's own plan (T3 item type `todo_list`: Codex's plan tool; each
+    # step's text and status, and the explanation when given), a plan the
+    # harness proposed (`proposed_plan`, its markdown), and a notice the
+    # harness raised (`system_notice`: its message and level, an MCP server
+    # that failed to start, say). Kept with their content; full trajectory
+    # only, not in the scorer view or the classifier's transcript (round 8).
+    "todo_list": {"turn": T.OPT_INT, "steps": PLAN_STEPS, "explanation": T.OPT_STR},
+    "proposed_plan": {"turn": T.OPT_INT, "markdown": T.STR},
+    "system_notice": {"turn": T.OPT_INT, "message": T.STR, "level": T.OPT_STR},
     # An item no mapping covers. Placed at its run's nearest event and exempt
     # from turn membership: it must never break ordering, and it still fails
     # validation unless unknown items are allowed.
@@ -384,6 +395,13 @@ CONTENT_PATHS: dict[str, tuple[str, ...]] = {
     "subagent_start": ("title", "prompt"),
     "subagent_end": ("result",),
     "verdict": ("reply",),
+    # Round 8: audit events kept with their content, never in the scorer's view. The model's working,
+    # the agent's plan, a plan proposed, a harness notice: a harness name there is counted, not a
+    # structural tell (a notice naming an MCP server must not refuse the export).
+    "reasoning": ("text",),
+    "todo_list": ("steps.*.text", "explanation"),
+    "proposed_plan": ("markdown",),
+    "system_notice": ("message",),
 }
 VIEW_CONTENT_PATHS: dict[str, tuple[str, ...]] = {
     "user_message": ("text",),

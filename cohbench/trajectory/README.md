@@ -1158,6 +1158,9 @@ child's last event.
 | `compaction` | `turn`, `status` | A native compaction the driver exposed, and whether it succeeded (`ok`, `error`, `cancelled`, `open`). |
 | `interrupt_request` | `turn` | The driver's interrupt request on a run (R13a); `turn` null when its agent had no open turn then. |
 | `reasoning` | `turn`, `text` | The model's own working that the harness shows (T3 item type `reasoning`: a Codex reasoning summary, Pi's thinking text), kept with its text as narration is (round 8). Full trajectory only: not in the scorer view or the classifier's transcript; the run manifest counts them (`reasoning_items`). |
+| `todo_list` | `turn`, `steps` (each `text` and `status`), `explanation` | The agent's own plan (T3 item type `todo_list`, Codex's plan tool), kept with its steps (round 8). Audit only, as `reasoning`. |
+| `proposed_plan` | `turn`, `markdown` | A plan the harness proposed (T3 item type `proposed_plan`), kept with its markdown (round 8). Audit only. |
+| `system_notice` | `turn`, `message`, `level` | A notice the harness raised (T3 item type `system_notice`: an MCP server that failed to start, say), kept with its message (round 8). Audit only; a harness name in it, as in a reasoning summary or a plan, is counted content, not a structural tell. |
 | `approval` | `turn`, `kind`, `status` | An approval request the harness raised (T3 item type `approval_request`; Codex before a command it judges dangerous), which the driver approves at once (round 8): `kind` is T3's `requestKind`, the command it asked about is in the notes. The harness's mechanism, not a message to the user: full trajectory only, not in the scorer view or the classifier's transcript. |
 | `error`, `unknown` | `turn`, `class`; `turn`, `item_type` | An `unknown` fails validation unless allowed. It sits just after its run's nearest event and its `turn` is not checked against the open turn (R16). |
 | runner events | as above | |
@@ -1693,7 +1696,11 @@ tell; a lexical gate cannot check what a digest was taken over.
   `subagent`, `user_input_request`, `secret_request`, `checkpoint`, `error`,
   and, once each, `run_interrupt_request`, `run_interrupt_result` and
   `notification` (outcome `cancelled` only).
-- A compaction item's shape is taken from T3's source, not a capture.
+- A compaction item's shape is taken from T3's source, not a capture. So
+  are the shapes of `todo_list`, `proposed_plan` and `system_notice`
+  (round 8; T3 0.1.12's `OrchestrationV2TurnItem`). Four T3 item types stay
+  unmapped on purpose: `link_request`, `handoff`, `fork` and
+  `thread_created`; a refused export names the type.
 - A message directly before a turn-ending question from the question tool
   is narration, under Pi and under Codex alike (round neon, M2, kept in
   round 5 over 1.4): the user would see it, the scorer's view does not. No
