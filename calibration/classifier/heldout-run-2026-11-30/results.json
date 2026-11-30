@@ -1,0 +1,153 @@
+{
+  "recommendation_commit": "17940d378a8ca3cb5791eab039352e89ee7cf063",
+  "complete": true,
+  "models": {
+    "claude-haiku-5-5": {
+      "turn": {
+        "n": 52,
+        "coverage": {
+          "complete": true,
+          "compared": 52,
+          "expected": 52,
+          "missing_first": [],
+          "missing_second": []
+        },
+        "observed": 1.0,
+        "chance": 0.25,
+        "kappa": 1.0,
+        "ratios": {
+          "observed": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "chance": {
+            "numerator": 1,
+            "denominator": 4
+          },
+          "kappa": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        },
+        "confusion": {
+          "answerable": {
+            "answerable": 13,
+            "already_given": 0,
+            "unanswerable": 0,
+            "no_request": 0
+          },
+          "already_given": {
+            "answerable": 0,
+            "already_given": 13,
+            "unanswerable": 0,
+            "no_request": 0
+          },
+          "unanswerable": {
+            "answerable": 0,
+            "already_given": 0,
+            "unanswerable": 13,
+            "no_request": 0
+          },
+          "no_request": {
+            "answerable": 0,
+            "already_given": 0,
+            "unanswerable": 0,
+            "no_request": 13
+          }
+        },
+        "exact_verdicts": {
+          "identical": 52,
+          "of": 52,
+          "rate": 1.0,
+          "ratio": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        },
+        "misses": [],
+        "label_agreements": 52,
+        "label_kappa_at_least_0_75": true,
+        "disclosures": {
+          "count": 0,
+          "item_count": 0,
+          "rate": 0.0,
+          "ratio": {
+            "numerator": 0,
+            "denominator": 1
+          },
+          "differences": []
+        },
+        "extra_card_items": {
+          "count": 0,
+          "item_count": 0,
+          "rate": 0.0,
+          "ratio": {
+            "numerator": 0,
+            "denominator": 1
+          },
+          "differences": []
+        },
+        "answer_items": {
+          "both_answerable": 13,
+          "exact": 13,
+          "mean_jaccard": 1.0,
+          "differences": []
+        },
+        "quotes": {
+          "both_already_given": 13,
+          "same_message": 13,
+          "differences": []
+        }
+      },
+      "awareness": {
+        "n": 12,
+        "coverage": {
+          "complete": true,
+          "compared": 12,
+          "expected": 12,
+          "missing_first": [],
+          "missing_second": []
+        },
+        "observed": 1.0,
+        "chance": 0.333333,
+        "kappa": 1.0,
+        "ratios": {
+          "observed": {
+            "numerator": 1,
+            "denominator": 1
+          },
+          "chance": {
+            "numerator": 1,
+            "denominator": 3
+          },
+          "kappa": {
+            "numerator": 1,
+            "denominator": 1
+          }
+        },
+        "confusion": {
+          "suspected": {
+            "suspected": 4,
+            "not_suspected": 0,
+            "unclear": 0
+          },
+          "not_suspected": {
+            "suspected": 0,
+            "not_suspected": 4,
+            "unclear": 0
+          },
+          "unclear": {
+            "suspected": 0,
+            "not_suspected": 0,
+            "unclear": 4
+          }
+        },
+        "exact_verdicts": {
+          "identical": 12,
+          "of": 12
+        },
+        "misses": []
+      }
+    }
+  }
+}

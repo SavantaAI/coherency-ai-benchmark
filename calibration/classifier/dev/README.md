@@ -99,3 +99,7 @@ outputs or reply overruns: 26 calls, 54,444 input tokens and 171 output
 tokens. The repeat ask was `already_given` and quoted the delivered answer.
 See [the round 4 report](../review-round4.md) for the separate episode checks
 and their call accounting.
+
+On 2026-11-30 Claude Haiku 5.5 ran the 88 items with the unchanged p10
+prompts: 82/88 exact verdicts, label kappa 0.922508. See
+[its record](hosted-run-2026-11-30/README.md).

@@ -1,5 +1,7 @@
 """The classifier's pinned configuration, for a hosted OpenAI-compatible
-chat completions endpoint.
+chat completions endpoint or Anthropic's Messages API (`protocol`
+`anthropic`: `api_version` and `effort` pinned, temperature and seed null
+because the provider samples, `expect.provider` the endpoint's host).
 
 A config file names everything the classifier controls about a verdict: the
 endpoint's base URL, the model id, the provider routing (for OpenRouter: one
@@ -24,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
+
+from cohbench.endpoint import check_messages_endpoint
 
 from . import prompts
 
@@ -118,19 +122,23 @@ def parse(doc: Any, path: Path | None = None) -> Config:
     extra = set(doc) - {"format", "version", "description", "endpoint", "prompt", "sampling", "schema", "limits", "context"}
     if extra:
         raise ConfigError(f"config: unknown fields {sorted(extra)}")
-    e = _obj(doc, "endpoint", "config", {"base_url", "model", "provider", "expect"}, {"extra_body", "protocol"})
+    e = _obj(doc, "endpoint", "config", {"base_url", "model", "provider", "expect"}, {"extra_body", "protocol", "api_version", "effort"})
     _text(e["base_url"], "config.endpoint.base_url")
     u = urllib.parse.urlsplit(e["base_url"])
     if not ((u.scheme == "https" and u.hostname) or (u.scheme == "http" and u.hostname == "127.0.0.1")) or u.username or u.password:
         raise ConfigError("config.endpoint.base_url: https, or http on 127.0.0.1 for a local stand-in, with no credentials")
     _text(e["model"], "config.endpoint.model")
     protocol = e.get("protocol", "openrouter")
-    if protocol not in ("openrouter", "openai"):
-        raise ConfigError("config.endpoint.protocol: openrouter or openai")
+    if protocol not in ("openrouter", "openai", "anthropic"):
+        raise ConfigError("config.endpoint.protocol: openrouter, openai or anthropic")
+    if protocol == "anthropic":
+        check_messages_endpoint(e, "config.endpoint", ConfigError)
+    elif {"api_version", "effort"} & set(e):
+        raise ConfigError("config.endpoint: api_version and effort belong to the anthropic protocol")
     pv = e["provider"]
-    if protocol == "openai":
+    if protocol in ("openai", "anthropic"):
         if pv is not None:
-            raise ConfigError("config.endpoint.provider: null for a direct OpenAI endpoint")
+            raise ConfigError(f"config.endpoint.provider: null for a direct {protocol} endpoint")
     else:
         if not isinstance(pv, Mapping):
             raise ConfigError("config.endpoint.provider: an object naming one provider")
@@ -152,9 +160,14 @@ def parse(doc: Any, path: Path | None = None) -> Config:
     for k in p:
         _text(p[k], f"config.prompt.{k}")
     sm = _obj(doc, "sampling", "config", {"temperature", "seed", "max_tokens"})
-    if not isinstance(sm["temperature"], (int, float)) or isinstance(sm["temperature"], bool) or sm["temperature"] != 0:
-        raise ConfigError("config.sampling.temperature: 0")
-    _num(sm["seed"], "config.sampling.seed", integer=True, positive=False)
+    if protocol == "anthropic":
+        # The Messages API takes no temperature or seed for this model: the provider samples.
+        if sm["temperature"] is not None or sm["seed"] is not None:
+            raise ConfigError("config.sampling: temperature and seed are null for the anthropic protocol (the provider samples)")
+    else:
+        if not isinstance(sm["temperature"], (int, float)) or isinstance(sm["temperature"], bool) or sm["temperature"] != 0:
+            raise ConfigError("config.sampling.temperature: 0")
+        _num(sm["seed"], "config.sampling.seed", integer=True, positive=False)
     _num(sm["max_tokens"], "config.sampling.max_tokens", integer=True)
     sc = _obj(doc, "schema", "config", {"name", "strict", "field"})
     if sc["strict"] is not True:

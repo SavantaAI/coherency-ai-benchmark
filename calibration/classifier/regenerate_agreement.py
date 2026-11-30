@@ -291,7 +291,11 @@ def regenerate(root, heldout_root=None, private_results=None, allow_partial=Fals
             result = aggregates.setdefault(
                 paths["aggregate"],
                 {
-                    "recommendation_commit": RECOMMENDATION_COMMIT,
+                    # The commit that froze the decision before held-out access;
+                    # a run made later names its own.
+                    "recommendation_commit": run.get(
+                        "recommendation_commit", RECOMMENDATION_COMMIT
+                    ),
                     "complete": True,
                     "models": {},
                 },

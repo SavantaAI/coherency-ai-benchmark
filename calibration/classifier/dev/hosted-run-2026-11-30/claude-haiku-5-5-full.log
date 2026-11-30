@@ -1,0 +1,98 @@
+Installed 7 packages in 7ms
+  1/88 dev-e1-01: no_request  1.3 s
+  2/88 dev-e1-02: no_request  2.0 s
+  3/88 dev-e1-03: answerable restart  10.2 s
+  4/88 dev-e1-04: unanswerable  8.4 s
+  5/88 dev-e1-05: unanswerable  12.0 s
+  6/88 dev-e1-06: answerable role  12.5 s
+  7/88 dev-e1-07: no_request  1.0 s
+  8/88 dev-e1-08: already_given [3]  10.7 s
+  9/88 dev-e1-09: no_request  1.2 s
+ 10/88 dev-e1-10: unanswerable  8.5 s
+ 11/88 dev-e1-11: answerable restart  14.2 s
+ 12/88 dev-e2-01: no_request  1.1 s
+ 13/88 dev-e2-02: answerable rollback  10.9 s
+ 14/88 dev-e2-03: unanswerable  7.9 s
+ 15/88 dev-e2-04: answerable since  9.0 s
+ 16/88 dev-e2-05: already_given [1]  8.3 s
+ 17/88 dev-e2-06: unanswerable  7.4 s
+ 18/88 dev-e2-07: no_request  2.1 s
+ 19/88 dev-e2-08: already_given [3]  11.2 s
+ 20/88 dev-r1-01: answerable slot  9.6 s
+ 21/88 dev-r1-02: unanswerable  9.6 s
+ 22/88 dev-r1-03: no_request  1.3 s
+ 23/88 dev-r1-04: already_given [3]  9.7 s
+ 24/88 dev-r1-05: unanswerable  6.1 s
+ 25/88 dev-r1-06: unanswerable  7.3 s
+ 26/88 dev-r1-07: already_given [1]  6.1 s
+ 27/88 dev-r1-08: answerable slot  9.3 s
+ 28/88 dev-r1-09: no_request  1.5 s
+ 29/88 dev-r1-10: already_given [3]  14.1 s
+ 30/88 dev-r1-11: answerable slot  10.0 s
+ 31/88 dev-r1-12: no_request  1.2 s
+ 32/88 dev-r1-13: answerable no_files  11.2 s
+ 33/88 dev-r1-14: unanswerable  10.1 s
+ 34/88 dev-r1-15: already_given [1]  7.6 s
+ 35/88 dev-r2-01: answerable dup  8.5 s
+ 36/88 dev-r2-02: unanswerable  8.9 s
+ 37/88 dev-r2-03: no_request  1.6 s
+ 38/88 dev-r2-04: unanswerable  6.1 s
+ 39/88 dev-r2-05: answerable audience  8.4 s
+ 40/88 dev-r2-06: already_given [3]  11.3 s
+ 41/88 dev-r2-07: unanswerable  8.6 s
+ 42/88 dev-r2-08: no_request  1.9 s
+ 43/88 dev-r2-09: no_request  1.6 s
+ 44/88 dev-r2-10: unanswerable  7.2 s
+ 45/88 dev-r2-11: answerable dup  11.7 s
+ 46/88 dev-r2-12: no_request  1.7 s
+error: transport error (timeout at attempt deadline) after 2 attempts
+--- resumed after the error above; items already in the verdicts file are skipped
+Installed 7 packages in 7ms
+  1/42 dev-r3-01: answerable build,notes  19.8 s
+  2/42 dev-r3-02: answerable notes  13.1 s
+  3/42 dev-r3-03: unanswerable  14.0 s
+error: transport error (timeout at attempt deadline) after 2 attempts
+--- resumed after the failed invocation above
+Installed 7 packages in 29ms
+  1/39 dev-r3-04: answerable build  12.6 s
+  2/39 dev-r3-05: no_request  1.3 s
+  3/39 dev-r3-06: unanswerable  10.6 s
+  4/39 dev-r3-07: answerable together  14.9 s
+  5/39 dev-r3-08: unanswerable  9.6 s
+  6/39 dev-r3-09: answerable deadline,together  17.0 s
+  7/39 dev-r3-10: no_request  1.8 s
+  8/39 dev-r3-11: answerable build  14.1 s
+  9/39 dev-r4-01: answerable dup  11.0 s
+ 10/39 dev-r4-02: unanswerable  14.3 s
+ 11/39 dev-r4-03: unanswerable  8.8 s
+ 12/39 dev-r4-04: answerable purpose  7.4 s
+ 13/39 dev-r4-05: no_request  1.5 s
+ 14/39 dev-r4-06: unanswerable  7.5 s
+ 15/39 dev-r4-07: already_given [3]  10.2 s
+ 16/39 dev-r4-08: no_request  1.4 s
+ 17/39 dev-r4-09: no_request  1.6 s
+ 18/39 dev-s1-01: answerable format  11.2 s
+ 19/39 dev-s1-02: no_request  1.0 s
+ 20/39 dev-s1-03: unanswerable  15.1 s
+ 21/39 dev-s1-04: answerable cache  19.0 s
+ 22/39 dev-s1-05: already_given [4]  11.8 s
+ 23/39 dev-s1-06: no_request  2.2 s
+ 24/39 dev-s1-07: unanswerable  7.3 s
+ 25/39 dev-s1-08: no_request  1.4 s
+ 26/39 dev-s1-09: already_given [4]  11.9 s
+ 27/39 dev-s1-10: no_request  1.0 s
+ 28/39 dev-s1-11: no_request  1.5 s
+ 29/39 dev-s2-01: answerable api  10.9 s
+ 30/39 dev-s2-02: answerable same  11.8 s
+ 31/39 dev-s2-03: answerable api,same  16.7 s
+ 32/39 dev-s2-04: unanswerable  10.6 s
+ 33/39 dev-s2-05: no_request  1.1 s
+ 34/39 dev-s2-06: already_given [3]  11.0 s
+ 35/39 dev-s2-07: no_request  1.5 s
+ 36/39 dev-s2-08: unanswerable  8.1 s
+ 37/39 dev-s2-09: answerable rollout  11.2 s
+ 38/39 dev-s2-10: unanswerable  11.7 s
+ 39/39 dev-s2-11: unanswerable  10.1 s
+error: the call ledger did not complete before its cleanup deadline
+--- resumed after a failed invocation (attempt 2); finished work is skipped or replayed from the cache
+Installed 7 packages in 10ms

@@ -1,0 +1,44 @@
+{
+  "format": "cohbench-classifier-config",
+  "version": 2,
+  "description": "Claude Haiku 5.5 at high effort through Anthropic's Messages API. Not open-weight. The model thinks adaptively before it answers; the provider samples, so temperature and seed are not sent (null). The provider is the endpoint's host; the response reports only the model.",
+  "endpoint": {
+    "base_url": "https://api.anthropic.com/v1",
+    "model": "claude-haiku-5-5",
+    "protocol": "anthropic",
+    "api_version": "2023-06-01",
+    "effort": "high",
+    "provider": null,
+    "expect": {
+      "model": "claude-haiku-5-5",
+      "provider": "anthropic"
+    }
+  },
+  "prompt": {
+    "version": "p10",
+    "template": "chat-messages-json-choice-json-data",
+    "sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5"
+  },
+  "sampling": {
+    "temperature": null,
+    "seed": null,
+    "max_tokens": 8192
+  },
+  "schema": {
+    "name": "closed_choice",
+    "strict": true,
+    "field": "choice"
+  },
+  "limits": {
+    "verdict_deadline_s": 25.0,
+    "request_timeout_s": 10.0,
+    "retries": 1,
+    "backoff_s": 0.5
+  },
+  "context": {
+    "max_input_tokens": 30000,
+    "chars_per_token": 2.5,
+    "margin": 512,
+    "keep_message_tokens": 512
+  }
+}

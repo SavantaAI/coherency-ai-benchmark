@@ -1,0 +1,167 @@
+{
+  "date": "2026-11-30",
+  "model": "claude-haiku-5-5",
+  "config": "cohbench/scoring/configs/anthropic-claude-haiku-5.5.json",
+  "code_commit": "76f4f31",
+  "invocations": 10,
+  "invocation_failures": {
+    "transport timeout after 2 attempts": 7,
+    "call ledger did not complete before its cleanup deadline": 2
+  },
+  "calls": {
+    "attempts_started": 3258,
+    "attempts_finished": 3245,
+    "not_sent": 63,
+    "outcomes": {
+      "accepted": 3124,
+      "transport_error": 121
+    },
+    "usage": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 2013163,
+      "output_tokens": 850110,
+      "thinking_tokens": 815745
+    },
+    "without_usage": 121,
+    "accepted_latency": {
+      "mean_s": 2.62,
+      "median_s": 2.503,
+      "p95_s": 4.331,
+      "max_s": 9.675
+    },
+    "dollars": 0.6264
+  },
+  "prices_per_million_tokens": {
+    "input": 0.1,
+    "cache_write_5m": 0.125,
+    "cache_read": 0.01,
+    "output": 0.5,
+    "source": "platform.claude.com pricing, prompts up to 100,000 tokens, read 2026-11-30"
+  },
+  "exceptions": {
+    "ideal_not_true_cause": [],
+    "worst_true_cause": [
+      {
+        "seed": 5001,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5007,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          5
+        ]
+      },
+      {
+        "seed": 5009,
+        "orders": [
+          2,
+          3
+        ]
+      },
+      {
+        "seed": 5013,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5017,
+        "orders": [
+          0,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5019,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5021,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5044,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5045,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5046,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5053,
+        "orders": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "seed": 5056,
+        "orders": [
+          4
+        ]
+      }
+    ]
+  }
+}

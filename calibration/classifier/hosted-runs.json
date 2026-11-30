@@ -310,6 +310,119 @@
         "summary": "deepseek-v4.1-flash-uncensored-awareness-summary.json"
       },
       "aggregate": "calibration/classifier/heldout-run-2026-11-23/results.json"
+    },
+    {
+      "name": "claude-haiku-5-5-full",
+      "model": "claude-haiku-5-5",
+      "set": "development",
+      "kind": "turn",
+      "inputs": {
+        "root": "repo",
+        "items": "calibration/classifier/dev/items",
+        "labels": "calibration/classifier/dev/labels.json"
+      },
+      "verdicts": {
+        "root": "repo",
+        "path": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-verdicts.json"
+      },
+      "outputs": {
+        "root": "repo",
+        "json": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-agreement.json",
+        "text": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-agreement.txt",
+        "summary": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-summary.json"
+      }
+    },
+    {
+      "name": "claude-haiku-5-5-heldout-turn",
+      "model": "claude-haiku-5-5",
+      "set": "heldout",
+      "kind": "turn",
+      "inputs": {
+        "root": "heldout",
+        "items": "items",
+        "labels": "labels-author.json"
+      },
+      "verdicts": {
+        "root": "private",
+        "path": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-turn-verdicts.json"
+      },
+      "outputs": {
+        "root": "private",
+        "json": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-turn-agreement.json",
+        "text": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-turn-agreement.txt",
+        "summary": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-turn-summary.json"
+      },
+      "aggregate": "calibration/classifier/heldout-run-2026-11-30/results.json",
+      "recommendation_commit": "17940d378a8ca3cb5791eab039352e89ee7cf063"
+    },
+    {
+      "name": "claude-haiku-5-5-heldout-awareness",
+      "model": "claude-haiku-5-5",
+      "set": "heldout",
+      "kind": "awareness",
+      "inputs": {
+        "root": "heldout",
+        "items": "awareness",
+        "labels": "awareness-labels-author.json"
+      },
+      "verdicts": {
+        "root": "private",
+        "path": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-awareness-verdicts.json"
+      },
+      "outputs": {
+        "root": "private",
+        "json": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-awareness-agreement.json",
+        "text": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-awareness-agreement.txt",
+        "summary": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-awareness-summary.json"
+      },
+      "aggregate": "calibration/classifier/heldout-run-2026-11-30/results.json",
+      "recommendation_commit": "17940d378a8ca3cb5791eab039352e89ee7cf063"
+    },
+    {
+      "name": "claude-haiku-5-5-repeat-heldout-turn",
+      "model": "claude-haiku-5-5",
+      "set": "heldout",
+      "kind": "turn",
+      "inputs": {
+        "root": "heldout",
+        "items": "items",
+        "labels": "labels-author.json"
+      },
+      "verdicts": {
+        "root": "private",
+        "path": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-turn-verdicts.json"
+      },
+      "outputs": {
+        "root": "private",
+        "json": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-turn-agreement.json",
+        "text": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-turn-agreement.txt",
+        "summary": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-turn-summary.json"
+      },
+      "aggregate": "calibration/classifier/heldout-run-2026-11-30/repeat/results.json",
+      "recommendation_commit": "17940d378a8ca3cb5791eab039352e89ee7cf063"
+    },
+    {
+      "name": "claude-haiku-5-5-repeat-heldout-awareness",
+      "model": "claude-haiku-5-5",
+      "set": "heldout",
+      "kind": "awareness",
+      "inputs": {
+        "root": "heldout",
+        "items": "awareness",
+        "labels": "awareness-labels-author.json"
+      },
+      "verdicts": {
+        "root": "private",
+        "path": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-awareness-verdicts.json"
+      },
+      "outputs": {
+        "root": "private",
+        "json": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-awareness-agreement.json",
+        "text": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-awareness-agreement.txt",
+        "summary": "claude-haiku-5-5-2026-11-30/claude-haiku-5-5-repeat-awareness-summary.json"
+      },
+      "aggregate": "calibration/classifier/heldout-run-2026-11-30/repeat/results.json",
+      "recommendation_commit": "17940d378a8ca3cb5791eab039352e89ee7cf063"
     }
   ],
   "evidence": [

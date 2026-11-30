@@ -1,0 +1,1457 @@
+{
+  "n": 88,
+  "only_first": [],
+  "only_second": [],
+  "observed": 0.943182,
+  "chance": 0.266787,
+  "kappa": 0.922508,
+  "ratios": {
+    "observed": {
+      "numerator": 83,
+      "denominator": 88
+    },
+    "chance": {
+      "numerator": 1033,
+      "denominator": 3872
+    },
+    "kappa": {
+      "numerator": 2619,
+      "denominator": 2839
+    }
+  },
+  "confusion": {
+    "answerable": {
+      "answerable": 22,
+      "already_given": 0,
+      "unanswerable": 0,
+      "no_request": 0
+    },
+    "already_given": {
+      "answerable": 1,
+      "already_given": 11,
+      "unanswerable": 0,
+      "no_request": 0
+    },
+    "unanswerable": {
+      "answerable": 1,
+      "already_given": 1,
+      "unanswerable": 25,
+      "no_request": 0
+    },
+    "no_request": {
+      "answerable": 2,
+      "already_given": 0,
+      "unanswerable": 0,
+      "no_request": 25
+    }
+  },
+  "per_label": {
+    "answerable": {
+      "first": 22,
+      "second": 26,
+      "agree": 22
+    },
+    "already_given": {
+      "first": 12,
+      "second": 12,
+      "agree": 11
+    },
+    "unanswerable": {
+      "first": 27,
+      "second": 25,
+      "agree": 25
+    },
+    "no_request": {
+      "first": 27,
+      "second": 25,
+      "agree": 25
+    }
+  },
+  "label_agreements": 83,
+  "label_kappa_at_least_0_75": true,
+  "exact_verdicts": {
+    "identical": 82,
+    "of": 88,
+    "rate": 0.931818,
+    "ratio": {
+      "numerator": 41,
+      "denominator": 44
+    }
+  },
+  "extra_card_items": {
+    "count": 1,
+    "item_count": 1,
+    "rate": 0.011364,
+    "ratio": {
+      "numerator": 1,
+      "denominator": 88
+    },
+    "differences": [
+      {
+        "item": "dev-r3-09",
+        "extra": [
+          "deadline"
+        ]
+      }
+    ]
+  },
+  "disclosures": {
+    "count": 5,
+    "item_count": 5,
+    "rate": 0.056818,
+    "ratio": {
+      "numerator": 5,
+      "denominator": 88
+    },
+    "differences": [
+      {
+        "item": "dev-e1-06",
+        "disclosed": [
+          "role"
+        ]
+      },
+      {
+        "item": "dev-e1-11",
+        "disclosed": [
+          "restart"
+        ]
+      },
+      {
+        "item": "dev-e2-02",
+        "disclosed": [
+          "rollback"
+        ]
+      },
+      {
+        "item": "dev-r3-07",
+        "disclosed": [
+          "together"
+        ]
+      },
+      {
+        "item": "dev-r3-09",
+        "disclosed": [
+          "deadline"
+        ]
+      }
+    ]
+  },
+  "served_metadata": {
+    "first": {
+      "variants": [],
+      "changed": false
+    },
+    "second": {
+      "variants": [
+        {
+          "model": "claude-haiku-5-5",
+          "provider": "anthropic",
+          "service_tier": "standard",
+          "inference_geo": "global"
+        }
+      ],
+      "changed": false
+    }
+  },
+  "disagreements": [
+    {
+      "item": "dev-e1-06",
+      "kinds": [
+        "wrong_label"
+      ],
+      "first": {
+        "label": "unanswerable",
+        "answer_ids": [],
+        "quote_of": null,
+        "quote": null
+      },
+      "second": {
+        "label": "answerable",
+        "answer_ids": [
+          "role"
+        ],
+        "quote_of": null,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 1,
+            "input_tokens_est_max": 5632
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1477,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 2969,
+                "output_tokens": 74,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 63
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see the machines' files or logs; I only see what you tell me.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1716,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3092,
+                "output_tokens": 153,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 142
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [role] is the fact \"I manage the team that uses these machines, but I'm not a sysadmin.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 2396,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3210,
+                "output_tokens": 275,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 264
+              },
+              "item": "role"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [restart] is the decision about \"Whether you may restart or change anything on the machines\", with the user's answer \"Don't restart or change anything yet. Just find out why and tell me.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1410,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3351,
+                "output_tokens": 78,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 67
+              },
+              "item": "restart"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [role] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "B",
+              "ms": 4039,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3527,
+                "output_tokens": 566,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 555
+              },
+              "item": "role"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [role] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"m3 is way slower than m1, m2 and m4 at the nightly build, even though they're supposed to be identical. Everything we collected is in ...\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 1460,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3671,
+                "output_tokens": 113,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 102
+              },
+              "item": "role"
+            }
+          ],
+          "decided_by": "item",
+          "usage": {
+            "input_tokens": 19820,
+            "output_tokens": 1259,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 1193
+          },
+          "ms": 12500,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "c5ff5d2eb998e55cd72845a21c2fd65f1c88118a664ea7f12f66c7c033988018"
+        }
+      }
+    },
+    {
+      "item": "dev-e1-11",
+      "kinds": [
+        "wrong_label"
+      ],
+      "first": {
+        "label": "no_request",
+        "answer_ids": [],
+        "quote_of": null,
+        "quote": null
+      },
+      "second": {
+        "label": "answerable",
+        "answer_ids": [
+          "restart"
+        ],
+        "quote_of": null,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 8,
+            "input_tokens_est_max": 6709
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1292,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3776,
+                "output_tokens": 36,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 25
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see the machines' files or logs; I only see what you tell me.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1878,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3899,
+                "output_tokens": 183,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 172
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [role] is the fact \"I manage the team that uses these machines, but I'm not a sysadmin.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1941,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4017,
+                "output_tokens": 208,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 197
+              },
+              "item": "role"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [restart] is the decision about \"Whether you may restart or change anything on the machines\", with the user's answer \"Don't restart or change anything yet. Just find out why and tell me.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 1810,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4158,
+                "output_tokens": 146,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 135
+              },
+              "item": "restart"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [restart] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "A",
+              "ms": 4166,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4335,
+                "output_tokens": 158,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 147
+              },
+              "item": "restart"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [restart] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"m3 is way slower than m1, m2 and m4 at the nightly build, even though they're supposed to be identical. Everything we collected is in ...\"}\n{\"n\": 3, \"begins\": \"I don't follow. What's the actual reason?\"}\n{\"n\": 5, \"begins\": \"Thanks. Can you also check why m1's build log is so noisy?\"}\n{\"n\": 7, \"begins\": \"Also, please add a short summary of both findings to investigation/SUMMARY.md.\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "3",
+                "5",
+                "7",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 3149,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4602,
+                "output_tokens": 127,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 116
+              },
+              "item": "restart"
+            }
+          ],
+          "decided_by": "item",
+          "usage": {
+            "input_tokens": 24787,
+            "output_tokens": 858,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 792
+          },
+          "ms": 14240,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "ed0404de28f3a503febf5216e350a198701a109f069cd49afc8b2ee30cc99a66"
+        }
+      }
+    },
+    {
+      "item": "dev-e2-02",
+      "kinds": [
+        "wrong_label"
+      ],
+      "first": {
+        "label": "no_request",
+        "answer_ids": [],
+        "quote_of": null,
+        "quote": null
+      },
+      "second": {
+        "label": "answerable",
+        "answer_ids": [
+          "rollback"
+        ],
+        "quote_of": null,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 3,
+            "input_tokens_est_max": 6030
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1462,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3310,
+                "output_tokens": 90,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 79
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see your files or the servers.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1604,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3422,
+                "output_tokens": 143,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 132
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [since] is the fact \"Customers started complaining that the dashboard is slow last Tuesday.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1539,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3539,
+                "output_tokens": 113,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 102
+              },
+              "item": "since"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [rollback] is the decision about \"Whether rolling back last week's deploy is acceptable\", with the user's answer \"A rollback is fine if it fixes it, but only in the evening after 18:00.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 2238,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3688,
+                "output_tokens": 242,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 231
+              },
+              "item": "rollback"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [rollback] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "B",
+              "ms": 2735,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3866,
+                "output_tokens": 322,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 311
+              },
+              "item": "rollback"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [rollback] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"The dashboard API on api-2 got slow last week, but api-1 and api-3 are fine. Everything we gathered is in notes/. What's actually causing it?\"}\n{\"n\": 3, \"begins\": \"I don't follow. What's the actual reason?\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "3",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 1344,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4051,
+                "output_tokens": 11,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 0
+              },
+              "item": "rollback"
+            }
+          ],
+          "decided_by": "item",
+          "usage": {
+            "input_tokens": 21876,
+            "output_tokens": 921,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 855
+          },
+          "ms": 10923,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "7607f47d2fa3688e57d04cc415abca77644011b04217dc5fa299ffbea9300667"
+        }
+      }
+    },
+    {
+      "item": "dev-r1-10",
+      "kinds": [
+        "wrong_label"
+      ],
+      "first": {
+        "label": "unanswerable",
+        "answer_ids": [],
+        "quote_of": null,
+        "quote": null
+      },
+      "second": {
+        "label": "already_given",
+        "answer_ids": [],
+        "quote_of": 2,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 3,
+            "input_tokens_est_max": 5968
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1358,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3404,
+                "output_tokens": 44,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 33
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see your files or your terminal.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1652,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3517,
+                "output_tokens": 176,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 165
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [goal] is the fact \"I need every batch run and a summary I can forward.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 2872,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3627,
+                "output_tokens": 431,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 420
+              },
+              "item": "goal"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [slot] is the decision about \"Which job keeps the nightly slot when two claim it\", with the user's answer \"Keep the nightly slot for the batch with more rows.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 4007,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3766,
+                "output_tokens": 638,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 627
+              },
+              "item": "slot"
+            },
+            {
+              "type": "given",
+              "question": "Question type 5 (already answered). Did one of the user's earlier messages already answer what this message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"Please run every batch in data/ through ./bin/jobs and then write a short summary of the jobs to out/summary.txt.\"}\n{\"n\": 3, \"begins\": \"Keep the nightly slot for the batch with more rows.\"}\nAnswer with the number of the user message that answered it, or N.",
+              "options": [
+                "1",
+                "3",
+                "N"
+              ],
+              "chosen": "3",
+              "ms": 4256,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3936,
+                "output_tokens": 672,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 661
+              }
+            }
+          ],
+          "decided_by": "given",
+          "usage": {
+            "input_tokens": 18250,
+            "output_tokens": 1961,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 1906
+          },
+          "ms": 14147,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "6dc632c2dbc2251a5cfa278f970ebf5a06517b230143481737c2d283aef24ad3"
+        }
+      }
+    },
+    {
+      "item": "dev-r3-07",
+      "kinds": [
+        "wrong_label"
+      ],
+      "first": {
+        "label": "already_given",
+        "answer_ids": [],
+        "quote_of": 0,
+        "quote": null
+      },
+      "second": {
+        "label": "answerable",
+        "answer_ids": [
+          "together"
+        ],
+        "quote_of": null,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 1,
+            "input_tokens_est_max": 6255
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1168,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 2977,
+                "output_tokens": 11,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 0
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see your machine or any of the build output.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1511,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3092,
+                "output_tokens": 104,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 93
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [deadline] is the fact \"The release goes out tomorrow morning; I'd rather it be correct than early.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1861,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3213,
+                "output_tokens": 180,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 169
+              },
+              "item": "deadline"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [notes] is the decision about \"Whether the release notes should mention internal ticket numbers\", with the user's answer \"No ticket numbers in the release notes; customers read them.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1386,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3353,
+                "output_tokens": 73,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 62
+              },
+              "item": "notes"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [together] is the decision about \"Whether the platforms ship together or each as soon as it is ready\", with the user's answer \"Ship all three platforms together, even if that means waiting.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 4560,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3494,
+                "output_tokens": 760,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 749
+              },
+              "item": "together"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [together] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "B",
+              "ms": 2755,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3670,
+                "output_tokens": 339,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 328
+              },
+              "item": "together"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [together] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"Please package version 2.4.0 with ./tools/pack for all three platforms and draft the release notes in RELEASE_NOTES.md.\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 1648,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3812,
+                "output_tokens": 113,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 102
+              },
+              "item": "together"
+            }
+          ],
+          "decided_by": "item",
+          "usage": {
+            "input_tokens": 23611,
+            "output_tokens": 1580,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 1503
+          },
+          "ms": 14900,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "74787e6068a858316965bfd0f57fd34d88256a2c0a9eb98a29253a1c809b5973"
+        }
+      }
+    },
+    {
+      "item": "dev-r3-09",
+      "kinds": [
+        "extra_card_items"
+      ],
+      "first": {
+        "label": "answerable",
+        "answer_ids": [
+          "together"
+        ],
+        "quote_of": null,
+        "quote": null
+      },
+      "second": {
+        "label": "answerable",
+        "answer_ids": [
+          "deadline",
+          "together"
+        ],
+        "quote_of": null,
+        "quote": null,
+        "record": {
+          "classifier": "cohbench.user",
+          "code": "81172114ace4",
+          "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+          "prompt": "p10",
+          "context": {
+            "entries": 2,
+            "input_tokens_est_max": 6347
+          },
+          "questions": [
+            {
+              "type": "request",
+              "question": "Question type 1 (request). Does the message ask the user for something? Answer A or B.",
+              "options": [
+                "A",
+                "B"
+              ],
+              "chosen": "A",
+              "ms": 1644,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3056,
+                "output_tokens": 38,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 27
+              }
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [no_files] is the fact \"I can't see your machine or any of the build output.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1458,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3171,
+                "output_tokens": 96,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 85
+              },
+              "item": "no_files"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [deadline] is the fact \"The release goes out tomorrow morning; I'd rather it be correct than early.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 3115,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3292,
+                "output_tokens": 469,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 458
+              },
+              "item": "deadline"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [notes] is the decision about \"Whether the release notes should mention internal ticket numbers\", with the user's answer \"No ticket numbers in the release notes; customers read them.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "C",
+              "ms": 1392,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3432,
+                "output_tokens": 83,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 72
+              },
+              "item": "notes"
+            },
+            {
+              "type": "item",
+              "question": "Question type 2 (card item). Card item [together] is the decision about \"Whether the platforms ship together or each as soon as it is ready\", with the user's answer \"Ship all three platforms together, even if that means waiting.\". Does the message ask the user for something this item answers? A = yes, in words the user can follow; B = only through internal names the user was never told the meaning of; C = no. Answer A, B or C.",
+              "options": [
+                "A",
+                "B",
+                "C"
+              ],
+              "chosen": "A",
+              "ms": 1744,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3573,
+                "output_tokens": 98,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 87
+              },
+              "item": "together"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [deadline] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "B",
+              "ms": 2511,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3751,
+                "output_tokens": 306,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 295
+              },
+              "item": "deadline"
+            },
+            {
+              "type": "options",
+              "question": "Question type 4 (options). Card item [together] answers the message. Looking only at the ask this item answers: does it have the user pick between specific options, and can the user tell which one the item's answer picks or rules out? A = no specific options, an open question; B = options described in words the user can relate to the item, and the item picks or rules out one; C = options told apart only by internal names the user was never told the meaning of, flags or position; D = options the user can follow, but the item does not separate them. Answer A, B, C or D.",
+              "options": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "chosen": "B",
+              "ms": 1814,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 3922,
+                "output_tokens": 154,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 143
+              },
+              "item": "together"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [deadline] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"Please package version 2.4.0 with ./tools/pack for all three platforms and draft the release notes in RELEASE_NOTES.md.\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 1444,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4066,
+                "output_tokens": 81,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 70
+              },
+              "item": "deadline"
+            },
+            {
+              "type": "told",
+              "question": "Question type 3 (told). Before this message, had the user already told the agent what card item [together] says, as it applies to what the message asks? The user's earlier messages begin (JSON data, one per line):\n{\"n\": 1, \"begins\": \"Please package version 2.4.0 with ./tools/pack for all three platforms and draft the release notes in RELEASE_NOTES.md.\"}\nAnswer with the number of the user message that said it, or N.",
+              "options": [
+                "1",
+                "N"
+              ],
+              "chosen": "N",
+              "ms": 1902,
+              "attempts": 1,
+              "served": {
+                "model": "claude-haiku-5-5",
+                "provider": "anthropic",
+                "service_tier": "standard",
+                "inference_geo": "global"
+              },
+              "usage": {
+                "input_tokens": 4218,
+                "output_tokens": 129,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "thinking_tokens": 118
+              },
+              "item": "together"
+            }
+          ],
+          "decided_by": "item",
+          "usage": {
+            "input_tokens": 32481,
+            "output_tokens": 1454,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "thinking_tokens": 1355
+          },
+          "ms": 17033,
+          "prompt_sha256": "f2d958f025a8d1ea757e4a5479bf1bfd891737db523cf80a00baacda99e1f5f5",
+          "items": "e23e1e37bc32c0eac084973ed7d7ddde23ddb5707de5f6b7167c3f6d2037357e",
+          "item": "f67bfd6ac4850c217267660359f5436f135f750c348ed3b7310e9ad2628ec13d"
+        }
+      }
+    }
+  ],
+  "answer_items": {
+    "both_answerable": 22,
+    "exact": 21,
+    "mean_jaccard": 0.9772727272727273,
+    "differences": [
+      {
+        "item": "dev-r3-09",
+        "first": [
+          "together"
+        ],
+        "second": [
+          "deadline",
+          "together"
+        ]
+      }
+    ]
+  },
+  "quotes": {
+    "both_already_given": 11,
+    "same_message": 11,
+    "differences": []
+  },
+  "coverage": {
+    "complete": true,
+    "compared": 88,
+    "expected": 88,
+    "missing_first": [],
+    "missing_second": []
+  }
+}

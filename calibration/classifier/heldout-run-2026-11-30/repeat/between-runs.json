@@ -1,0 +1,34 @@
+{
+  "turn": {
+    "kind": "turn",
+    "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+    "n": 52,
+    "identical_verdicts": 52,
+    "identical_labels": 52,
+    "label_observed": 1.0,
+    "label_chance": 0.25,
+    "label_kappa": 1.0,
+    "differences": [],
+    "questions": {
+      "items_with_identical_question_sequences": 49,
+      "aligned_questions": 257,
+      "same_choice": 254
+    }
+  },
+  "awareness": {
+    "kind": "awareness",
+    "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5",
+    "n": 12,
+    "identical_verdicts": 12,
+    "identical_labels": 12,
+    "label_observed": 1.0,
+    "label_chance": 0.333333,
+    "label_kappa": 1.0,
+    "differences": [],
+    "questions": {
+      "items_with_identical_question_sequences": 12,
+      "aligned_questions": 12,
+      "same_choice": 12
+    }
+  }
+}
