@@ -83,7 +83,9 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
             doc["episodes"][eid] = c
         if not (isinstance(c, dict) and isinstance(c.get("model"), str) and c["model"] and isinstance(c.get("harness"), str) and c["harness"]
                 and all((k == "settings" and isinstance(v, dict)) or (k == "harness_settings" and isinstance(v, dict))
-                        or (k != "harness_settings" and isinstance(v, (str, int, float)) and not isinstance(v, bool)) for k, v in c.items())):
+                        or (k == "reasoning_setting_honoured" and isinstance(v, bool))
+                        or (k not in ("harness_settings", "reasoning_setting_honoured") and isinstance(v, (str, int, float)) and not isinstance(v, bool))
+                        for k, v in c.items())):
             raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
             # The specification's section 3: the pinned T3 Code version is part of every configuration.
@@ -301,6 +303,12 @@ def check_inputs(scores: list[dict[str, Any]], index: dict[str, dict[str, Any]],
         raise ReportError(f"the scores in this report were read by {len(readers)} reader configs ({', '.join(sorted(k[:12] for k in readers))}); "
                           "a report uses one reader")
     reader = next(iter(readers.values()), None)
+    if reader is not None and isinstance(reader.get("model"), str):
+        reader_model = reader["model"]
+        for c in index.values():
+            tested = c["model"]
+            if tested.rsplit("/", 1)[-1] == reader_model.rsplit("/", 1)[-1]:
+                raise ReportError(f"tested model {tested!r} matches reader model {reader_model!r}")
     if reader is not None and reader.get("kind") == "scripted" and not scripted_reader:
         raise ReportError("the Explanation scores were read by the scripted reader; pass --scripted-reader to produce a report marked as not a result")
     return reader
@@ -821,7 +829,7 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
                else [index[d["episode"]] for d in scores])
     configs: dict[str, dict[str, Any]] = {}
     for c in sorted(entries, key=config_key):
-        configs.setdefault(configuration_key(c), c)
+        configs.setdefault(configuration_key(c), {k: v for k, v in c.items() if k != "reasoning_setting_honoured"})
     labels = column_labels(configs)
     if plan_instances is not None:
         modes = ["default", "coached"] if params["require_plan"] else sorted({k[2] for k in cells})
@@ -838,6 +846,8 @@ def _section(poll: str, scores: list[dict[str, Any]], index: dict[str, dict[str,
     for k in cells:
         population = measures.collect(cells[k] + reruns[k], planned[(k[1], k[2])])
         x = cell(cells[k], reruns[k], population, params, eligibility[k], withheld, reader)
+        if any(index[d["episode"]].get("reasoning_setting_honoured") is False for d in cells[k] + reruns[k]):
+            x["reasoning_setting_honoured"] = False
         ran = sorted({instance_key(d) for d in cells[k] if complete(d)})
         missing = sorted(planned[(k[1], k[2])] - set(ran))
         x["coverage"] = {"ran": len(ran), "planned": len(planned[(k[1], k[2])]), "missing": [json.loads(m) for m in missing]}
@@ -1189,6 +1199,8 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                   "harnesses are compared in the harness effect table.", ""]
             L += grid([DETAIL_HEAD, *[_detail(r) for r in t["rows"]]]) + [""]
             for r in t["rows"]:
+                if r.get("reasoning_setting_honoured") is False:
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}: the reasoning setting was not honoured.")
                 for kind, handoff in sorted((r.get("handoff") or {}).items()):
                     if handoff is None:
                         continue

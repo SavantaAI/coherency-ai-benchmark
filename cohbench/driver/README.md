@@ -396,9 +396,10 @@ profile.
   `explabs/<model>` (`kimi-k3.1-pro`, `glm-5.3-flash-uncensored`,
   `deepseek-v4.1-flash-uncensored`), reached through Pi's own provider
   configuration (`~/.pi/agent/models.json`, kind `openai-completions`) with
-  a placeholder key; the gateway holds the real one. `thinking: off` maps to
+  a placeholder key and the tested model alone. The gateway holds the real
+  key and refuses a call to any other model. `thinking: off` maps to
   the API's `reasoning_effort: none` (the entry's `thinkingLevelMap`).
-  The export manifest records the provider and `settings.reasoning`.
+  The export manifest records `harness_settings.provider` and `settings.reasoning`.
 
 - **Claude Code 2.1.330**, a native harness: nothing is written and no
   option is sent (no `effort`); it runs at its own defaults (SPEC section
@@ -444,11 +445,12 @@ profile.
 
   What is not the agent's doing ends the episode with a reason of its own
   (round 5, 1.2): at every hand-back the driver reads the gateway's records
-  since its last look, and an account limit raises `SubscriptionLimit`, a
-  call the gateway itself refused or cut `GatewayRefusal`, and, when the
-  turn failed, an upstream 5xx or transport failure on the last model call
-  `ProviderFailure`. On an API key route the records are read when a turn
-  failed. The stopped log at export and a probe copy's gateway go through
+  since its last look on every route. Account failures raise
+  `SubscriptionLimit` or `LoginRefused`. Gateway cuts raise
+  `GatewayRefusal`. For a failed turn the driver checks calls that started
+  in that turn for a 429, 5xx, transport failure, or an error event in a 200
+  stream, and raises `ProviderFailure` if it finds one. The stopped log at
+  export and a probe copy's gateway go through
   the same rule (`check_stopped_gateway`); at export the stopped main
   gateway's log is read once, by the retried reader, and the staged copy,
   the usage and this check all use that copy (round 5, 2.4). A login refused at the open is

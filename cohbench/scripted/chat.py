@@ -32,8 +32,20 @@ def _text(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
-    return ""
+        if any(not isinstance(p, dict) or p.get("type") != "text" or not isinstance(p.get("text"), str) for p in content):
+            raise FrontError("a content part is not text")
+        return "".join(p["text"] for p in content)
+    if content is None:
+        return ""
+    raise FrontError("message content is not text")
+
+
+def _list(value: Any, field: str) -> list:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise FrontError(f"{field} is not a list")
+    return value
 
 
 def _args(raw: Any) -> dict:
@@ -59,7 +71,9 @@ def to_messages(raw: dict, ids: dict[str, str] | None = None) -> dict:
     messages: list[dict] = []
 
     def add(role: str, block: dict) -> None:
-        if messages and messages[-1]["role"] == role:
+        if messages and messages[-1]["role"] == role and (
+            role == "assistant" or messages[-1]["content"][-1]["type"] == "tool_result"
+        ):
             messages[-1]["content"].append(block)
         else:
             messages.append({"role": role, "content": [block]})
@@ -79,15 +93,14 @@ def to_messages(raw: dict, ids: dict[str, str] | None = None) -> dict:
                 raise FrontError("a system message after the conversation began")
         elif role == "user":
             text = _text(m.get("content"))
-            if text:
-                add("user", {"type": "text", "text": text})
+            messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
         elif role == "assistant":
             text = _text(m.get("content"))
             if text:
                 add("assistant", {"type": "text", "text": text})
-            for tc in m.get("tool_calls") or []:
-                fn = (tc or {}).get("function") or {}
-                if (tc or {}).get("type", "function") != "function" or not isinstance(fn.get("name"), str):
+            for tc in _list(m.get("tool_calls"), "tool_calls"):
+                fn = tc.get("function") if isinstance(tc, dict) else None
+                if not isinstance(fn, dict) or tc.get("type", "function") != "function" or not isinstance(fn.get("name"), str):
                     raise FrontError("a tool call this front did not make")
                 add("assistant", {"type": "tool_use", "id": tool_use_id(tc.get("id"), ids), "name": fn["name"], "input": _args(fn.get("arguments"))})
         elif role == "tool":
@@ -97,13 +110,18 @@ def to_messages(raw: dict, ids: dict[str, str] | None = None) -> dict:
     if not messages:
         raise FrontError("no conversation in messages")
     tools = []
-    for t in raw.get("tools") or []:
-        fn = (t or {}).get("function") or {}
-        if (t or {}).get("type") != "function" or not isinstance(fn.get("name"), str):
+    for t in _list(raw.get("tools"), "tools"):
+        fn = t.get("function") if isinstance(t, dict) else None
+        if not isinstance(fn, dict) or t.get("type") != "function" or not isinstance(fn.get("name"), str):
             raise FrontError("a tool that is not a function")
         tools.append({"name": fn["name"], "description": fn.get("description") or "", "input_schema": fn.get("parameters") or {"type": "object", "properties": {}}})
-    max_tokens = raw.get("max_completion_tokens") or raw.get("max_tokens") or 32000
-    return {"model": raw.get("model") or "", "max_tokens": int(max_tokens), "stream": bool(raw.get("stream", False)),
+    max_tokens = raw.get("max_completion_tokens", raw.get("max_tokens", 32000))
+    stream = raw.get("stream", False)
+    if type(max_tokens) is not int or max_tokens <= 0:
+        raise FrontError("the token limit is not a positive integer")
+    if not isinstance(stream, bool):
+        raise FrontError("stream is not a boolean")
+    return {"model": raw.get("model"), "max_tokens": max_tokens, "stream": stream,
             "system": "\n\n".join(system), "tools": tools, "messages": messages}
 
 

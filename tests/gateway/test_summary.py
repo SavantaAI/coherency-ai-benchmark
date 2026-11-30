@@ -108,7 +108,7 @@ def test_missing_counters_stay_null():
 def test_bad_nested_details_do_not_raise():
     log = [record(0, "POST", "/v1/chat/completions", "x", 1, {"prompt_tokens": 9, "completion_tokens": 1, "prompt_tokens_details": 7}, fmt="openai")]
     row = summarize(log)[0]
-    assert (row["input_tokens"], row["cached_input_tokens"], row["output_tokens"]) == (None, None, 1)
+    assert (row["input_tokens"], row["cached_input_tokens"], row["output_tokens"]) == (9, None, 1)
 
 
 def test_route_with_upstream_base_path_is_counted():

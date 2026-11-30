@@ -1696,26 +1696,24 @@ def _cred_episode(monkeypatch, copies):
 
 
 def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(monkeypatch):
-    """A2-B1: the driver reads the gateway's credential records at every
-    hand-back, over everything since its last look; an API key route reads
-    nothing (it behaves as on main)."""
+    """Every route reads new gateway records on any hand-back."""
     import inspect
     import time as _t
     from types import SimpleNamespace
 
-    from cohbench.driver.episode import DriverFailure, Episode
+    from cohbench.driver.episode import Episode, LoginRefused
 
     ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)}), _log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
     ep._check_credential(_t.monotonic() + 30)
-    with pytest.raises(DriverFailure, match="run `codex` once on the host"):
+    with pytest.raises(LoginRefused, match="run `codex` once on the host"):
         ep._check_credential(_t.monotonic() + 30)
     assert ep.failure is not None and seen[0][:2] == ("gw-main", "/var/log/gateway")
-    ep2 = Episode.__new__(Episode)
-    ep2.env, ep2.upstream = ep.env, SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
+    ep2, reads = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)})])
+    ep2.upstream = SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
     ep2._check_credential(_t.monotonic() + 30)
-    assert len(seen) == 2
+    assert len(seen) == 2 and len(reads) == 1
     src = inspect.getsource(Episode.wait)
-    assert "if handed_back:\n            # Whatever the runs' status" in src and 'self._check_credential(fin, failed=res.state == "failed")' in src
+    assert 'self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end)' in src
 
 
 @pytest.mark.parametrize("bad", ["missing file", "malformed line", "not utf-8", "copy failed", "copy timed out"])

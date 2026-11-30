@@ -153,3 +153,15 @@ def test_a_request_the_front_cannot_read_gets_a_neutral_error(server):
     assert status == 400 and err == {**err, "type": "invalid_request_error", "message": "The request is not valid."} and "front" not in data.decode().lower()
     log = [json.loads(x) for x in (server.app.log.dir / "requests.jsonl").read_text().splitlines()]
     assert log[-1]["front_error"]
+
+
+def test_chat_keeps_consecutive_user_messages_separate():
+    raw = {"model": "m", "messages": [{"role": "user", "content": "first"}, {"role": "user", "content": "second"}]}
+    assert [m["content"][0]["text"] for m in chat.to_messages(raw)["messages"]] == ["first", "second"]
+
+
+@pytest.mark.parametrize("fields", [{"max_tokens": "bad"}, {"tools": [23]}, {"stream": "false"}])
+def test_chat_validation_returns_neutral_400(server, fields):
+    raw = {"model": "m", "messages": [{"role": "user", "content": "hi"}], **fields}
+    status, _, body = server.raw("POST", PATH, json.dumps(raw).encode(), {"authorization": "Bearer x"})
+    assert status == 400 and json.loads(body)["error"]["message"] == "The request is not valid."

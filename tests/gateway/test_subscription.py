@@ -866,13 +866,6 @@ def test_a_bearer_token_route_has_every_subscription_protection(tmp_path, upstre
         for s in started:
             s.shutdown()
             s.server_close()
-    from types import SimpleNamespace
-
-    from cohbench.driver.episode import Episode
-
-    ep = Episode.__new__(Episode)
-    ep.upstream = SimpleNamespace(provider=ANTHROPIC_OAUTH)
-    assert ep._subscription()
 
 
 def test_round5_2_3_a_call_ended_at_the_stop_keeps_what_its_stream_had_yielded(chatgpt_factory, upstream):

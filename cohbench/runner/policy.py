@@ -336,10 +336,15 @@ def register_policy_kind(kind: str, maker: Callable[[str | Path], PolicyFactory]
     POLICY_KINDS[kind] = maker
 
 
-def policy_factory(kind: str, path: str | Path) -> PolicyFactory:
+def policy_factory(kind: str, path: str | Path, *, tested_model: str | None = None) -> PolicyFactory:
     if kind not in POLICY_KINDS:
         raise ValueError(f"policy kind {kind!r}: one of {sorted(POLICY_KINDS)}")
-    return POLICY_KINDS[kind](path)
+    factory = POLICY_KINDS[kind](path)
+    if tested_model is not None:
+        for classifier_model in getattr(factory, "classifier_models", ()):
+            if tested_model.rsplit("/", 1)[-1] == classifier_model.rsplit("/", 1)[-1]:
+                raise ValueError(f"tested model {tested_model!r} matches classifier model {classifier_model!r}")
+    return factory
 
 
 register_policy_kind("scripted", lambda path: ScriptedPolicy.file_factory(path))

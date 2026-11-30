@@ -169,7 +169,7 @@ def run_episode(task: Task, cfg: RunConfig, factory: Factory, policy: tuple[str,
         raise ValueError("mode: default or coached")
     kind, ppath = policy[0], Path(policy[1])
     admit_host_files(task, cfg, (kind, ppath))
-    policy_factory = make_policy_factory(kind, ppath)
+    policy_factory = make_policy_factory(kind, ppath, tested_model=cfg.model)
     d = EpisodeDir(out, cfg.episode_id)
     s = _State()
     log = EventLog(d.path("runner/events.jsonl"), utcnow)

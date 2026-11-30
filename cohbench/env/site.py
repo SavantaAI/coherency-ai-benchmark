@@ -81,7 +81,6 @@ class Provider:
     # as JSON text: Pi reaches an API it does not know built in through it.
     # The harness container gets it with a placeholder key.
     pi_provider: str | None = None
-    check_gateway_at_handback: bool = False
 
     def placeholder(self, seed: bytes | None = None) -> str:
         """A key of the provider's shape; the same one for the same `seed`
@@ -123,10 +122,10 @@ EXPLABS_MODELS = {
     "glm-5.3-flash-uncensored": {"contextWindow": 1048576, "maxTokens": 131072},
     "deepseek-v4.1-flash-uncensored": {"contextWindow": 1048576, "maxTokens": 393216},
 }
+EXPLABS_REASONING_OFF_UNHONOURED = frozenset({"glm-5.3-flash-uncensored"})
 _THINKING_MAP = {"off": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
 EXPLABS = Provider(
     "explabs", "api.experientiallabs.ai", "https://api.experientiallabs.ai", None, key_prefix="", key_length=44, key_suffix="",
-    check_gateway_at_handback=True,
     pi_provider=json.dumps({
         "baseUrl": "https://api.experientiallabs.ai/v1", "api": "openai-completions",
         "models": [{"id": m, "name": m, "reasoning": True, "thinkingLevelMap": _THINKING_MAP, "input": ["text"], **spec}
@@ -160,6 +159,7 @@ class Upstream:
     # request (`admin import`), and the script that answers what comes next.
     seed_state: dict | None = None
     next_script: dict | str | None = None
+    model: str | None = None
 
     @staticmethod
     def real(key_file: str | Path, provider: Provider = ANTHROPIC) -> "Upstream":
@@ -185,6 +185,9 @@ class Upstream:
             # Pi's provider configuration, as a user who set the endpoint up
             # has it, with the episode's placeholder key.
             entry = {**json.loads(p.pi_provider), "apiKey": p.placeholder(login.seed)}
+            entry["models"] = [m for m in entry["models"] if m["id"] == self.model]
+            if not entry["models"]:
+                raise ValueError(f"{p.name} has no configured model {self.model!r}")
             body = {"providers": {p.name: entry}}
             return {PI_MODELS_PATH: (json.dumps(body, indent=2) + "\n").encode()}
         if p.credential != "chatgpt_auth" or p.auth_path is None:
@@ -346,12 +349,16 @@ def _host_dir(path: Path) -> Path:
     return path.resolve()
 
 
-def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: bool) -> dict:
+def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: bool, model: str | None = None) -> dict:
     cfg = json.loads((REPO_ROOT / "gateway" / "config.json").read_text())
     cfg["routes"] = [r for r in cfg["routes"] if r["name"] == provider.name]
     if len(cfg["routes"]) != 1:
         raise ValueError(f"gateway/config.json has no route {provider.name!r}")
     cfg["routes"][0]["upstream"] = upstream_url
+    if provider.pi_provider is not None:
+        if model not in EXPLABS_MODELS:
+            raise ValueError(f"{provider.name} has no configured model {model!r}")
+        cfg["routes"][0]["required_model"] = model
     cred = cfg["routes"][0]["credential"]
     # The credential arrives on the gateway's stdin (start_site): no file.
     cred["auth_file" if cred.get("kind") == "chatgpt_auth" else "key_file"] = "-"
@@ -393,7 +400,8 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
     gdir = out_dir / "gateway"
     log_dir = _host_dir(gdir / "log")
     cfg_path = gdir / "config.json"
-    cfg_path.write_text(json.dumps(_gateway_config(upstream.provider, upstream_url, http_upstream=upstream.kind == "scripted"), indent=1))
+    cfg_path.write_text(json.dumps(_gateway_config(upstream.provider, upstream_url, http_upstream=upstream.kind == "scripted",
+                                                  model=upstream.model), indent=1))
     os.chmod(cfg_path, 0o644)
     if upstream.kind == "real":
         assert upstream.key is not None

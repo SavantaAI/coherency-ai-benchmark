@@ -117,7 +117,7 @@ def run_live(suite, reference, output, harness="pi", provider=None):
                                                             "control": g.control, "horizon": g.horizon},
                                   mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
                                   # Round 7, 4a, ruling c: what the run recorded (its versions and settings), as the command line's.
-                                  configuration=recorded_configuration(launch_configuration(harness, config.model, execution="docker"), outcome.path)[0],
+                                  configuration=recorded_configuration(launch_configuration(harness, config.model, provider=config.provider, execution="docker"), outcome.path)[0],
                                   poll_s=config.poll_s, detail=outcome.detail)
             Path(outcome.path).mkdir(parents=True, exist_ok=True)
             (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")

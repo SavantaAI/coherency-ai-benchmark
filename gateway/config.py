@@ -113,6 +113,7 @@ class Route:
     # M4): a provider-run search or fetch is network access by another
     # door. Empty for every shipped route.
     server_tools: frozenset[str] = frozenset()
+    required_model: str | None = None
 
     @property
     def enabled(self) -> bool:
@@ -520,6 +521,9 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
     raw_tools = raw.get("server_tools", [])
     if not isinstance(raw_tools, list) or not all(isinstance(t, str) and t for t in raw_tools):
         raise ConfigError(f"route {index}: server_tools must be a list of tool type names")
+    required_model = raw.get("required_model")
+    if required_model is not None and (not isinstance(required_model, str) or not required_model.strip() or usage == "none"):
+        raise ConfigError(f"route {index}: required_model needs a model name and an inference usage format")
     name = raw.get("name") or prefix.strip("/")
     if not isinstance(name, str) or not re.match(r"^[a-z0-9_]+$", name):
         raise ConfigError(f"route {index}: name must be lower-case letters, digits or _")
@@ -539,6 +543,7 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         projections=projections,
         query_keys=query_keys,
         server_tools=frozenset(raw_tools),
+        required_model=required_model,
     )
 
 

@@ -304,6 +304,9 @@ class App:
                 record.update(status=e.status, error={"type": e.etype, "message": e.message, "code": e.code})
                 if getattr(e, "identity", None):
                     record["identity"] = e.identity
+                if path == chat.PATH and e.status == 400 and e.message != NEUTRAL_INVALID:
+                    record["front_error"] = e.message
+                    e = ApiError(400, "invalid_request_error", NEUTRAL_INVALID)
                 flush()
                 h._json(e.status, e.body(rid), [("request-id", rid), ("x-should-retry", "false")])
                 return

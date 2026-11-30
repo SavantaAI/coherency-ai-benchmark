@@ -647,8 +647,7 @@ into the recorded command, so none is used.
 OpenAI-compatible provider (`openai-completions`; the gateway's `explabs`
 route points there on a scripted site). `chat.py` turns each into the
 Messages request the engine already answers and the reply into the
-chat-completions stream Pi reads, so a script written for Pi on the
-Messages API runs here as it is. Written against Pi's own converter (pi-ai
+chat-completions stream Pi reads. Written against Pi's own converter (pi-ai
 `api/openai-completions.js`).
 
 | Pi sends | The engine sees |
@@ -666,12 +665,16 @@ Messages API runs here as it is. Written against Pi's own converter (pi-ai
 | usage | a last chunk with no choices holding `prompt_tokens` (input, cache reads and cache writes together), `completion_tokens`, `total_tokens` and `prompt_tokens_details.cached_tokens`, which the gateway meters as `openai_chat`; then `[DONE]` |
 | a request with `"stream": false` | one `chat.completion` object |
 
-A request the front did not make (an unknown role, a tool result with no
-call, a call id the episode never sent) is refused with a neutral
-invalid-request error; the reason goes to the server's own log
+A request that fails validation receives a neutral HTTP 400. The reason
+goes to the server's own log
 (`front_error`). Pi on this route sends `stream_options.include_usage` and
 `reasoning_effort` (`none` for `thinking: off`), which the front does not
 need. The scripted image carries `chat.py` with the other modules.
+
+Messages carries `is_error` on each tool result. Pi's Chat Completions
+request carries the result text and call ID without that flag. The chat
+front passes the text to the engine and defaults the flag to false.
+Chat-front tests use results that do not require error detection.
 
 ## What Pi sends and needs
 

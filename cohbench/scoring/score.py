@@ -88,7 +88,7 @@ def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[
     with an absent `harness_settings` or `settings` and an empty one the same (5b, B4; round 7, 5c), without
     `correction_delivery`, which never makes two configurations (R4-05), or the capability value the
     entry may carry (5b, M6), and with the polling interval."""
-    out = {k: v for k, v in entry.items() if k not in ("correction_delivery", "capability", "poll_s")}
+    out = {k: v for k, v in entry.items() if k not in ("correction_delivery", "capability", "poll_s", "reasoning_setting_honoured")}
     for k in ("harness_settings", "settings"):  # round 7, 5c: an absent object and an empty one are the same
         if out.get(k) == {}:
             del out[k]

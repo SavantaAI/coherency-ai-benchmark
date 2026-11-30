@@ -22,10 +22,12 @@ from __future__ import annotations
 import json
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from cohbench.env.docker import DockerError, KeyLeak, copy_bytes, extract, key_hits
+from gateway.summary import _kind
 
 GATEWAY_LOG = "/var/log/gateway"
 # Attempts at one read, and the time each may take, before the read is a failure.
@@ -92,24 +94,40 @@ def refusal_message(refused_calls: list[dict[str, Any]]) -> str:
     return f"the benchmark's gateway refused or cut {len(refused_calls)} call(s) ({', '.join(kinds)}): the machinery's failure, not the agent's"
 
 
-def provider_fault(records: Iterable[dict[str, Any]]) -> str | None:
-    """Why the last model call failed on the provider's side, or None: an
-    upstream 5xx, or a transport failure the gateway recorded on it
-    (`PROVIDER_FAULTS`, or an `upstream_error` after the head)."""
-    from gateway.summary import _kind
+def _upstream_status(record: dict[str, Any]) -> int | None:
+    status = record.get("upstream_status")
+    if status is None and not record.get("gateway_error") and record.get("upstream_sent") is not False:
+        status = record.get("status")
+    return status if type(status) is int else None
 
-    calls = sorted((r for r in records if isinstance(r, dict) and r.get("method") and _kind(r)),
-                   key=lambda r: (str(r.get("time") or ""), str(r.get("id") or "")))
-    if not calls:
+
+def account_status(record: dict[str, Any]) -> int | None:
+    status = _upstream_status(record)
+    return status if _kind(record) and status in (401, 402, 403) else None
+
+
+def provider_fault(records: Iterable[dict[str, Any]], *, started: datetime | None, ended: datetime | None = None) -> str | None:
+    """Return the first provider fault on a model call started in this turn."""
+    if started is None:
         return None
-    last = calls[-1]
-    status = last.get("upstream_status") if isinstance(last.get("upstream_status"), int) else last.get("status")
-    if isinstance(status, int) and not isinstance(status, bool) and 500 <= status < 600 and last.get("gateway_error") not in GATEWAY_REFUSALS:
-        return f"upstream {status}"
-    if last.get("gateway_error") in PROVIDER_FAULTS:
-        return str(last["gateway_error"])
-    if last.get("upstream_error") and not last.get("gateway_error"):
-        return f"transport: {str(last['upstream_error'])[:80]}"
+    from .usage import instant
+
+    for record in records:
+        if not _kind(record) or not record.get("time"):
+            continue
+        at = instant(record["time"])
+        if at < started or (ended is not None and at > ended):
+            continue
+        error = record.get("gateway_error")
+        status = _upstream_status(record)
+        if status is not None and (status == 429 or 500 <= status < 600):
+            return f"upstream {status}"
+        if error in PROVIDER_FAULTS:
+            return str(error)
+        if record.get("upstream_error") and not error:
+            return f"transport: {str(record['upstream_error'])[:80]}"
+        if status == 200 and record.get("response_error"):
+            return "upstream error event"
     return None
 
 

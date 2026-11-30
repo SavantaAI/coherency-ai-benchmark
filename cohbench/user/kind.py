@@ -38,6 +38,7 @@ def make_factory(path: str | Path) -> Any:
             client = _clients[cfg.digest]
         return Classifier(cfg, client)
 
+    make.classifier_models = (cfg.endpoint["model"], cfg.endpoint["expect"]["model"])
     return make
 
 

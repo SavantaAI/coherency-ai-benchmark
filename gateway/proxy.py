@@ -1220,12 +1220,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
             model, req_stream = None, None
         else:
             model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
-        if body and inference_kind(route.usage_format, self.command, rest) is not None:
+        kind = inference_kind(route.usage_format, self.command, rest)
+        if kind is not None and (body or route.required_model is not None):
             # A tool the provider runs itself is network access by another
             # door: refused unless the route allows it (round neon, M4).
             from .usage import declared_server_tools
 
-            parsed = _whole_json(body, self.headers.get_all("Content-Encoding"))
+            parsed = _whole_json(body, self.headers.get_all("Content-Encoding"), unique_model=route.required_model is not None)
             if parsed is _UNREADABLE:
                 # Round 5, 2.2: a model call whose body the gateway cannot decode (a coding it cannot
                 # undo) cannot be checked
@@ -1233,16 +1234,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._refuse(400, "request_not_inspectable", {"request_bytes": len(body), "server_tools_unchecked": True})
                 return
-            else:
-                from .usage import declared_reasoning
-
-                # Round 5, 1.3: the reasoning setting the call asked for, so the export can say what ran.
-                narrowing["reasoning"] = declared_reasoning(parsed)
-                refused = [t for t in declared_server_tools(parsed) if t not in route.server_tools]
-                if refused:
-                    self.close_connection = True
-                    self._refuse(403, "server_tool_refused", {"request_bytes": len(body), "server_tools": refused})
+            if route.required_model is not None:
+                model = parsed.get("model") if isinstance(parsed, dict) else None
+                if model != route.required_model:
+                    self._refuse(403, "model_not_allowed", {"request_bytes": len(body), "model": model if isinstance(model, str) else None})
                     return
+            from .usage import declared_reasoning
+
+            narrowing["reasoning"] = declared_reasoning(parsed, kind)
+            refused = [t for t in declared_server_tools(parsed) if t not in route.server_tools]
+            if refused:
+                self.close_connection = True
+                self._refuse(403, "server_tool_refused", {"request_bytes": len(body), "server_tools": refused})
+                return
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1769,21 +1773,29 @@ class Relay:
         if self.parser is None:
             record.setdefault("usage_status", "unavailable")
             return
-        # A client that closed once the provider's terminal event reached it
-        # (Codex does, without reading the end of the HTTP stream) had the
-        # whole response. Subscription routes only: on an API key route the
-        # outcome is decided as before Codex came (round 3, M6).
-        closed_after_terminal = (self.route.credential_kind != "api_key" and not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
+        # The parser sees an event only after the relay writes it to the client.
+        closed_after_terminal = (not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
                                  and not record.get("upstream_error") and not record.get("gateway_error"))
         if closed_after_terminal:
             record["client_closed_after_terminal"] = True
         status, error, tokens = self.parser.status(transport_complete or closed_after_terminal)
         record["response_model"] = self.parser.response_model
+        if self.parser.response_provider is not None:
+            record["response_provider"] = self.parser.response_provider
+        if self.parser.system_fingerprint is not None:
+            record["system_fingerprint"] = self.parser.system_fingerprint
         record["usage"] = self.parser.usage
         record["usage_status"] = status
         if self.parser.kind is not None:
             record["inference"] = self.parser.kind
             record["tokens"] = tokens
+            if self.parser.kind == "openai_chat" and tokens["input_tokens"] is not None and tokens["cached_input_tokens"] is None:
+                record["cache_split_unknown"] = True
+            reasoning_tokens = self.parser.reasoning_tokens()
+            if reasoning_tokens is not None:
+                record["reasoning_tokens"] = reasoning_tokens
+            if self.parser.response_error:
+                record["response_error"] = True
         if self.parser.server_tool_use:
             record["server_tool_use"] = True
         if error:
@@ -1985,7 +1997,16 @@ def _scan_prefix(body: bytes, encodings: list[str] | None) -> bytes:
 _UNREADABLE = object()
 
 
-def _whole_json(body: bytes, encodings: list[str] | None) -> object:
+def _unique_model(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = {}
+    for key, value in pairs:
+        if key == "model" and key in obj:
+            raise ValueError("duplicate model field")
+        obj[key] = value
+    return obj
+
+
+def _whole_json(body: bytes, encodings: list[str] | None, *, unique_model: bool = False) -> object:
     """The whole request body as parsed JSON (decoded when it came in one
     coding the gateway can undo), None when it is not JSON, `_UNREADABLE`
     when its coding cannot be undone here (zstd before Python 3.14)."""
@@ -2002,7 +2023,7 @@ def _whole_json(body: bytes, encodings: list[str] | None) -> object:
         except DecodeError:
             return _UNREADABLE
     try:
-        return json.loads(data)
+        return json.loads(data, object_pairs_hook=_unique_model if unique_model else None)
     except (ValueError, UnicodeDecodeError):
         return None
 

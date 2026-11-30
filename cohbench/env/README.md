@@ -165,7 +165,8 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   (`docker.tree_tar`). The file and directories belong to the harness user
   and carry the image's modification time. A run names its model API account
   with `RunConfig.provider` (the runner's `--provider`), else the harness's
-  default (`anthropic` for Pi).
+  default (`anthropic` for Pi). Each `models.json` contains the tested model
+  alone and goes through the telling-text check.
 
   The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
   `env/placeholder.py`) is an `auth.json` with the form of an ordinary

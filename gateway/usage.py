@@ -47,13 +47,18 @@ ANTHROPIC_SERVER_TOOL_PREFIXES = ("web_search_", "web_fetch_", "code_execution_"
 SERVER_TOOL_FIELDS = ("mcp_servers", "web_search_options")
 
 
-def declared_reasoning(body: object) -> str | None:
+def declared_reasoning(body: object, kind: str | None = None) -> str | None:
     """The reasoning setting a model call asks for.
 
     Read Responses' `reasoning.effort`, Chat Completions' `reasoning_effort`,
     or Messages' `thinking.type`. Use `off` for disabled reasoning.
     """
     if not isinstance(body, dict):
+        return None
+    if kind == "openai_chat":
+        effort = body.get("reasoning_effort")
+        if isinstance(effort, str):
+            return "off" if effort == "none" else effort
         return None
     reasoning = body.get("reasoning")
     if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
@@ -64,7 +69,7 @@ def declared_reasoning(body: object) -> str | None:
     thinking = body.get("thinking")
     if isinstance(thinking, dict) and isinstance(thinking.get("type"), str):
         return "off" if thinking["type"] == "disabled" else thinking["type"]
-    if "messages" in body and "thinking" not in body:
+    if kind in (None, "anthropic_messages") and "messages" in body and "thinking" not in body:
         return "off"
     return None
 
@@ -264,8 +269,12 @@ def normalise(kind: str | None, usage) -> tuple[dict, list[str]]:
         total, out, detail_key, cached_key = "input_tokens", "output_tokens", "input_tokens_details", "cached_tokens"
     total_in = need(total, _count(usage.get(total)))
     details = _details(usage, detail_key)
-    cached = need(f"{detail_key}.{cached_key}", _count(details.get(cached_key)) if details else None)
+    cached = _count(details.get(cached_key)) if details else None
     tokens["output_tokens"] = need(out, _count(usage.get(out)))
+    if kind == "openai_chat" and total_in is not None and (cached is None or cached > total_in):
+        tokens["input_tokens"] = total_in
+        return tokens, missing
+    need(f"{detail_key}.{cached_key}", cached)
     if total_in is not None and cached is not None and cached <= total_in:
         tokens["input_tokens"] = total_in - cached
         tokens["cached_input_tokens"] = cached
@@ -290,6 +299,9 @@ class UsageParser:
         self.expected = kind is not None
         self.usage: dict | None = None
         self.response_model: str | None = None
+        self.response_provider: str | None = None
+        self.system_fingerprint: str | None = None
+        self.response_error = False
         self.terminal = False
         self.server_tool_use = False
         self.problems: list[str] = []
@@ -326,6 +338,9 @@ class UsageParser:
         # Only a byte order mark at the start of the stream is ignored.
         first = not getattr(self, "_seen_event", False)
         self._seen_event = True
+        event = data.removeprefix(b"\xef\xbb\xbf") if first else data
+        if any(line.startswith(b"event:") and line[6:].strip() == b"error" for line in event.splitlines()):
+            self.response_error = True
         payload = sse_data(data, strip_bom=first)
         if payload is None:
             return
@@ -363,10 +378,26 @@ class UsageParser:
     def _object(self, obj, whole_body: bool = False) -> None:
         if not isinstance(obj, dict):
             return
+        if obj.get("type") in ("error", "response.failed") or obj.get("error"):
+            self.response_error = True
+        self._response_backend(obj)
         if self.format == "anthropic":
             self._anthropic(obj, whole_body)
         elif self.format == "openai":
             self._openai(obj, whole_body)
+
+    def _response_backend(self, obj: dict) -> None:
+        if isinstance(obj.get("provider"), str):
+            self.response_provider = obj["provider"]
+        if isinstance(obj.get("system_fingerprint"), str):
+            self.system_fingerprint = obj["system_fingerprint"]
+
+    def reasoning_tokens(self) -> int | None:
+        if self.kind not in ("openai_chat", "openai_responses") or self.usage is None:
+            return None
+        field = "completion_tokens_details" if self.kind == "openai_chat" else "output_tokens_details"
+        details = _details(self.usage, field)
+        return _count(details.get("reasoning_tokens")) if details else None
 
     def _take(self, usage) -> None:
         if not isinstance(usage, dict):
@@ -417,6 +448,7 @@ class UsageParser:
                 self.server_tool_use = True
             response = obj.get("response")
             if isinstance(response, dict):
+                self._response_backend(response)
                 if isinstance(response.get("model"), str):
                     self.response_model = response["model"]
                 self._openai_items(response.get("output"))

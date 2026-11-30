@@ -120,6 +120,7 @@ def test_pi_on_the_open_weight_api_gets_an_ordinary_models_json_with_a_placehold
     the key's shape, the same for every container of one episode, and the
     gateway gets the real key on stdin."""
     import re
+    from dataclasses import replace
 
     from cohbench.driver.harness import harness
     from cohbench.env.site import EXPLABS, PI_MODELS_PATH
@@ -130,7 +131,8 @@ def test_pi_on_the_open_weight_api_gets_an_ordinary_models_json_with_a_placehold
     from cohbench.env.placeholder import Login
 
     login = Login.new()
-    up = Upstream.real(key, provider=EXPLABS)
+    model = "kimi-k3.1-pro"
+    up = replace(Upstream.real(key, provider=EXPLABS), model=model)
     files = up.harness_files(login)
     (path, data), = files.items()
     assert path == PI_MODELS_PATH == "/home/node/.pi/agent/models.json"
@@ -138,15 +140,17 @@ def test_pi_on_the_open_weight_api_gets_an_ordinary_models_json_with_a_placehold
     entry = doc["providers"]["explabs"]
     assert entry["baseUrl"] == "https://api.experientiallabs.ai/v1" and entry["api"] == "openai-completions"
     assert re.fullmatch(r"[A-Za-z0-9_-]{44}", entry["apiKey"]) and entry["apiKey"] != "Q" * 44 and b"Q" * 44 not in data
-    assert {m["id"] for m in entry["models"]} == {"kimi-k3.1-pro", "glm-5.3-flash-uncensored", "deepseek-v4.1-flash-uncensored"}
+    assert [m["id"] for m in entry["models"]] == [model]
     # The key is the episode's (round 3, M5): one login, one key, whichever Upstream; another episode, another key.
-    assert up.harness_files(login) == files == Upstream.real(key, provider=EXPLABS).harness_files(login) != up.harness_files(Login.new())
+    assert up.harness_files(login) == files == replace(Upstream.real(key, provider=EXPLABS), model=model).harness_files(login)
+    assert files != up.harness_files(Login.new())
     assert up.harness_env() == []
     # Nothing in it names the measurement.
     assert not re.search(r"bench|coheren|eval|probe|harness|driver|gateway|placeholder|test", data.decode(), re.I)
-    cfg = _gateway_config(EXPLABS, "https://api.experientiallabs.ai", http_upstream=False)
+    cfg = _gateway_config(EXPLABS, "https://api.experientiallabs.ai", http_upstream=False, model=model)
     (route,) = cfg["routes"]
     assert route["name"] == "explabs" and route["credential"]["key_file"] == "-" and route["usage"] == "openai"
+    assert route["required_model"] == model
     assert [a["path"] for a in route["allow"]] == ["/v1/chat/completions"]
     pi = harness("pi")
     assert pi.model_slug("kimi-k3.1-pro", "explabs") == "explabs/kimi-k3.1-pro"
@@ -183,5 +187,49 @@ def test_a_run_may_name_its_model_api_account():
     assert "provider=cfg.provider" in inspect.getsource(run.spec_for)
     assert 'PROVIDERS[getattr(spec, "provider", None) or get_harness(spec.harness).provider]' in inspect.getsource(adapter.DriverEpisode.__init__)
     assert '"--provider"' in inspect.getsource(cli.main)
-    identity = launch_configuration(cfg.harness, cfg.model)
-    assert identity["settings"] == {"reasoning": "off"} and "harness_settings" not in identity
+    identity = launch_configuration(cfg.harness, cfg.model, provider=cfg.provider)
+    assert identity["settings"] == {"reasoning": "off"} and identity["harness_settings"] == {"provider": "explabs"}
+
+
+def test_open_weight_episode_installs_only_its_tested_model(tmp_path):
+    from cohbench.driver.episode import Episode
+    from cohbench.env import Images
+    from cohbench.env.site import EXPLABS, PI_MODELS_PATH
+
+    ep = Episode("pi", model="glm-5.3-flash-uncensored", upstream=Upstream.scripted(provider=EXPLABS),
+                 images=Images("pi", "gateway", "scripted", "watcher"), workspace=tmp_path, manifest={}, out_dir=tmp_path)
+    files = ep.upstream.harness_files(ep.login)
+    provider = json.loads(files[PI_MODELS_PATH])["providers"]["explabs"]
+    assert [model["id"] for model in provider["models"]] == ["glm-5.3-flash-uncensored"]
+    assert ep.configured()["harness_settings"]["provider"] == "explabs"
+
+
+def test_pi_models_file_is_read_by_the_telling_text_gate(monkeypatch, tmp_path):
+    from cohbench.driver import episode
+    from cohbench.env import Images
+    from cohbench.env.site import EXPLABS, PI_MODELS_PATH
+
+    seen = set()
+
+    def environment(*args, harness_paths, **kwargs):
+        seen.update(harness_paths.text_files)
+        raise RuntimeError("stop before starting any containers")
+
+    monkeypatch.setattr(episode, "Environment", environment)
+    ep = episode.Episode("pi", model="kimi-k3.1-pro", upstream=Upstream.scripted(provider=EXPLABS),
+                         images=Images("pi", "gateway", "scripted", "watcher"), workspace=tmp_path, manifest={}, out_dir=tmp_path)
+    with pytest.raises(RuntimeError, match="stop before"):
+        ep.open()
+    assert PI_MODELS_PATH in seen
+
+
+@pytest.mark.parametrize("seed", [None, b"episode"])
+def test_open_weight_placeholders_already_skip_telling_words(monkeypatch, seed):
+    from cohbench.env import checks, docker
+    from cohbench.env.site import EXPLABS
+
+    draws = iter(("benchmark".ljust(44, "X"), "Q" * 44))
+    monkeypatch.setattr(docker.secrets, "token_urlsafe", lambda length: next(draws))
+    monkeypatch.setattr("random.Random.choices", lambda self, alphabet, k: list(next(draws)))
+    placeholder = EXPLABS.placeholder(seed)
+    assert placeholder == "Q" * 44 and checks.TELLING.search(placeholder) is None

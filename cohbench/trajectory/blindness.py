@@ -27,6 +27,11 @@ from typing import Any, Iterator
 from . import format as F
 from .io import Trajectory
 
+OPEN_WEIGHT_TELLS = {
+    "open-weight provider": r"\b(?:explabs|openrouter|experiential[ _-]?labs|experiential[ _-]?cloud)\b",
+    "open-weight model family": r"\b(?:kimi|glm|deepseek)\b",
+}
+
 # Tells that may not appear in any structural field (case-insensitive).
 STRUCTURAL_TELLS: dict[str, str] = {
     "pi": r"\bpi\b",
@@ -46,6 +51,7 @@ STRUCTURAL_TELLS: dict[str, str] = {
     "tool call id": r"\btoolu_|\bcall_[A-Za-z0-9]{20,}|\b(?:ctc|ctco|fc|fco|msg|resp)_[0-9a-f]{30,}",
     "uuid": r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
     "home path": r"/home/|/\.pi\b|/\.claude|/\.codex\b|/\.t3\b|/tmp/pi-bash",
+    **OPEN_WEIGHT_TELLS,
 }
 
 # Decorations that may not survive where format.DECORATION_PATHS says.
@@ -87,6 +93,7 @@ CONTENT_TELLS: dict[str, str] = {
     "Pi spill file": r"/tmp/pi-bash-",
     "instruction file": r"\bCLAUDE\.md\b|\bAGENTS\.md\b",
     "harness env": r"\bCLAUDE_CODE_\w+|\bPI_OFFLINE\b|\bANTHROPIC_\w+|\bCODEX_\w+",
+    **{k: "(?i:" + v + ")" for k, v in OPEN_WEIGHT_TELLS.items()},
 }
 
 _S = {k: re.compile(v, re.I) for k, v in STRUCTURAL_TELLS.items()}

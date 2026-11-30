@@ -136,7 +136,7 @@ def check_demo_episode(d: Path) -> None:
     assert run["t3_version"].startswith("t3 v0.1.12")
     if HARNESS == "pi":
         assert run["settings"] == {"reasoning": "off"}
-        assert run["harness_settings"] == {}
+        assert run["harness_settings"] == {"provider": PROVIDER or "anthropic"}
     if PROVIDER == "explabs":
         raw = json.loads((export / "manifest.json").read_text())
         assert raw["provider"] == "explabs" and raw["settings"] == {"reasoning": "off"}

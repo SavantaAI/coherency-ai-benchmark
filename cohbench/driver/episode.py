@@ -40,7 +40,7 @@ import signal
 import time
 from cohbench.delivery import delivery_instant
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -49,6 +49,7 @@ from cohbench.env.docker import Container, DockerError, KeyLeak, deadline as doc
 from cohbench.env.environment import WORKSPACE, HandoffFailed, MainNotResumed, ProbeUnavailable
 from cohbench.env.images import Images
 from cohbench.env.placeholder import Login
+from cohbench.env.site import EXPLABS_MODELS, PI_MODELS_PATH
 from cohbench.trajectory.requests import asked_text
 
 from . import turns
@@ -121,9 +122,7 @@ class GatewayRefusal(DriverFailure):
 
 
 class ProviderFailure(DriverFailure):
-    """A turn failed while its last model call ended in an upstream 5xx or a
-    transport failure on the way: the provider's failure, not the agent's.
-    Rerun with end reason `provider_failure` (round 5, 1.2)."""
+    """A provider failure on a model call started in a failed turn."""
 
     end_reason = "provider_failure"
 
@@ -131,7 +130,7 @@ class ProviderFailure(DriverFailure):
 def classified(message: str, reason: str | None) -> DriverFailure:
     """The driver failure for a gateway problem found in its records, by its end reason."""
     return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure,
-            "approval_unanswered": ApprovalUnanswered}.get(reason or "", DriverFailure)(message)
+            "approval_unanswered": ApprovalUnanswered, "login_refused": LoginRefused}.get(reason or "", DriverFailure)(message)
 
 
 class MainRunEnded(EpisodeError):
@@ -600,6 +599,10 @@ class Episode:
         self.h: Harness = get_harness(harness)
         self.model = model
         self.options = {**self.h.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
+        if upstream.provider.pi_provider is not None:
+            if model not in EXPLABS_MODELS:
+                raise ValueError(f"{upstream.provider.name} has no configured model {model!r}")
+            upstream = replace(upstream, model=model)
         self.upstream = upstream
         self.provider = upstream.provider.name
         self.h.model_slug(model, self.provider)  # fails early for an unknown provider
@@ -770,6 +773,8 @@ class Episode:
         text_files = tuple(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else ()
         text_files += tuple(self.h.child_model_files(self.model, self.options))  # round 5, 1.3
         text_files += self.h.image_files
+        if self.upstream.provider.pi_provider is not None:
+            text_files += (PI_MODELS_PATH,)
         if self.diagnostic_question_tool:
             text_files += (f"/home/node/.pi/agent/extensions/{PI_DIALOG_EXTENSION_NAME}",)
         self.env = Environment(
@@ -1824,15 +1829,19 @@ class Episode:
             else:
                 res.refusal = self._refusal(tree, proj, latest, fin)
                 res.state = "refused" if res.refusal["refused"] else "failed"
-                if res.refusal.get("refused") and res.refusal.get("credential") and self.upstream.provider.credential != "api_key":
-                    # Never refreshed by the benchmark (gateway/credentials.py).
-                    from gateway.credentials import RENEW_HINT
-
-                    raise self._fail(f"the model API rejected the subscription login, or it has expired; {RENEW_HINT}")
         if handed_back:
-            # Whatever the runs' status, a credential record since the last look is fatal (A2-B1), and what
-            # is not the agent's doing ends the episode with its own reason (round 5, 1.2).
-            self._check_credential(fin, failed=res.state == "failed")
+            # The main runs since the last hand-back define the turn, including calls from children.
+            starts = [instant(r["startedAt"]) for r in cycle if r.get("startedAt")]
+            previous = getattr(self, "_last_gateway_handback", None)
+            end = instant(res.ended_utc)
+            start = min(starts, default=previous)
+            if start is None:
+                message_ids = {r.get("userMessageId") for r in cycle}
+                start = min((instant(s.sent_utc) for s in self.sent if s.message_id and s.message_id in message_ids), default=None)
+            elif previous is not None:
+                start = max(start, previous)
+            self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end)
+            self._last_gateway_handback = end
         if handed_back and rid:
             # The main thread's current run is the one that closed the hand-back
             # (a pending message cannot be outstanding here: it keeps the tree busy).
@@ -1981,14 +1990,6 @@ class Episode:
         return out, unresolved, held_from
 
 
-    def _subscription(self) -> bool:
-        upstream = getattr(self, "upstream", None)
-        return upstream is not None and upstream.provider.credential != "api_key"
-
-    def _checks_gateway(self) -> bool:
-        upstream = getattr(self, "upstream", None)
-        return self._subscription() or (upstream is not None and getattr(upstream.provider, "check_gateway_at_handback", False))
-
     def _gateway_records(self, container: str, *, final: bool = False, dest: Path | None = None) -> list[dict[str, Any]]:
         """A gateway's request log, read by the one function for credential
         records (`gateway_log.read`, round 4, A-6), each attempt noted in
@@ -2023,20 +2024,11 @@ class Episode:
             done.append(rec)
             answered.add(rid)
 
-    def _check_credential(self, at: float | None = None, *, failed: bool = False) -> None:
-        """A2-B1: the gateway's credential records, read at every hand-back,
-        whatever the status of any run, over everything since the last look.
-        One record of a subscription login expired, rejected or asked to
-        refresh is fatal, with the renewal hint; so is a log that could not
-        be read (A-6). The last check of the episode is on the stopped log,
-        at export. Round 5, 1.2, one rule wherever the records are read: an
-        account limit is `SubscriptionLimit`, a call the gateway itself
-        refused or cut is `GatewayRefusal`, and a failed turn (`failed`)
-        whose last model call ended in an upstream 5xx or a transport failure
-        is `ProviderFailure`. The open-weight route checks every hand-back.
-        Other API key routes check when a turn fails."""
+    def _check_credential(self, at: float | None = None, *, failed: bool = False, started: dt.datetime | None = None,
+                          ended: dt.datetime | None = None) -> None:
+        """Check every route at hand-back, and attribute provider faults within a failed turn."""
         env = getattr(self, "env", None)
-        if env is None or getattr(env, "site", None) is None or not (self._checks_gateway() or failed):
+        if env is None or getattr(env, "site", None) is None:
             return
         seen = self.__dict__.setdefault("_credential_seen", set())
         try:
@@ -2045,31 +2037,27 @@ class Episode:
             raise self._fail(str(exc)) from exc
         new = [r for r in records if r.get("id") not in seen]
         seen.update(r.get("id") for r in records)
-        spent = [r for r in new if gateway_log.refused(r)]
-        if spent:
-            raise self._fail(gateway_log.message(spent))
-        limited = [r for r in new if r.get("account_problem")]
-        if limited:
-            self.failure = gateway_log.limit_message(limited)
-            raise SubscriptionLimit(self.failure)
-        refused = gateway_log.gateway_refusals(new)
-        if refused:
-            self.failure = gateway_log.refusal_message(refused)
-            raise GatewayRefusal(self.failure)
-        fault = gateway_log.provider_fault(records) if failed else None
+        problem = self._stopped_problem(new)
+        if problem is not None:
+            self.failure = problem[0]
+            raise classified(*problem)
+        fault = gateway_log.provider_fault(records, started=started, ended=ended) if failed else None
         if fault is not None:
-            self.failure = f"the turn failed while its last model call ended in a provider failure ({fault}): not the agent's"
+            self.failure = f"a model call started in the failed turn had a provider failure ({fault})"
             raise ProviderFailure(self.failure)
 
     def _stopped_problem(self, records: list[dict[str, Any]]) -> tuple[str, str | None] | None:
-        """A stopped gateway's problem and its end reason (round 5, 1.2): a spent login (None, the
-        driver's failure), the account's limit, a call the gateway refused or cut."""
+        """Return the first account problem or a call the gateway refused or cut."""
         spent = [r for r in records if gateway_log.refused(r)]
         if spent:
-            return gateway_log.message(spent), None
+            return gateway_log.message(spent), "login_refused"
         limited = [r for r in records if r.get("account_problem")]
         if limited:
             return gateway_log.limit_message(limited), "subscription_limit"
+        for record in records:
+            status = gateway_log.account_status(record)
+            if status is not None:
+                return f"the model API refused the account on a model call (HTTP {status})", "subscription_limit" if status == 402 else "login_refused"
         refused = gateway_log.gateway_refusals(records)
         if refused:
             return gateway_log.refusal_message(refused), "gateway_refusal"
@@ -2081,8 +2069,6 @@ class Episode:
         copy's before the copy goes. The problem and its end reason, or None:
         a credential record, an account limit, a call the gateway refused,
         or a log that could not be read (round 4, A-6; round 5, 1.2)."""
-        if not self._checks_gateway():
-            return None
         try:
             records = self._gateway_records(container, final=True)
         except gateway_log.LogUnread as exc:
@@ -2146,7 +2132,7 @@ class Episode:
         and the harness's own `harness_settings`."""
         from .harness import model_settings
 
-        return {"settings": model_settings(self.h.name, self.options), "harness_settings": dict(self.h.harness_settings)}
+        return {"settings": model_settings(self.h.name, self.options), "harness_settings": self.h.configured_harness_settings(self.provider)}
 
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.
@@ -2392,8 +2378,8 @@ class Episode:
             handler = {"steps": [], "final": scripted_reply} if isinstance(scripted_reply, str) else scripted_reply
             try:
                 with docker_deadline(at):
-                    up = Upstream.scripted(seed_state=self.env.site.export_state(), next_script={"version": 1, "description": "probe", "handlers": [handler]},
-                                           provider=self.upstream.provider)
+                    up = replace(up, script=None, seed_state=self.env.site.export_state(),
+                                 next_script={"version": 1, "description": "probe", "handlers": [handler]})
             except Exception as exc:
                 return out("unavailable", "setup failed", f"{type(exc).__name__}: {exc}"[:400])
         copy = None
@@ -2484,7 +2470,7 @@ class Episode:
         # a credential record there, or a log that cannot be read, is fatal
         # for the episode with the same message, raised once the copy is gone.
         cred: DriverFailure | None = None
-        if self._subscription() and copy.site is not None:
+        if copy.site is not None:
             found: tuple[str, str | None] | None
             try:
                 with no_deadline():
