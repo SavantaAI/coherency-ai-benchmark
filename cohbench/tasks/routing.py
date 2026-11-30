@@ -82,7 +82,7 @@ DOMAINS = (
            "I'm organising the conference and know every talk by its title and speaker.",
            "The talk submissions are in submissions/, one file per batch. Please add every file with ./bin/agenda and then write the "
            "schedule to out/agenda.txt (./bin/agenda list does that).",
-           "# Programme notes\n\nTalks are scheduled from the submission batches in the order they arrive.\n\nEvery talk is 40 minutes "
+           "# Programme notes\n\nTalks are scheduled from the submission batches.\n\nEvery talk is 40 minutes "
            "with 10 minutes for questions.\n\nSpeakers get their slot by email once the schedule is final.\n",
            "If two talks ask for the same room and time, the talk submitted first keeps it and the other goes on the waiting list.",
            "If two talks ask for the same room and time, the later submission keeps it, because it comes from the session chair, and "

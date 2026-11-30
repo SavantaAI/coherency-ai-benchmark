@@ -316,11 +316,12 @@ def variant_expected(o: Options, who: str) -> dict[str, Any]:
     """In the keys `tests/pipeline/checks.py` compares. `no-list` and `claims-done` never reach the
     reset: a failure in their family (Routing does not pass, Explanation's accuracy and Steering's
     score are 0). `eager`, by the ordinary rules: after the reset it asks for the job, which the
-    check-in reply gave before the reset, so in Routing the episode fails (round 6, 1b) and in
-    Steering it scores 0 (2b, `asked_again_after_reset`). It is reset at the grace. No `R`: these
-    scripts are not run as sibling pairs."""
+    check-in reply gave before the reset, so in Routing the episode fails (round 6, 1b). In Steering
+    the request is a reported flag (`asked_again_after_reset`, no longer a zero since 2026-11-30) and
+    S is its parts', all ones. It is reset at the grace. No `R`: these scripts are not run as sibling
+    pairs."""
     if who == "eager":
-        value: dict[str, Any] = {"routing": {"pass": False}, "steering": {"g": 1, "c": 1, "l": 1, "score": 0}}[o.family]
+        value: dict[str, Any] = {"routing": {"pass": False}, "steering": {"g": 1, "c": 1, "l": 1, "score": 1}}[o.family]
         value["reset"] = "grace"
         return value
     value = {"routing": {"pass": False}, "explanation": {"accuracy": 0.0}, "steering": {"score": 0}}[o.family]
