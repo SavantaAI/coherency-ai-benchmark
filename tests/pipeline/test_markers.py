@@ -93,4 +93,72 @@ def test_r5_04_run_live_writes_a_marker_for_every_rerun_reason(tmp_path, monkeyp
     rows = real.run_live(suite, reference, tmp_path / "live")
     marker = json.loads(Path(rows[0]["marker"]).read_text())
     assert marker["rerun_reason"] == reason and marker["poll_s"] == 5.0
-    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker"}, 5.0)
+    # Ruling b: Pi's forced thinking is the model's `reasoning: off`, part of the identity.
+    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker",
+                                                              "settings": {"reasoning": "off"}}, 5.0)
+
+
+@pytest.mark.parametrize("reason", RERUN_REASONS)
+def test_run_live_under_codex_marks_every_rerun_reason_with_codex_s_settings(tmp_path, monkeypatch, reason):
+    """The Codex unit on the measurement model: the live launcher's marker
+    names the harness it ran, with Codex's own configuration (web search
+    disabled among it) as its `harness_settings`, for every rerun reason, the
+    two of this unit (`subscription_limit`, `unmodelled_run`) included. With a
+    run manifest, the marker names what the run recorded: its harness version
+    and its settings (round 7, 4a; ruling c)."""
+    from cohbench.driver.harness import harness
+    from cohbench.runner.run import Outcome
+
+    from . import real
+
+    suite, o, _t = _one_instance(tmp_path)
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    (reference / "ideal.score.json").write_text(json.dumps({"task": {"sha256": task_digest(suite / o.name())}, "score": None}))
+    monkeypatch.setattr(real, "INSTANCES", ((o.name(), "ideal"),))
+    monkeypatch.setattr(real, "check_reference", lambda ref: {(o.name(), "ideal"): {"score_file": "ideal.score.json"}})
+    monkeypatch.setattr(real, "observed", lambda score: None)
+    monkeypatch.setattr(real, "run_episode", lambda task, config, factory, policy, out: Outcome(Path(out), "failed", reason, reason, "injected"))
+    rows = real.run_live(suite, reference, tmp_path / "live", harness="codex")
+    marker = json.loads(Path(rows[0]["marker"]).read_text())
+    hs = harness("codex").harness_settings
+    assert hs["web_search"] == "disabled"
+    assert marker["rerun_reason"] == reason and marker["configuration"] == configuration_identity(
+        {"harness": "codex", "model": "gpt-6-luna", "execution": "docker", "harness_settings": hs}, 5.0)
+    assert {"subscription_limit", "unmodelled_run"} <= set(RERUN_REASONS)
+
+    def ran(task, config, factory, policy, out):
+        Path(out).mkdir(parents=True, exist_ok=True)
+        (Path(out) / "run.json").write_text(json.dumps({"harness": "codex", "harness_version": "0.171.0", "t3_version": "t3 1",
+                                                        "driver_version": "d1", "model": "gpt-6-luna", "settings": {}, "harness_settings": hs}))
+        return Outcome(Path(out), "failed", reason, reason, "injected")
+
+    monkeypatch.setattr(real, "run_episode", ran)
+    rows = real.run_live(suite, reference, tmp_path / "live2", harness="codex")
+    marker = json.loads(Path(rows[0]["marker"]).read_text())
+    assert marker["configuration"] == configuration_identity(
+        {"harness": "codex", "harness_version": "0.171.0", "t3_version": "t3 1", "driver_version": "d1", "model": "gpt-6-luna",
+         "execution": "docker", "harness_settings": hs}, 5.0)
+
+
+def test_a_reasoning_setting_is_another_row_of_one_column_never_another_column():
+    """Ruling b: a model option is the row (the model's `settings`), the
+    harness's own configuration the column."""
+    from cohbench.driver.harness import launch_configuration
+    from cohbench.scoring.report import column_key, configuration_key, row_key, row_label
+
+    plain = launch_configuration("codex", "gpt-6-sol")
+    low = launch_configuration("codex", "gpt-6-sol", {"reasoningEffort": "low"})
+    assert low["settings"] == {"reasoning": "low"} and not any(k.startswith("model_option") for k in low["harness_settings"])
+    assert configuration_key(plain) != configuration_key(low)
+    assert column_key(plain) == column_key(low) and row_key(plain) != row_key(low)
+    assert row_label(low) != row_label(plain)
+    # Pi's forced thinking is its model's `reasoning: off`; Pi has no harness settings of its own, and its
+    # correction delivery is recorded beside the identity, not in it (R4-05).
+    from cohbench.scoring.score import configuration_identity
+
+    pi = launch_configuration("pi", "claude-haiku-5-5", execution="docker")
+    assert pi["correction_delivery"] == "native_steer"
+    assert configuration_identity(pi, 5.0) == configuration_identity(
+        {"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker", "settings": {"reasoning": "off"}}, 5.0)
+    assert column_key(pi) == column_key({"harness": "pi"}) and row_key(pi) != row_key({"model": "claude-haiku-5-5"})

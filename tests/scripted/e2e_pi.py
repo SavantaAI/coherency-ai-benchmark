@@ -176,7 +176,7 @@ class Run:
                "-e", f"NODE_EXTRA_CA_CERTS={CA_IN_AGENT}",
                "-e", f"ANTHROPIC_API_KEY={placeholder_key()}",
                "--entrypoint", "sleep", PI_IMAGE, "infinity")
-        docker("cp", "-", f"{name}:{Path(CA_IN_AGENT).parent}", input_bytes=one_file_tar(Path(CA_IN_AGENT).name, self.ca))
+        docker("cp", "-", f"{name}:{Path(CA_IN_AGENT).parent}", input_bytes=one_file_tar(Path(CA_IN_AGENT).name, self.ca, mtime=time.time()))
         docker("start", name)
         settings = json.dumps({"defaultProvider": "anthropic", "defaultModel": MODEL, "defaultThinkingLevel": "off"})
         docker("exec", "-i", name, "sh", "-c", 'mkdir -p "$HOME/.pi/agent" && cat > "$HOME/.pi/agent/settings.json"',

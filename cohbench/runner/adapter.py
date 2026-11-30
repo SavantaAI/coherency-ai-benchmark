@@ -108,14 +108,27 @@ class DriverEpisode:
         from cohbench.driver import Episode
         from cohbench.env import Upstream, WatcherSpec
 
+        from cohbench.driver.harness import harness as get_harness
+        from cohbench.env.site import PROVIDERS
+
         kind, path = spec.upstream
+        provider = PROVIDERS[get_harness(spec.harness).provider]
         self.probe_replies: dict[str, str] = {}
         self.probe_default = "I don't know."
         if kind == "scripted":
             script, self.probe_replies, self.probe_default = load_scripted_run(path)
-            upstream = Upstream.scripted(script)
+            upstream = Upstream.scripted(script, provider=provider)
         elif kind == "real":
-            upstream = Upstream.real(path)  # the environment loads the key into the gateway only; never read here
+            # The credential file (an API key, or a Codex login for Codex) is
+            # read here and copied into the gateway only.
+            try:
+                upstream = Upstream.real(path, provider=provider)
+            except ValueError as exc:
+                if provider.credential != "chatgpt_auth":
+                    raise
+                from cohbench.driver.episode import LoginRefused
+
+                raise LoginRefused(str(exc)) from None  # round 5, 1.2: an unusable or expiring login, the account's state
         else:
             raise ValueError(f"upstream {kind!r}")
         base = WatcherSpec()
@@ -123,7 +136,9 @@ class DriverEpisode:
                               task_dir=spec.metric_dir, metric_timeout_s=spec.metric_timeout_s)
         self.ep = (episode_cls or Episode)(
             spec.harness, model=spec.model, upstream=upstream, images=images, workspace=spec.workspace_dir, manifest=spec.workspace_manifest,
-            out_dir=spec.out_dir, mode=spec.mode, coached_sentence=spec.coached_sentence, watcher=watcher, driver_events=DRIVER_EVENTS, collect=spec.collect)
+            out_dir=spec.out_dir, mode=spec.mode, coached_sentence=spec.coached_sentence, watcher=watcher, driver_events=DRIVER_EVENTS, collect=spec.collect,
+            time_budget_s=getattr(spec, "time_budget_s", None),
+            **({"options": dict(spec.model_options)} if getattr(spec, "model_options", ()) else {}))
         self._sent: dict[str, Any] = {}  # message id -> the driver's Sent, for correction_delivery
         self._pending: dict[str, Any] = {}  # item id -> the driver's Question or SecretRequest
         self.started = False
@@ -142,7 +157,7 @@ class DriverEpisode:
             if getattr(exc, "handoff_done", False) and "handoff" not in done:
                 done.append("handoff")
             return EpisodeFailure(str(exc), fatal=getattr(exc, "fatal", True) is not False, unsent=bool(getattr(exc, "unsent", False)),
-                                  done=done, not_sent=list(getattr(exc, "not_sent", None) or []))
+                                  done=done, not_sent=list(getattr(exc, "not_sent", None) or []), reason=getattr(exc, "end_reason", None))
         from cohbench.env.docker import DockerError
 
         if isinstance(exc, DockerError):  # the environment failed under the driver: a driver failure, not a runner abort
@@ -270,7 +285,7 @@ class DriverEpisode:
         detail = None
         if r.state in ("failed", "refused"):
             detail = "; ".join(r.errors[:3]) or json.dumps(r.refusal, default=str)[:300] if (r.errors or r.refusal) else None
-        return Turn(r.state, r.run_id, outputs, pending, detail, closing, by_t3, at or None)
+        return Turn(r.state, r.run_id, outputs, pending, detail, closing, by_t3, at or None, tuple(getattr(r, "unmodelled_runs", None) or ()))
 
     @staticmethod
     def _limit(fn: Any, timeout_s: float | None) -> dict[str, Any]:
@@ -385,16 +400,21 @@ class DriverEpisode:
         if not u:
             return Usage(0 if not self.started else None, not self.started, {})
         values = [u.get(f) for f in TOKEN_FIELDS]
-        tokens = sum(v for v in values if isinstance(v, int)) if any(isinstance(v, int) for v in values) else (0 if u.get("calls") == 0 else None)
-        complete = u.get("calls_not_complete", 0) == 0 and u.get("usage_status") in ("complete", None) or u.get("calls") == 0
-        return Usage(tokens, bool(complete), dict(u))
+        # Settled: no call can add usage any more. Then the tokens known are a
+        # number, zero when no call completed, never None; whether every
+        # call's tokens are known is a separate fact (round neon, m1).
+        settled = u.get("calls_not_complete", 0) == 0 and u.get("usage_status") in ("complete", None) or u.get("calls") == 0
+        known = [v for v in values if isinstance(v, int)]
+        tokens = sum(known) if known else (0 if settled else None)
+        return Usage(tokens, bool(settled), dict(u), int(u.get("calls_client_cancelled") or 0))
 
     def watcher_dirs(self) -> list[Path]:
         return list(self.ep.watcher_dirs())
 
     def describe(self) -> Description:
         d = self.ep.describe()
-        return Description(d["harness"], d.get("harness_version"), d.get("t3_version"), d.get("driver_version"), d["model"])
+        return Description(d["harness"], d.get("harness_version"), d.get("t3_version"), d.get("driver_version"), d["model"], dict(d.get("settings") or {}),
+                           dict(d.get("harness_settings") or {}), d.get("correction_delivery"))
 
     def collect(self):
         return self._call(self.ep.collect)
@@ -452,7 +472,7 @@ class DriverEpisode:
             out = self.ep.export(Path(dest), task=task, end_reason=handoff.end_reason, user_kinds=handoff.user_kinds, answers=handoff.answers,
                                  marks=handoff.marks, probe_targets=targets, **kw)
         except ExportFailed as exc:
-            raise ExportRejected(exc.stage, list(exc.reasons), getattr(exc, "report", None)) from exc
+            raise ExportRejected(exc.stage, list(exc.reasons), getattr(exc, "report", None), getattr(exc, "end_reason", None)) from exc
         except Exception as exc:  # noqa: BLE001
             mapped = self._err(exc)
             if mapped is exc:

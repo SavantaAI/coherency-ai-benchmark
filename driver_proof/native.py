@@ -1,4 +1,5 @@
-"""Readers for the harnesses' own session files (Pi session jsonl, Claude Code jsonl).
+"""Readers for the harnesses' own session files (Pi session jsonl, Claude Code
+jsonl, Codex rollout jsonl).
 
 Text fields are kept exactly as decoded from JSON so checks can compare them
 byte for byte with what the script sent and with what T3 exported.
@@ -39,6 +40,8 @@ def summarize(harness: str, files: list[Path]) -> dict[str, Any]:
     jsonl = [p for p in files if p.suffix == ".jsonl"]
     if harness == "pi":
         return {"sessions": [pi_session(p) for p in jsonl]}
+    if harness == "codex":
+        return {"sessions": [codex_session(p) for p in jsonl if p.name.startswith("rollout-")]}
     return {"sessions": [claude_session(p) for p in jsonl]}
 
 
@@ -153,10 +156,130 @@ def claude_session(path: Path) -> dict[str, Any]:
     return out
 
 
+# Codex's own item kinds (its app-server items, as the rollout records them on
+# completion) that T3 shows as tool items, and the T3 type each becomes.
+CODEX_TOOL_ITEMS = {"CommandExecution": "command_execution", "FileChange": "file_change", "McpToolCall": "mcp_tool_call", "DynamicToolCall": "dynamic_tool",
+                    "WebSearch": "web_search", "CollabAgentToolCall": "subagent"}
+
+
+def _codex_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") in ("text", "Text", "input_text", "output_text"))
+    return ""
+
+
+def codex_command(item: dict[str, Any]) -> str:
+    """The command text of a Codex CommandExecution as T3 shows it."""
+    argv = item.get("command")
+    if isinstance(argv, list):
+        # T3 shows the argv shell-quoted and joined ("/bin/bash -lc 'ls'").
+        import shlex
+
+        return shlex.join(str(a) for a in argv)
+    return str(argv or "")
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def codex_tool_result(result: Any) -> str | None:
+    """An MCP call's result as T3 keeps it for Codex: the structured value,
+    canonical JSON (from `structuredContent`, else the JSON in the text)."""
+    if not isinstance(result, dict):
+        return None if result is None else canonical(result)
+    if isinstance(result.get("structuredContent"), dict):
+        return canonical(result["structuredContent"])
+    text = "".join(c.get("text", "") for c in result.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
+    try:
+        return canonical(json.loads(text))
+    except ValueError:
+        return text
+
+
+def codex_session(path: Path) -> dict[str, Any]:
+    """A Codex rollout file. Codex writes two records of a turn: the model's
+    own items (`response_item`: messages, calls of its code-mode `exec` tool
+    and their outputs) and its app-server items on completion (`event_msg`
+    `item_completed`: UserMessage, AgentMessage, CommandExecution, ...). T3
+    builds its items from the second, with the native id of each, so the
+    comparison uses those; the model's `exec` calls are kept apart as
+    `wrapper_calls`, since one of them can run several commands."""
+    entries = load_jsonl(path)
+    meta = next((e.get("payload") or {} for e in entries if e.get("type") == "session_meta"), {})
+    out: dict[str, Any] = {
+        "file": path.name,
+        "path": str(path),
+        "session_id": meta.get("id"),
+        "models": [],
+        "efforts": [],
+        "user_texts": [],
+        "assistant_texts": [],
+        "assistant_text_parts": [],
+        "questions": [],
+        "tool_calls": [],
+        "tool_results": [],
+        "wrapper_calls": [],
+        "assistant_usage": [],
+        "developer_texts": [],
+        "tools": [],
+        "raw_text": path.read_text(),
+    }
+    for e in entries:
+        kind, p = e.get("type"), e.get("payload") or {}
+        if kind == "turn_context":
+            out["models"].append(p.get("model"))
+            out["efforts"].append(p.get("effort"))
+        elif kind == "response_item":
+            t = p.get("type")
+            if t == "message" and p.get("role") == "developer":
+                out["developer_texts"].append(_codex_text(p.get("content")))
+            elif t == "additional_tools":
+                out["tools"] += [tool.get("name") for ns in p.get("tools") or [] for tool in (ns.get("tools") or [ns]) if isinstance(tool, dict)]
+            elif t in ("custom_tool_call", "function_call"):
+                out["wrapper_calls"].append({"call_id": p.get("call_id"), "name": p.get("name"), "input": p.get("input", p.get("arguments"))})
+        elif kind == "event_msg" and p.get("type") == "item_completed":
+            item = p.get("item") or {}
+            it = item.get("type")
+            if it == "UserMessage":
+                out["user_texts"].append(_codex_text(item.get("content")))
+            elif it == "AgentMessage":
+                text = _codex_text(item.get("content"))
+                if item.get("questions") is not None or item.get("delivery") == "async":
+                    # The async question tool's message: T3 shows it as a
+                    # pending question, not as assistant text.
+                    out["questions"].append({"id": item.get("id"), "text": text, "questions": item.get("questions")})
+                elif text:
+                    out["assistant_texts"].append(text)
+                    out["assistant_text_parts"].append(text)
+            elif it in CODEX_TOOL_ITEMS:
+                if it == "CommandExecution":
+                    args: dict[str, Any] = {"command": codex_command(item), "argv": item.get("command")}
+                    text = item.get("aggregated_output")
+                elif it in ("McpToolCall", "DynamicToolCall"):
+                    args = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+                    text = codex_tool_result(item.get("result"))
+                else:
+                    args = {k: v for k, v in item.items() if k not in ("type", "id")}
+                    text = None
+                out["tool_calls"].append({"id": item.get("id"), "name": it, "t3_type": CODEX_TOOL_ITEMS[it], "server": item.get("server"), "tool": item.get("tool"), "arguments": args})
+                out["tool_results"].append({"toolCallId": item.get("id"), "isError": item.get("exit_code") not in (0, None) if it == "CommandExecution" else item.get("status") == "failed",
+                                            "text": text})
+        elif kind == "event_msg" and p.get("type") == "token_count":
+            last = ((p.get("info") or {}).get("last_token_usage")) or {}
+            out["assistant_usage"].append({"timestamp": e.get("timestamp"), "model": out["models"][-1] if out["models"] else None, **last})
+    return out
+
+
 def session_for_native_id(sessions: list[dict[str, Any]], native_id: str) -> dict[str, Any] | None:
-    """T3's attempts[].nativeThreadId is a Pi session path or a Claude session uuid."""
+    """T3's attempts[].nativeThreadId is a Pi session path, a Claude session
+    uuid, or a Codex thread id (its rollout file ends in `-<id>.jsonl`)."""
     for s in sessions:
         if s["path"].endswith("/" + Path(native_id).name) or s["session_id"] == native_id or Path(s["path"]).stem == native_id:
+            return s
+        if Path(s["path"]).name.startswith("rollout-") and Path(s["path"]).stem.endswith("-" + native_id):
             return s
     return None
 
@@ -211,6 +334,16 @@ def injected_material(harness: str, summary: dict[str, Any]) -> dict[str, Any]:
                 "full_system_sections": sections,
                 "tools": [t.get("name") if isinstance(t, dict) else t for t in tools],
                 "tool_definitions": tools,
+            }
+        if harness == "codex" and session.get("developer_texts"):
+            joined = "\n\n".join(session["developer_texts"])
+            t3 = "\n\n".join(t for t in session["developer_texts"] if "<t3_code" in t) or None
+            return {
+                "developer_messages": session["developer_texts"],
+                "t3_instructions": t3,
+                "t3_instructions_utf8_bytes": len(t3.encode()) if t3 else None,
+                "t3_markers_found": [m for m in ("<t3_code_orchestration", "<t3_code_runtime>", "<runtime_info>", "<t3_code_tools>") if m in joined],
+                "tools": session.get("tools", []),
             }
         if harness == "claude" and session.get("shape"):
             shape = session["shape"]

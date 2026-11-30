@@ -30,6 +30,12 @@ class ConfigError(ValueError):
     pass
 
 
+# `oauth_token`: a subscription's bearer token (Claude Code's OAuth token),
+# read like an API key, with every subscription protection a route of a kind
+# other than `api_key` has (round neon, M8).
+CREDENTIAL_KINDS = {"api_key", "chatgpt_auth", "oauth_token"}
+
+
 ID_SEGMENT = "{id}"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -76,11 +82,83 @@ class Route:
     hosts: list[str] = field(default_factory=list)
     key: str | None = field(default=None, repr=False)
     disabled_reason: str | None = None
+    # "api_key": one header from `format` and a one-line key file.
+    # "chatgpt_auth": a Codex CLI auth.json in ChatGPT mode (see
+    # credentials.py); `key` is its access token, `account_id` its account.
+    credential_kind: str = "api_key"
+    # chatgpt_auth only: the header that carries the account id.
+    account_header: str | None = None
+    account_id: str | None = field(default=None, repr=False)
+    # Further secret values of the credential (refresh and id tokens): never
+    # sent, but redacted and screened like the key.
+    other_secrets: list[str] = field(default_factory=list, repr=False)
+    # chatgpt_auth only: each secret's class, by its index in `secrets()`
+    # (`credentials.ChatGPTAuth.needle_labels`); never a value.
+    secret_labels: list[str] = field(default_factory=list, repr=False)
+    # When the credential stops being valid (Unix time), if it says.
+    expires_at: float | None = None
+    # Hostnames the TLS listener answers for and refuses every request to,
+    # with the reason as the log's gateway_error (a token refresh endpoint).
+    blocked_hosts: dict[str, str] = field(default_factory=dict)
+    # (method, upstream-relative path) -> a projection name (credentials.py):
+    # a buffered 2xx body the gateway rewrites before screening, because the
+    # real one names the account behind the credential.
+    projections: dict[tuple[str, str], str] = field(default_factory=dict)
+    # The credential path is "-": it comes on stdin (STDIN_PATH).
+    from_stdin: bool = False
+    # (method, path) -> the only query parameter names forwarded; such a
+    # request also goes upstream with no body (A-S6).
+    query_keys: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    # Server-side tools a request on this route may declare (round neon,
+    # M4): a provider-run search or fetch is network access by another
+    # door. Empty for every shipped route.
+    server_tools: frozenset[str] = frozenset()
 
     @property
     def enabled(self) -> bool:
         """A route is active only when its key file was read."""
         return self.key is not None
+
+    def secrets(self) -> list[str]:
+        """Every loaded secret value of this route's credential."""
+        if self.key is None:
+            return []
+        return [v for v in (self.key, self.account_id, *self.other_secrets) if v]
+
+    def labelled_secrets(self) -> list[tuple[str, str]]:
+        """`secrets()` with each one's class (`secret_labels`, else `key`)."""
+        if self.key is None:
+            return []
+        values = [self.key, self.account_id, *self.other_secrets]
+        labels = list(self.secret_labels) if len(self.secret_labels) == len(values) else ["key", "account_id", *(["other"] * len(self.other_secrets))]
+        return [(lab, v) for lab, v in zip(labels, values) if v]
+
+    def owner_claims(self) -> dict[str, str]:
+        """chatgpt_auth only: the login's identifying claims, name to value
+        (from `secret_labels`), for the response projection (round 5, 1.1)."""
+        out: dict[str, str] = {}
+        for label, value in self.labelled_secrets():
+            for part in label.split(", "):
+                if part.startswith("claim:"):
+                    out.setdefault(part[len("claim:"):], value)
+        return out
+
+    def credential_headers(self) -> list[tuple[str, str]]:
+        """The headers the gateway adds upstream, in order."""
+        out = [(self.credential_header, self.credential_value())]
+        if self.account_header and self.account_id:
+            out.append((self.account_header, self.account_id))
+        return out
+
+    def replaced_headers(self) -> set[str]:
+        """Client headers the gateway drops because it supplies its own."""
+        return {self.credential_header} | ({self.account_header} if self.account_header else set())
+
+    def expired(self, now: float, skew: float = 60.0) -> bool:
+        """A subscription login with no readable expiry counts as expired (A2-B3)."""
+        if self.credential_kind == "chatgpt_auth" and self.expires_at is None:
+            return True
+        return self.expires_at is not None and now >= self.expires_at - skew
 
     @property
     def error_shape(self) -> str:
@@ -163,23 +241,28 @@ class Config:
     tls_host: str = "0.0.0.0"
     tls_port: int = 443
     tls_dir: str = "/run/gateway-tls"
-    cert_days: int = 7
+    cert_days: int = 397
     ca_name: str = "Local Root CA"
     ca_cert_file: str = "local-ca.crt"
 
     def secrets(self) -> list[str]:
-        return [r.key for r in self.routes if r.key]
+        return [v for r in self.routes for v in r.secrets()]
+
+    def labelled_secrets(self) -> list[tuple[str, str]]:
+        """Every route's secrets with their classes, labelled `<route>:<class>`."""
+        return [(f"{r.name}:{lab}", v) for r in self.routes for lab, v in r.labelled_secrets()]
 
     def active_routes(self) -> list[Route]:
         return [r for r in self.routes if r.enabled]
 
     def transparent_hosts(self) -> list[str]:
-        """Hostnames of active routes only; inactive routes get no certificate."""
-        return [h for r in sorted(self.active_routes(), key=lambda r: r.prefix) for h in r.hosts]
+        """Hostnames of active routes only, blocked ones included; inactive
+        routes get no certificate."""
+        return [h for r in sorted(self.active_routes(), key=lambda r: r.prefix) for h in [*r.hosts, *sorted(r.blocked_hosts)]]
 
     def route_for_host(self, host: str) -> Route | None:
         for route in self.active_routes():
-            if host in route.hosts:
+            if host in route.hosts or host in route.blocked_hosts:
                 return route
         return None
 
@@ -261,18 +344,32 @@ def valid_path(path: str) -> bool:
     return all(SEGMENT_RE.match(s) and s not in (".", "..") for s in segments)
 
 
-def read_key(path: str | None) -> tuple[str | None, str | None]:
-    """Return (key, reason_if_missing). The key is never logged."""
-    if not path:
+# A credential path of "-" means the credential arrives on the gateway's
+# standard input at start (GATEWAY_CREDENTIAL_STDIN=1): held in memory only,
+# never in a file the container's filesystem keeps.
+STDIN_PATH = "-"
+
+
+def read_key(path: str | None, data: bytes | None = None) -> tuple[str | None, str | None]:
+    """Return (key, reason_if_missing). The key is never logged. `data` is the
+    credential's bytes when it came on stdin."""
+    if data is not None:
+        try:
+            raw = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, "the key on stdin is not UTF-8 text"
+        path = "on stdin"
+    elif not path:
         return None, "no key file configured"
-    try:
-        raw = Path(path).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None, f"key file {path} not found"
-    except UnicodeDecodeError:
-        return None, f"key file {path} is not UTF-8 text"
-    except OSError as exc:
-        return None, f"key file {path} unreadable ({exc.__class__.__name__})"
+    else:
+        try:
+            raw = Path(path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None, f"key file {path} not found"
+        except UnicodeDecodeError:
+            return None, f"key file {path} is not UTF-8 text"
+        except OSError as exc:
+            return None, f"key file {path} unreadable ({exc.__class__.__name__})"
     key = raw.strip()
     if not key:
         return None, f"key file {path} is empty"
@@ -281,6 +378,35 @@ def read_key(path: str | None) -> tuple[str | None, str | None]:
     if len(key) < 8:
         return None, f"key file {path} is too short to be a key"
     return key, None
+
+
+def load_credential(route: "Route", stdin_credential: bytes | None = None) -> None:
+    """Read the route's credential into the route, or record why not. A route
+    whose path is "-" takes `stdin_credential`, the bytes the gateway read
+    from its standard input."""
+    data = None
+    if route.key_file == STDIN_PATH:
+        route.from_stdin = True
+        if stdin_credential is None:
+            route.key, route.disabled_reason = None, "credential expected on stdin, none given"
+            return
+        data = stdin_credential
+    if route.credential_kind == "chatgpt_auth":
+        from .credentials import read_chatgpt_auth
+
+        auth, reason = read_chatgpt_auth(route.key_file, data)
+        if auth is None:
+            route.key, route.disabled_reason = None, reason
+            return
+        if auth.expires_at is None:
+            # An expiry that cannot be read is refused, never assumed (A2-B3).
+            route.key, route.disabled_reason = None, "the login's access token has no readable expiry (exp)"
+            return
+        route.key, route.account_id, route.other_secrets, route.expires_at = auth.access_token, auth.account_id, auth.other_secrets, auth.expires_at
+        route.secret_labels = list(auth.needle_labels)
+        route.disabled_reason = None
+        return
+    route.key, route.disabled_reason = read_key(route.key_file, data)
 
 
 def valid_allow_path(path: str) -> bool:
@@ -315,9 +441,17 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
     prefix = _str(raw.get("prefix"), f"route {index}: prefix")
     upstream = _str(raw.get("upstream"), f"route {index}: upstream")
     cred = _obj(raw.get("credential"), f"route {index}: credential")
-    header = _str(cred.get("header"), f"route {index}: credential header").lower()
+    kind = cred.get("kind", "api_key")
+    if kind not in CREDENTIAL_KINDS:
+        raise ConfigError(f"route {index}: credential kind must be one of {sorted(CREDENTIAL_KINDS)}")
+    header = _str(cred.get("header", "authorization" if kind == "chatgpt_auth" else None), f"route {index}: credential header").lower()
     if not TOKEN_RE.match(header):
         raise ConfigError(f"route {index}: credential header is not a header name")
+    account_header = None
+    if kind == "chatgpt_auth":
+        account_header = _str(cred.get("account_header", "chatgpt-account-id"), f"route {index}: credential account_header").lower()
+        if not TOKEN_RE.match(account_header) or account_header == header:
+            raise ConfigError(f"route {index}: credential account_header is not a second header name")
     if not prefix.startswith("/") or prefix.endswith("/") or not valid_path(prefix):
         raise ConfigError(f"route {index}: prefix must look like /name")
     if prefix == HEALTH_PATH or HEALTH_PATH.startswith(prefix + "/"):
@@ -343,18 +477,49 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         raise ConfigError(f"route {index}: upstream path is not a plain path")
     if port is not None and not 1 <= port <= 65535:
         raise ConfigError(f"route {index}: upstream port out of range")
-    fmt = cred.get("format", "{key}")
+    fmt = cred.get("format", "Bearer {key}" if kind == "chatgpt_auth" else "{key}")
     if not isinstance(fmt, str) or "{key}" not in fmt or any(c in fmt for c in "\r\n"):
         raise ConfigError(f"route {index}: credential format must be one line containing {{key}}")
-    key_file = cred.get("key_file")
+    key_file = cred.get("auth_file" if kind == "chatgpt_auth" else "key_file")
     if key_file is not None and not isinstance(key_file, str):
-        raise ConfigError(f"route {index}: key_file must be a string")
+        raise ConfigError(f"route {index}: {'auth_file' if kind == 'chatgpt_auth' else 'key_file'} must be a string")
     usage = raw.get("usage", "none")
     if usage not in ("anthropic", "openai", "none"):
         raise ConfigError(f"route {index}: usage must be anthropic, openai or none")
     hosts = raw.get("hosts", [])
     if not isinstance(hosts, list) or not all(isinstance(h, str) and HOSTNAME_RE.match(h.lower()) for h in hosts):
         raise ConfigError(f"route {index}: hosts must be a list of hostnames")
+    blocked = raw.get("blocked_hosts", {})
+    if not isinstance(blocked, dict) or not all(
+        isinstance(h, str) and HOSTNAME_RE.match(h.lower()) and isinstance(why, str) and re.match(r"^[a-z0-9_]{1,64}$", why)
+        for h, why in blocked.items()
+    ):
+        raise ConfigError(f"route {index}: blocked_hosts must map hostnames to a reason of lower-case letters, digits or _")
+    if {h.lower() for h in blocked} & {h.lower() for h in hosts}:
+        raise ConfigError(f"route {index}: a hostname is both served and blocked")
+    from .credentials import PROJECTIONS
+
+    projections: dict[tuple[str, str], str] = {}
+    raw_proj = raw.get("projections", {})
+    if not isinstance(raw_proj, dict):
+        raise ConfigError(f"route {index}: projections must map \"METHOD /path\" to a projection name")
+    for target, pname in raw_proj.items():
+        method, _, ppath = target.partition(" ") if isinstance(target, str) else ("", "", "")
+        if method not in METHODS - {"*"} or not valid_path(ppath) or pname not in PROJECTIONS:
+            raise ConfigError(f"route {index}: a projection needs \"METHOD /path\" and one of {sorted(PROJECTIONS)}")
+        projections[(method, ppath)] = pname
+    query_keys: dict[tuple[str, str], list[str]] = {}
+    raw_q = raw.get("query_keys", {})
+    if not isinstance(raw_q, dict):
+        raise ConfigError(f"route {index}: query_keys must map \"METHOD /path\" to a list of names")
+    for target, names in raw_q.items():
+        method, _, qpath = target.partition(" ") if isinstance(target, str) else ("", "", "")
+        if method not in METHODS - {"*"} or not valid_path(qpath) or not isinstance(names, list) or not all(isinstance(n, str) and TOKEN_RE.match(n) for n in names):
+            raise ConfigError(f"route {index}: query_keys needs \"METHOD /path\" and a list of parameter names")
+        query_keys[(method, qpath)] = list(names)
+    raw_tools = raw.get("server_tools", [])
+    if not isinstance(raw_tools, list) or not all(isinstance(t, str) and t for t in raw_tools):
+        raise ConfigError(f"route {index}: server_tools must be a list of tool type names")
     name = raw.get("name") or prefix.strip("/")
     if not isinstance(name, str) or not re.match(r"^[a-z0-9_]+$", name):
         raise ConfigError(f"route {index}: name must be lower-case letters, digits or _")
@@ -368,10 +533,16 @@ def _parse_route(raw, index: int, allow_http: bool) -> Route:
         usage_format=usage,
         allow=_parse_allow(raw.get("allow"), index),
         hosts=[h.lower() for h in hosts],
+        credential_kind=kind,
+        account_header=account_header,
+        blocked_hosts={h.lower(): why for h, why in blocked.items()},
+        projections=projections,
+        query_keys=query_keys,
+        server_tools=frozenset(raw_tools),
     )
 
 
-def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | None = None) -> Config:
+def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | None = None, stdin_credential: bytes | None = None) -> Config:
     """Load the JSON config, apply environment overrides, and read key files.
 
     Environment variables (all optional):
@@ -497,11 +668,9 @@ def load_config(path: str | os.PathLike | None = None, env: dict[str, str] | Non
         override = env.get(f"GATEWAY_KEY_FILE_{route.name.upper()}")
         if override is not None:
             route.key_file = override or None
-        route.key, route.disabled_reason = read_key(route.key_file)
+        load_credential(route, stdin_credential)
         cfg.routes.append(route)
-    all_hosts = [h for r in cfg.routes for h in r.hosts]
-    if len(all_hosts) != len(set(all_hosts)):
-        raise ConfigError("a hostname appears in more than one route")
+    all_hosts = [h for r in cfg.routes for h in [*r.hosts, *r.blocked_hosts]]
     if cfg.transparent and not all_hosts:
         raise ConfigError("transparent mode is on but no route lists hosts")
     if cfg.max_request_bytes > cfg.max_buffered_bytes:
@@ -524,3 +693,8 @@ def check_startup(cfg: Config) -> None:
         )
     if cfg.transparent and not cfg.transparent_hosts():
         raise ConfigError("transparent mode is on but no active route lists hosts")
+    # Two routes may name one host (an API key route and a subscription route
+    # for the same API) as long as at most one of them is active.
+    active_hosts = cfg.transparent_hosts()
+    if len(active_hosts) != len(set(active_hosts)):
+        raise ConfigError("a hostname appears in more than one active route")

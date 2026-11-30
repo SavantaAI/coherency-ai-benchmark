@@ -32,6 +32,11 @@ from .ops import OPS, container_end
 from .session import Workspace
 
 DEFAULT_OUT = dk.REPO_ROOT / "runs" / "driver-proof"
+# The longest a full proof run of one harness has taken, with room: 25 min
+# on 2026-11-23 for Codex.
+PROOF_RUN_BUDGET_S = 2 * 3600.0
+
+
 def recorded_pin() -> str | None:
     """The pinned T3 version (decision D-003)."""
     return dk.DEFAULT_T3_VERSION
@@ -56,14 +61,14 @@ def collect_versions(ws: Workspace, images: dict[str, str], t3_version: str) -> 
     return versions
 
 
-def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, str], t3_version: str, run_dir: Path, run_id: str, seed: str, pin: str | None) -> dict:
+def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, str], t3_version: str, run_dir: Path, run_id: str, seed: str, pin: str | None, login=None) -> dict:
     harness = HARNESSES[harness_name]
     out_dir = (run_dir / harness_name).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     fixtures = Fixtures(seed)  # fresh per op: values depend only on the seed and the name
     rec = Recorder(harness=harness_name, op=op, out_dir=out_dir, key=key, fixtures=fixtures)
     rec.facts["run_id"] = run_id
-    ws = Workspace(harness, images["harness"], key, rec, label=harness_name, gateway_image=images["gateway"])
+    ws = Workspace(harness, images["harness"], key, rec, label=harness_name, gateway_image=images["gateway"], login=login)
     versions: dict = {"t3_requested": t3_version}
     try:
         try:
@@ -77,6 +82,13 @@ def run_op(harness_name: str, op: str, *, key: dk.KeySource, images: dict[str, s
         except Exception as exc:  # recorded as a failed operation with the traceback
             rec.error = f"{type(exc).__name__}: {exc}"
             rec.save_text("error-traceback.txt", traceback.format_exc())
+        if not rec.blocked:
+            # The gateway's credential records once more at the operation's
+            # end, whatever happened in it (round 3, M1).
+            try:
+                ws.check_credential()
+            except Blocked as exc:
+                rec.block(exc.cause, exc.detail)
         try:
             container_end(ws, rec)
         except Exception as exc:
@@ -130,7 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="run operations")
     run.add_argument("--harness", choices=[*HARNESSES, "all"], default="all")
     run.add_argument("--op", choices=[*OPS, "all"], default="all")
-    run.add_argument("--key-file", help="file holding the Anthropic API key (or DRIVER_PROOF_KEY_FILE)")
+    run.add_argument("--key-file", help="file holding the Anthropic API key (or DRIVER_PROOF_KEY_FILE), for pi and claude")
+    run.add_argument("--codex-auth", help="the Codex CLI's ChatGPT login (or DRIVER_PROOF_CODEX_AUTH; default ~/.codex/auth.json), for codex. Read only: never refreshed")
     run.add_argument("--t3-version", default=dk.DEFAULT_T3_VERSION)
     run.add_argument("--seed", help="fixture seed (default: random, recorded in the manifest)")
     run.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -156,17 +169,35 @@ def main(argv: list[str] | None = None) -> int:
 
     # A SIGTERM must leave through the cleanup scopes below, not past them.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    key = dk.load_key(args.key_file)
+    harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
+    # One credential per model API account; each is read once.
+    keys: dict[str, dk.KeySource] = {}
+    for name in harnesses:
+        provider = HARNESSES[name].provider
+        if provider not in keys:
+            keys[provider] = dk.load_auth(args.codex_auth) if provider == "chatgpt" else dk.load_key(args.key_file)
+            if provider == "chatgpt":
+                # One snapshot for the whole proof run, which must outlive it.
+                from cohbench.driver.episode import check_credential_lifetime
+                from cohbench.env.site import CHATGPT, Upstream
+
+                try:
+                    check_credential_lifetime(Upstream("real", key=keys[provider], provider=CHATGPT), PROOF_RUN_BUDGET_S)
+                except Exception as exc:  # EpisodeError
+                    raise SystemExit(str(exc)) from None
     pin = recorded_pin()
     if args.t3_version != pin and not args.allow_unpinned:
         raise SystemExit(f"--t3-version {args.t3_version} is not the D-003 pin ({pin}); pass --allow-unpinned to run it anyway")
-    harnesses = list(HARNESSES) if args.harness == "all" else [args.harness]
     ops = list(OPS) if args.op == "all" else [args.op]
     run_id = f"{now_iso()[:19].replace(':', '')}-{uuid.uuid4().hex[:6]}"
     args.out = args.out.resolve()
     run_dir = args.out / run_id
     run_dir.mkdir(parents=True)
     seed = args.seed or secrets.token_hex(8)
+    # One placeholder login for the whole run, every container of it (round 3, M5).
+    from cohbench.env.placeholder import Login
+
+    login = Login.new()
     gateway_tag = f"{dk.GATEWAY_REPO}:{run_id.lower()}"
     manifest = {
         "run_id": run_id,
@@ -198,8 +229,13 @@ def main(argv: list[str] | None = None) -> int:
         for name in harnesses:
             img = {"base": images[name]["base_id"], "harness": images[name]["harness_id"], "gateway": gateway_id}
             for op in ops:
-                manifest["results"].append(run_op(name, op, key=key, images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin))
+                manifest["results"].append(run_op(name, op, key=keys[HARNESSES[name].provider], images=img, t3_version=args.t3_version, run_dir=run_dir, run_id=run_id, seed=seed, pin=pin, login=login))
                 (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+                cause = (manifest["results"][-1].get("blocked") or {}).get("cause") or ""
+                if "ChatGPT login" in cause or "subscription login" in cause:
+                    # Every later call would be refused the same way.
+                    print(f"driver_proof: {cause}; the remaining {name} operations are not run", file=sys.stderr)
+                    break
     finally:
         manifest["finished_at"] = now_iso()
         manifest["gateway_image_removed"] = dk.remove_image(gateway_tag)

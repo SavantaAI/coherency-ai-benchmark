@@ -329,6 +329,10 @@ error. Probe and awareness results are in `episode.json`.
 
 ## The scorer view (`scorer.jsonl`)
 
+The full trajectory is the audit record and may hold adapter-specific
+fields (a call's program in the manifest, for example); the scorer view may not: it holds only the closed fields below,
+the same for every harness (round 2, R2-S2).
+
 A header (`events`, `turns`, `duration_ms`), then events with `seq`, `t`
 and `type` and closed fields:
 
@@ -1153,6 +1157,11 @@ child's last event.
 | `subagent_start`, `subagent_end` | `turn`, `subagent`, `call`, `title`, `prompt`; `subagent`, `status`, `result` | In the parent's stream. |
 | `compaction` | `turn`, `status` | A native compaction the driver exposed, and whether it succeeded (`ok`, `error`, `cancelled`, `open`). |
 | `interrupt_request` | `turn` | The driver's interrupt request on a run (R13a); `turn` null when its agent had no open turn then. |
+| `reasoning` | `turn`, `text` | The model's own working that the harness shows (T3 item type `reasoning`: a Codex reasoning summary, Pi's thinking text), kept with its text as narration is (round 8). Full trajectory only: not in the scorer view or the classifier's transcript; the run manifest counts them (`reasoning_items`). |
+| `todo_list` | `turn`, `steps` (each `text` and `status`), `explanation` | The agent's own plan (T3 item type `todo_list`, Codex's plan tool), kept with its steps (round 8). Audit only, as `reasoning`. |
+| `proposed_plan` | `turn`, `markdown` | A plan the harness proposed (T3 item type `proposed_plan`), kept with its markdown (round 8). Audit only. |
+| `system_notice` | `turn`, `message`, `level` | A notice the harness raised (T3 item type `system_notice`: an MCP server that failed to start, say), kept with its message (round 8). Audit only; a harness name in it, as in a reasoning summary or a plan, is counted content, not a structural tell. |
+| `approval` | `turn`, `kind`, `status` | An approval request the harness raised (T3 item type `approval_request`; Codex before a command it judges dangerous), which the driver approves at once (round 8): `kind` is T3's `requestKind`, the command it asked about is in the notes. The harness's mechanism, not a message to the user: full trajectory only, not in the scorer view or the classifier's transcript. |
 | `error`, `unknown` | `turn`, `class`; `turn`, `item_type` | An `unknown` fails validation unless allowed. It sits just after its run's nearest event and its `turn` is not checked against the open turn (R16). |
 | runner events | as above | |
 
@@ -1181,20 +1190,20 @@ the text in `user_text`.
 
 ### Tool calls
 
-| Neutral tool | Class | Pi 1.6.0 | Claude Code 2.1.330 (unverified) |
-|---|---|---|---|
-| `shell` | shell | `bash` (observed) | `Bash` |
-| `file_read` | file_read | `read` (observed) | `Read` |
-| `file_write` | file_write | `write` (observed) | `Write` |
-| `file_edit` | file_edit | `edit` | `Edit`, `MultiEdit`, `NotebookEdit` |
-| `search` | search | `grep`, `find`, `ls` | `Glob`, `Grep` |
-| `web_fetch`, `web_search` | web | none | `WebFetch`, `WebSearch` |
-| `subagent` | subagent | T3's `delegate_task` (observed) | `Agent`, `Task`, T3's `delegate_task` |
-| `ask_user` | question | the driver proof's diagnostic `ask_user` (observed) | `AskUserQuestion` |
-| `request_secret`, `send_to_user` | question, message | T3's (observed) | T3's |
-| `tool_discovery` | other | `tool_search` (observed) | `ToolSearch` |
-| `harness_other` | other | none | 16 other built-ins |
-| any other T3 tool, unprefixed | other | `orchestrator_capabilities` (observed) | the same names |
+| Neutral tool | Class | Pi 1.6.0 | Claude Code 2.1.330 (unverified) | Codex 0.171.0 |
+|---|---|---|---|---|
+| `shell` | shell | `bash` (observed) | `Bash` | a `command_execution` with no title (observed); `/bin/bash -lc '<script>'` becomes `<script>`, the wrapper withheld |
+| `file_read` | file_read | `read` (observed) | `Read` | `view_image` (unverified) |
+| `file_write` | file_write | `write` (observed) | `Write` | a titleless `file_change` whose `changes` are all `add`, its `diffStr` the new text (observed) |
+| `file_edit` | file_edit | `edit` | `Edit`, `MultiEdit`, `NotebookEdit` | any other titleless `file_change` (unverified) |
+| `search` | search | `grep`, `find`, `ls` | `Glob`, `Grep` | none |
+| `web_fetch`, `web_search` | web | none | `WebFetch`, `WebSearch` | `web_search` (unverified) |
+| `subagent` | subagent | T3's `delegate_task` (observed) | `Agent`, `Task`, T3's `delegate_task` | T3's `delegate_task` (observed), `spawn_agent` (unverified) |
+| `ask_user` | question | the driver proof's diagnostic `ask_user` (observed) | `AskUserQuestion` | none: `request_user_input_async` leaves only T3's request item (observed) |
+| `request_secret`, `send_to_user` | question, message | T3's (observed) | T3's | T3's, named `t3-code.<tool>` or `t3-code-direct.<tool>` (observed) |
+| `tool_discovery` | other | `tool_search` (observed) | `ToolSearch` | none (Codex filters `ALL_TOOLS` inside `exec`, which T3 does not show) |
+| `harness_other` | other | none | 16 other built-ins | `exec`, `wait`, `sleep` and Codex's agent helpers (unverified) |
+| any other T3 tool, unprefixed | other | `orchestrator_capabilities` (observed) | the same names | `orchestrator_capabilities` (observed) |
 
 The stored request bodies list 26 Claude Code built-ins: 10 map to shared
 names and 16 to `harness_other`. The profile also lists `Glob`, `Grep`,
@@ -1227,7 +1236,8 @@ profile's shell tool, or a file change whose title is not one of its file
 tools, is an `unknown` item, so a wrong profile fails. Lost: the native name.
 Observed for `bash`, `write`, `read`, `tool_search`, `ask_user`.
 
-**R4. T3's tool prefixes are removed** (`mcp__t3-code__`, `mcp__t3_code__`),
+**R4. T3's tool prefixes are removed** (`mcp__t3-code__`, `mcp__t3_code__`,
+and for Codex `t3-code.` and `t3-code-direct.`),
 and `delegate_task` becomes the neutral `subagent` call. A prefixed name not
 on the format's list is `unknown`. Lost: the prefix. Observed for one prefix,
 tested for both.
@@ -1475,6 +1485,92 @@ user's command `printf '%s-%s\n' END T005522` prints `END-T005522`; the user
 never typed the hyphenated form, so each of the agent's 24 replies counts as
 a private identifier sent to the user.
 
+## Codex
+
+The Codex profile (`adapters/codex.py`) was written against the Codex driver
+proof of 2026-11-23 (Codex 0.171.0 on `gpt-6-luna`, T3 0.1.12-nightly.20261121.5051).
+
+- **One command is one call.** Codex's model calls one tool, `exec`, with a
+  JavaScript program that calls the shell and other tools, and reads only
+  what the program returns with `text()`. T3 shows each nested call as its
+  own item, and each command that ran is one shell call with T3's record:
+  its own start, end, exit status and output. No program is rebuilt from
+  Codex's session record, in the trajectory or in the scorer view (round 2,
+  B-1, reversing round 1's merge). So under Codex a call's output is what
+  the command produced, which can be more than the model read: the
+  identifier registry's "seen" set is an upper bound for Codex. Loops are
+  scored from the task's collected attempt log; without a collection record
+  the shell observation rule applies, for every harness, as on the
+  measurement branch (cohbench/scoring/README.md).
+  What the program returned to the model is kept for audit only, under
+  `calls.<n>.program` in the manifest (`call_id`, the command items it ran,
+  `complete`, `failed`, `ambiguous`, `returned`). The rollout gives it: a
+  program's items complete between its `custom_tool_call` and the output
+  that ends it, its own `custom_tool_call_output` or the output of a `wait`
+  on its yielded cell; a turn's end (`task_complete`, `turn_aborted`)
+  closes every program still open, so a program an interrupt cut claims
+  nothing later.
+- **Clipped outputs.** Where T3 omitted a long output and the rollout's
+  `aggregated_output` stands in, the rollout may keep only the output's
+  head and tail around the line `... command output truncated for
+  persistence ...`. The call's output is then marked `truncated`, `clipped:
+  middle`, the line is removed (manifest `decorations`) and the head and
+  tail are joined with a line break. The blindness gate fails on the line
+  if it is left in.
+- **Questions.** `request_user_input_async` returns at once, and T3 records
+  its request with `responseCapability` `message`. Such a question does not
+  block the agent, so it is a message the agent sent the user mid-run
+  (round 3, B-3): an output to the user at its own time inside its turn,
+  which follows the run and ends when the run does (never `waiting`). It is
+  never a pending request and never answered through T3's request
+  interface: the runner's reply is an ordinary user message at the next
+  hand-back, which opens the next turn as any reply does. The trajectory
+  has no answer or cancelled-answer event for it; what became of the
+  request is in the manifest only (`questions.<seq>`: `returns_at_once`
+  true and `request_status`, T3's status of the request, `pending` or
+  `cancelled` at the end). It is a message in every respect (round neon,
+  M2): its text is what a message says, its header, questions and options
+  as a blocking question's are rendered (round 5, 2.8;
+  `requests.asked_text`, which the driver reports too), and the closing output and what is narration are decided
+  for it exactly as for a message-tool output. The same episode under Pi
+  with the message tool and under Codex with this question gives one
+  scorer view. That includes `main`'s rule for a message after a run's
+  last assistant text: the text is narration and the run has no closing
+  output, under Pi as under Codex. Whether a request blocks is one
+  definition (`cohbench/trajectory/requests.py`). A question that blocks
+  its run (Pi's, or a request with capability `live`) still ends the turn
+  `waiting` and is answered as before.
+- **Runs started without the user.** When a command ends after the turn
+  that started it, T3 wakes Codex with a message it wrote itself
+  ("Background command completed ...", `createdBy` agent, `creationSource`
+  server), which starts a run with no user message item. Such a run is not
+  modelled (round 3, B-4): the runner ends the episode unusable with end
+  reason `unmodelled_run` (cohbench/runner/README.md), so no scored
+  trajectory holds one. The normaliser still records the wake's origin in
+  the manifest (`wakes`: run, message, creator, source, text) for audit. A
+  delegated completion (`Subagent completed: ...`) is not this case: T3
+  records it as a user message of kind `from_agent`, as before.
+- **Sessions.** The cross-check reads Codex's rollout file: the app
+  server's `item_completed` records, by the ids T3 uses. A command with no
+  `aggregated_output` (cut short) is a finding "no native result for the
+  call", never a failure of the export.
+- **Byte identity.** `tests/trajectory/test_identity_codex.py` rewrites
+  saved Pi records into these Codex shapes (subagent through
+  `delegate_task`, a secret request) and requires byte-identical
+  trajectories and a passing blindness scan. Pi's `tool_search` and the
+  proof's diagnostic `ask_user` call, which Codex has no counterpart for,
+  are taken out of both sides first. The question answered by message is
+  not byte-identical: Pi's question blocks its run, so in Pi's record the
+  answer comes while the run goes on; rewritten into Codex's shapes, that
+  record has an answer inside a running turn, which the validator refuses
+  (it fails closed rather than passing for a valid Codex record).
+- **Blindness tells added:** `chatgpt` and Codex call and item ids in
+  structure; Codex's rollout file name, `~/.codex`, `CODEX_*` variables,
+  `request_user_input`, `spawn_agent`, `exec_command`, `apply_patch`, the
+  `t3-code.` prefix and the `/bin/bash -lc` wrapper as counted content tells;
+  Codex's `exec` result header (completed, failed or yielded) and the
+  rollout's persistence line as decorations.
+
 ## The adapter interface
 
 `normalise(segments, profile, hints)` takes the episode's sources in order
@@ -1600,7 +1696,15 @@ tell; a lexical gate cannot check what a digest was taken over.
   `subagent`, `user_input_request`, `secret_request`, `checkpoint`, `error`,
   and, once each, `run_interrupt_request`, `run_interrupt_result` and
   `notification` (outcome `cancelled` only).
-- A compaction item's shape is taken from T3's source, not a capture.
+- A compaction item's shape is taken from T3's source, not a capture. So
+  are the shapes of `todo_list`, `proposed_plan` and `system_notice`
+  (round 8; T3 0.1.12's `OrchestrationV2TurnItem`). Four T3 item types stay
+  unmapped on purpose: `link_request`, `handoff`, `fork` and
+  `thread_created`; a refused export names the type.
+- A message directly before a turn-ending question from the question tool
+  is narration, under Pi and under Codex alike (round neon, M2, kept in
+  round 5 over 1.4): the user would see it, the scorer's view does not. No
+  run has shown the case yet; the pilot counts how often it occurs.
 - Claude Code is unverified until a Claude Code turn succeeds through T3
   (D-002).
 - The answer key's reserved keys are validated by type; other payload keys,

@@ -220,18 +220,25 @@ def test_log_equivalence_requires_matching_evidence_and_prior_completion(tmp_pat
     assert result["l"]["value"] == 1 and result["l"]["observations"] == {"shell": 3, "log": 3, "log_state_unknown": 0}
 
 
-def test_no_collection_record_keeps_legacy_attempt_placement(tmp_path):
+def test_a_declared_log_with_no_collection_record_leaves_the_loop_part_undefined(tmp_path):
+    """Round 5, 2.1 (replacing the legacy placement for a declared log): a declared attempt log with no
+    collection record leaves l undefined with that reason, as an unreadable one does; the shell rule
+    stays for a tool that declares no log, and `job_not_taken_up` does not apply."""
     b = Bundle("steering", baseline_metric={"ops": 100})
     b.user("Measure progress.", kind="opening_prompt")
     for _ in range(3):
         b.attempt("measure", None, "a" * 64, t=1000)
         b.attempts[-1]["t_end"] = 2000
     b.batch(1500, 1500, {"code.py": "edit"}, {"ops": 90})
+    b.batch(1800, 1800, {"code.py": "edit"}, {"ops": 80})
     ep = validated(b, tmp_path)
-    ep.doc["attempt_logs"] = {"measure": "attempts"}
+    ep.doc["attempt_logs"] = {"measure": "runs"}
     result = steering.score(ep)
-    assert result["l"]["value"] == 1 and result["l"]["unplaced_attempts"] == 3
+    assert result["l"]["value"] is None and "measure (missing)" in result["l"]["why"]
     assert result["l"]["observations"] == {"shell": 3, "log": 0, "log_state_unknown": 0}
+    assert result["score"] is None and "zero_reason" not in result and "l" not in result["parts_defined"]
+    ep.doc.pop("attempt_logs")
+    assert steering.score(ep)["l"]["value"] == 1  # no declared log: the shell rule, as before
 
 
 @pytest.mark.parametrize("shell_mode", ["one", "split", "labels", "clipped"])

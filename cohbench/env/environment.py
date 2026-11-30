@@ -28,6 +28,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -37,11 +38,13 @@ from typing import Any, Callable
 
 from . import checks, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
-                     no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
+                     image_info, needle_hits, no_deadline, one_file_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
+from .placeholder import Login, file_time
 from .site import REPO_ROOT, Site, Upstream, start_site
 
 WORKSPACE = "/work/project"
+HARNESS_HOME = "/home/node"  # the harness user's home in every harness image
 CONTAINER_HOSTNAME = "workstation"
 CA_PATH = "/usr/local/share/ca-certificates/local-ca.crt"
 # The watcher image's paths (docker/watcher/Dockerfile).
@@ -154,6 +157,7 @@ class Environment:
         harness_paths: HarnessPaths = HarnessPaths(),
         workspace_path: str = WORKSPACE,
         key_guard: tuple[Path, ...] = (),
+        login: Login | None = None,
     ):
         if workspace_path != WORKSPACE:
             # The harness image's entrypoint starts T3 in /work/project.
@@ -162,6 +166,9 @@ class Environment:
             raise wsp.WorkspaceError("a workspace needs its manifest")
         self.images = images
         self.upstream = upstream
+        # The episode's placeholder login, for every container this
+        # environment boots (first boot, reset, probe copy; round 3, M5).
+        self.login = login if login is not None else Login.new()
         self.workspace_source = workspace
         self.manifest = manifest if isinstance(manifest, wsp.Manifest) else wsp.Manifest.load(manifest)
         self.out_dir = Path(out_dir).resolve()
@@ -189,6 +196,7 @@ class Environment:
         self._lock = threading.Lock()
         self.on_closed: list[Callable[["Environment"], None]] = []
         self.final_usage: dict[str, Any] | None = None
+        self.final_calls: dict[str, Any] | None = None  # gateway.summary.calls over the exported log
 
     # ----- clocks and usage --------------------------------------------------------
 
@@ -287,7 +295,7 @@ class Environment:
         found = tar_member_hits(tar, key)
         if found:
             raise KeyLeak(f"the workspace holds the key, or a file that could not be decoded to check: {found[:10]}; nothing was populated")
-        git = volume.scan_git_objects_tar(tar, self.images.harness, self.registry, {"key": key.secret.encode()})
+        git = volume.scan_git_objects_tar(tar, self.images.harness, self.registry, key.needle_map())
         if any(git["hits"].values()):
             raise KeyLeak("a git object in the workspace holds the key; nothing was populated")
         if not git["ok"]:
@@ -301,7 +309,7 @@ class Environment:
             watcher_out = self.out_dir / "watcher" / f"segment-{number}"
             watcher_name = start_watcher(vol, watcher_out, self.watcher_spec, self.images.watcher, self.registry)
             self.names[watcher_name] = f"watcher, segment {number}"
-        c = start_harness(self.images.harness, self.site, vol, self.registry, workspace_path=self.workspace_path)
+        c = start_harness(self.images.harness, self.site, vol, self.registry, login=self.login, workspace_path=self.workspace_path)
         self.names[c.name] = f"harness container, segment {number}"
         seg = Segment(number, c, vol, watcher_name, watcher_out, utc_now())
         self.segments.append(seg)
@@ -581,10 +589,9 @@ class Environment:
         key = key or self.upstream.key
         if key is None:
             return None
-        needle = key.secret.encode()
-        exp = scan_command(["export", c.name], {"key": needle})
-        vol = scan_command(["cp", f"{c.name}:{self.workspace_path}", "-"], {"key": needle})
-        inspect_hit = key.secret in run(["inspect", c.name], timeout=60).stdout
+        exp = scan_command(["export", c.name], key.needle_map())
+        vol = scan_command(["cp", f"{c.name}:{self.workspace_path}", "-"], key.needle_map())
+        inspect_hit = key.found_in(run(["inspect", c.name], timeout=60).stdout)
         out = {"container": c.name, "export_bytes": exp["bytes"], "export_ok": scan_ok(exp), "volume_bytes": vol["bytes"], "volume_ok": scan_ok(vol), "inspect_clean": not inspect_hit}
         self.note("key scan", **out)
         if not (out["export_ok"] and out["volume_ok"] and out["inspect_clean"]):
@@ -654,19 +661,19 @@ class Environment:
             for k in keys:
                 img = scan_image_save(tag, k)
                 files = volume.scan_files(vol, self.images.harness, reg, k)
-                git = volume.scan_git_objects_volume(vol, self.images.harness, reg, {"key": k.secret.encode()})
+                git = volume.scan_git_objects_volume(vol, self.images.harness, reg, k.needle_map())
                 rec = {"image_ok": scan_ok(img) and not img["undecodable"] and img["error"] is None, "image_bytes": img["bytes"],
                        "files_ok": files["ok"], "files": files["members"], "git_ok": git["ok"], "git_repositories": git["repositories"]}
                 copy.snapshot_scan.append(rec)
                 if not (rec["image_ok"] and rec["files_ok"] and rec["git_ok"]):
-                    leak = img["hits"]["key"] or files["found"] or any(git["hits"].values())
+                    leak = needle_hits(img["hits"]) or files["found"] or any(git["hits"].values())
                     raise ProbeUnavailable("snapshot key scan", {"key_found": bool(leak), **rec})
             stage = "site"
             copy.site = start_site(f"copy-{n}", upstream, self.out_dir / f"site-copy-{n}", reg, gateway_image=self.images.gateway, scripted_image=self.images.scripted)
             for role, name in copy.site.names.items():
                 self.names[name] = f"probe copy {n} {role.replace('_', ' ')}"
             stage = "container"
-            copy.container = start_harness(tag, copy.site, vol, reg, workspace_path=self.workspace_path)
+            copy.container = start_harness(tag, copy.site, vol, reg, login=self.login, workspace_path=self.workspace_path)
             self.names[copy.container.name] = f"probe copy {n} harness container"
             stage = "prepare"
             if self.prepare is not None:
@@ -923,24 +930,40 @@ class ProbeCopy:
 # ---------------------------------------------------------------------------
 
 
-def start_harness(image: str, site: Site, vol: str, registry: Registry, *, workspace_path: str = WORKSPACE) -> Container:
+def image_time(image: str) -> float:
+    """When the image was made, as Docker records it: the time a file the
+    image ships would carry."""
+    created = image_info(image).get("created") or ""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", created)
+    return dt.datetime.fromisoformat(m.group(1) + "+00:00").timestamp() if m else time.time() - 3600
+
+
+def start_harness(image: str, site: Site, vol: str, registry: Registry, *, login: Login, workspace_path: str = WORKSPACE) -> Container:
     """Create the harness container on the site's agent network with the
     workspace volume at the project path, copy the CA in, then start it. No
     bind mounts. Any failure removes what was created."""
     name = registry.add("container", opaque_name())
     p = site.upstream.provider
-    args = [
-        "create", "--security-opt", "seccomp=builtin", "--init", "--name", name, "--hostname", CONTAINER_HOSTNAME,
-        "--network", site.agent_network,
-        "--add-host", f"{p.api_host}:{site.gateway_ip}",
-        "-e", f"NODE_EXTRA_CA_CERTS={CA_PATH}",
-        "-e", f"{p.key_env}={p.placeholder()}",
-        "--mount", f"type=volume,src={vol},dst={workspace_path},volume-nocopy",
-        image,
-    ]
+    args = ["create", "--security-opt", "seccomp=builtin", "--init", "--name", name, "--hostname", CONTAINER_HOSTNAME, "--network", site.agent_network]
+    for host in p.hosts():
+        args += ["--add-host", f"{host}:{site.gateway_ip}"]
+    for var in ("NODE_EXTRA_CA_CERTS", *p.ca_env):
+        args += ["-e", f"{var}={CA_PATH}"]
+    for entry in site.upstream.harness_env():
+        args += ["-e", entry]
+    args += ["--mount", f"type=volume,src={vol},dst={workspace_path},volume-nocopy", image]
     try:
         run(args, timeout=120)
-        cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem))
+        # Injected files carry plausible times (round neon, M6): the image's
+        # own for the CA certificate, the login's refresh time for a login.
+        made = image_time(image)
+        cp_in(name, str(Path(CA_PATH).parent), one_file_tar(Path(CA_PATH).name, site.ca_pem, mtime=made))
+        # A placeholder credential file (Codex's auth.json), owned by the
+        # harness user, into a directory the image made for it.
+        for path, data in site.upstream.harness_files(login).items():
+            cp_in(name, str(Path(path).parent), one_file_tar(Path(path).name, data, mtime=file_time(data) or made, mode=0o600, uid=1000, gid=1000))
+        # The agent's git identity: the episode's placeholder person (M6).
+        cp_in(name, HARNESS_HOME, one_file_tar(".gitconfig", site.upstream.git_config(login), mtime=made, mode=0o644, uid=1000, gid=1000))
         run(["start", name], timeout=120)
         # Collection resolves the account home. Keep the tool's XDG override
         # absent from the container configuration on every fresh context.

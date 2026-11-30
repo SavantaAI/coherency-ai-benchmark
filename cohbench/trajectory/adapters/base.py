@@ -29,6 +29,10 @@ class NativeSession:
     calls: dict[str, dict[str, Any]] = field(default_factory=dict)  # call id -> {"name", "args", "order"}
     results: dict[str, dict[str, Any]] = field(default_factory=dict)  # call id -> {"text", "is_error"}
     synthetic_ids: set[str] = field(default_factory=set)  # assistant entries the harness made up (not the model)
+    # Native item id -> the model's call that ran it, for a harness whose one
+    # call runs several items (Codex's `exec` program): what that call
+    # returned to the model, for the manifest only.
+    programs: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,6 +115,12 @@ class Profile:
 
     def tool_args(self, tool: str, args: Any) -> ToolArgs:
         raise NotImplementedError
+
+    def file_change(self, item: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+        """The neutral tool of a T3 `file_change` item, by its title, and any
+        of its text fields (`newStr`, `oldStr`, `diffStr`) the profile reads
+        differently. None for a title this harness does not use."""
+        return self.file_change_titles.get(item.get("title")), None
 
     # -- output text -------------------------------------------------------
 

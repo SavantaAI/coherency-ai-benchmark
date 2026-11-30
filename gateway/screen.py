@@ -76,8 +76,10 @@ def sse_data(event: bytes, strip_bom: bool = True) -> bytes | None:
 class Screen:
     """Checks units against the loaded keys."""
 
-    def __init__(self, secrets: list[str]):
-        self.secrets = [s for s in secrets if s]
+    def __init__(self, secrets: list[str], labels: list[str] | None = None):
+        kept = [(s, lab) for s, lab in zip(secrets, labels if labels is not None and len(labels) == len(secrets) else [None] * len(secrets)) if s]
+        self.secrets = [s for s, _ in kept]
+        self.labels = [lab for _, lab in kept]
         self._bytes = [s.encode() for s in self.secrets]
 
     def _has(self, data: bytes) -> bool:
@@ -103,6 +105,16 @@ class Screen:
             return True
         payload = sse_data(data)
         return payload is not None and self._scan(payload)
+
+    def which(self, data: bytes) -> list[str]:
+        """The classes of the needles a unit matched (round 8, item 1), for
+        the request log: labels only, never a value; `unlabelled` for a
+        secret loaded without one. Asked only after a unit was flagged."""
+        views = [data, unescape(data)]
+        payload = sse_data(data)
+        if payload is not None:
+            views += [payload, unescape(payload)]
+        return sorted({(self.labels[i] or "unlabelled") for i, s in enumerate(self._bytes) if any(s in v for v in views)})
 
     def head(self, reason: str, headers: list[tuple[str, str]]) -> bool:
         if not self.secrets:

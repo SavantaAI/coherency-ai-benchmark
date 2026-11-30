@@ -19,6 +19,17 @@ the images that record says its call built or pulled.
 An episode removes its own containers, networks, volumes and snapshot
 (probe copy) images, by exact name.
 
+Harness images (`images.HARNESS_BUILD_ARGS`, each on `docker/base`):
+
+| Harness | Recipe | Pinned version | Settings in the image |
+|---|---|---|---|
+| `pi` | `docker/pi` | `@earendil-works/pi-coding-agent` 1.6.0 | `PI_OFFLINE=1`, no version check, no telemetry |
+| `claude` | `docker/claude` | `@anthropic-ai/claude-code` 2.1.330 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `codex` | `docker/codex` | `@openai/codex` 0.171.0 (published 2026-11-20; `codex --version` prints `codex-cli 0.171.0`) | `/etc/codex/config.toml` (Codex's system layer, root-owned): analytics, ChatGPT apps and the plugin catalog off. Every other setting at Codex's defaults |
+
+The gateway and scripted server images run Python 3.14 (`python:3.14.4-slim-bookworm`)
+for `compression.zstd`: Codex compresses its request bodies.
+
 ### Image input fingerprints
 
 Every locally built image carries a SHA-256 recipe fingerprint in the
@@ -126,23 +137,78 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   `Site.copy_logs(role, dest, keys)` copies a service's log directory out of
   its container through Docker into memory, scans it for every key, and
   unpacks it into a private (0700) directory.
-- **Provider.** `Upstream.real(key_file, provider=ANTHROPIC)` or
-  `Upstream.scripted(script)`. A `Provider` names the gateway route, the
-  API host the harness resolves to the gateway, the upstream URL, and the
-  placeholder credential's variable and shape in the harness container.
-  Only Anthropic is defined and exercised; another vendor needs a
-  `Provider`, a gateway route of that name and the harness's model slug.
+- **Provider.** `Upstream.real(credential_file, provider=...)` or
+  `Upstream.scripted(script, provider=...)`. A `Provider` names the gateway
+  route, the API host the harness resolves to the gateway, the hosts the
+  gateway only refuses (a token refresh endpoint, also resolved to the
+  gateway), the upstream URL, the credential kind and its path in the
+  gateway, how the harness finds the gateway's CA, and the placeholder in
+  the harness container. Three are defined (`site.PROVIDERS`):
+
+  | Provider | Gateway route | Credential | Placeholder in the harness container | Exercised |
+  |---|---|---|---|---|
+  | `ANTHROPIC` | `anthropic` | an API key file | `ANTHROPIC_API_KEY` | Pi, live and scripted |
+  | `CHATGPT` | `chatgpt` | the Codex CLI's `auth.json` in ChatGPT mode, read only, never refreshed | the harness user's `~/.codex/auth.json`, plus `CODEX_CA_CERTIFICATE` | Codex, live on the owner's subscription and scripted |
+  | `ANTHROPIC_OAUTH` | `anthropic_oauth` | a Claude subscription's bearer OAuth token file | `CLAUDE_CODE_OAUTH_TOKEN` | unit tests with made-up tokens only |
+
+  The `CHATGPT` placeholder (`placeholder_chatgpt_auth`,
+  `env/placeholder.py`) is an `auth.json` with the form of an ordinary
+  login, one per episode: the episode owns it (round 3, M5). The driver's
+  `Episode` makes a `placeholder.Login` (a secret, random, never the task
+  seed, never written, and an instant) once, and hands it to the
+  `Environment`, which boots every container of the episode with it (the
+  first boot, after a reset, a snapshot copy, a probe copy on a live or a
+  scripted upstream; `Upstream.harness_files(login)`). Two episodes never
+  share one, even on one `Upstream`; the driver proof makes one per run.
+  Where the real login repeats one value, the placeholder repeats one value
+  whatever its length (`chatgpt_account_user_id` is the user id, `__` and
+  the account id; round neon, M6). The login file's modification time is
+  its own `last_refresh`; the CA certificate's is the image's (never the
+  epoch). The agent's `~/.gitconfig`, written at every container's start
+  for every harness, names an ordinary person: the one the episode's
+  placeholder login names (`placeholder.person`, the same draw), so Pi gets
+  one from the same seed; the image bakes in no git identity.
+  Its shape comes from the real login: the same fields, claims and value
+  lengths (`placeholder.shape_of` keeps kinds and lengths, never a value),
+  and only claim names on the known list (`KNOWN_CLAIMS`, those of the
+  logins seen on 2026-11-23); any other name is dropped, so no
+  account-indexed key passes through. It is internally consistent: the ID
+  token's `at_hash` is the left half of the access token's SHA-256, the
+  subject, user, account and session ids repeat across both tokens, and both
+  tokens have one issue time. Its identity is invented: an address in one of
+  several patterns and lengths at one of twenty mail domains, a random
+  account id and user id. Its JWT signatures have the real length. It was
+  signed in weeks ago, its access token issued hours to days ago, and that
+  token expires ten days after issue. A generated login is drawn again if
+  any of dev, local, test, example, placeholder, fake or the like appears in
+  it, decoded payloads included, at most 64 times, then a clear
+  `ValueError`. The plan type is the one value copied from the real login,
+  the one exception to "shape only": Codex behaves by it (the models and
+  limits it shows). The values every ChatGPT login shares (issuer,
+  audience, scopes, `auth_mode`) are written from code. `Provider.load` reads the login
+  with `docker.load_chatgpt_auth`, which refuses one that has expired, expires
+  within 10 minutes, or has no readable expiry, with the hint to run `codex`
+  once on the host.
+  The driver's `Episode.open` then refuses a login whose access token will
+  not outlast the episode's time budget plus 30 minutes (6 hours plus 30
+  minutes for an episode with no budget), with the same hint. The `KeySource` of a login holds its whole text (what the
+  gateway gets) and scans for each token and the account id separately
+  (`KeySource.needles`); every scan in this package uses all of them.
 - **Real upstream.** The gateway reaches the upstream URL over a plain
-  egress network. `Upstream.real` reads the key file once into a
-  `KeySource` snapshot. The gateway container is created first, the
-  snapshot's bytes are copied into it from memory (`docker cp` of a one-file
-  tar) as `/run/secrets/anthropic_key`, owned by the gateway's uid 10001 with
-  mode 0400, and only then is it started. So the gateway can read it whatever
-  the host user and uid mapping (a bind mount of a host file owned by
-  another uid would be unreadable on native Linux), no copy is left on the
-  host, and every key scan uses the same bytes, so a key rotated during an
-  episode cannot make the two differ. The scripted upstream's placeholder
-  key goes in the same way. The key file may not lie inside, or be, the
+  egress network. `Upstream.real` reads the key file once per episode into a
+  `KeySource` snapshot. The gateway container is created with stdin open
+  (`docker create -i`, `GATEWAY_CREDENTIAL_STDIN=1`, the route's credential
+  path set to `-`) and started attached (`docker.start_with_stdin`): the
+  snapshot's bytes go down the pipe, stdin closes, the gateway reads them
+  into memory, and the attach client is stopped once the gateway's CA
+  appears. The write cannot block the launcher: a container that does not
+  read its stdin within the timeout is killed (`DockerError`). The
+  credential is never in an image, in the container's writable layer or on
+  a mount, and the host file is never bind-mounted. The gateway container
+  starts with `--ulimit core=0`. Every key
+  scan uses the same bytes, so a key rotated during an episode cannot make
+  the two differ. The API key route and the scripted upstream's placeholder
+  key go the same way. The key file may not lie inside, or be, the
   workspace directory or the output directory.
 - **Scripted upstream.** A scripted server (cohbench/scripted) on a second
   internal network shared with the gateway only; the gateway's route points
@@ -156,7 +222,8 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   container mounts it at `/work/project` with `volume-nocopy`. The path is
   fixed: the harness image's entrypoint starts T3 there, so another path is
   refused. There is no bind mount into the harness container: the CA
-  certificate is copied in with `docker cp` before its first start.
+  certificate, and a provider's placeholder file, are copied in with
+  `docker cp` before its first start.
 - **Watcher** (cohbench/watcher). Started before the harness container, as
   cohbench/watcher/README.md ("Docker") and docker/watcher/Dockerfile
   require: started as root with `--cap-drop ALL --cap-add SETUID --cap-add

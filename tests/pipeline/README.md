@@ -92,6 +92,21 @@ selected those log observations.
 uv run --isolated --python 3.12 python -m tests.pipeline.real runs/self-check-ROOT/suite runs/self-check-ROOT/first runs/self-check-live
 ```
 
+`--harness codex` runs the same five cases under Codex 0.171.0, still on the
+scripted model API (its Responses front, cohbench/scripted/README.md), with
+model name `gpt-6-luna`. No live model is called either way. On 2026-11-23
+all five passed under Codex in one run, every sub-score equal to Part A's,
+taking 90.0, 103.7, 107.6, 218.8 and 303.3 seconds in case order; the live
+Steering ideal and worst bundles held 4 and 9 log attempts, and both long
+cases recorded the reset at the hand-back.
+
+Each harness's run writes its own output directory (`runs/pipeline-live-pi-...`,
+`runs/pipeline-live-codex-...`), so the score files of two harnesses never
+share one; a report over both reads the two directories apart (round 2,
+R2-S4). The episode id is derived without the harness and the model
+(`real.episode_id`, round 1's B-V1), so the same case has the same id under
+both.
+
 Replace `ROOT` with the directory from a passing pytest run. The module
 checks the reference expectations, reports and determinism before opening
 Docker. Its output directory must be new. It uses only the scripted API,

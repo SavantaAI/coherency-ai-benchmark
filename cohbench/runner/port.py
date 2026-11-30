@@ -38,9 +38,10 @@ class EpisodeFailure(RuntimeError):
     one, from any call, probes included, ends the episode as driver_failure."""
 
     def __init__(self, message: str = "", *, fatal: bool = True, unsent: bool = False, done: list[str] | None = None,
-                 not_sent: list[str] | None = None):
+                 not_sent: list[str] | None = None, reason: str | None = None):
         super().__init__(message)
         self.fatal = fatal
+        self.reason = reason  # an end reason of its own (`subscription_limit`), else driver_failure
         self.unsent = unsent  # nothing (of `not_sent`) reached T3
         self.done = list(done or [])  # what did happen (a reset's handoff, a secret's decline)
         self.not_sent = list(not_sent or [])  # what did not reach T3 (the continuation, the refusal's words)
@@ -55,11 +56,12 @@ class ExportRejected(RuntimeError):
     is where it failed, `reasons` says why, and `report` is the driver's
     export report as far as it got (empty when it gave none)."""
 
-    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
+    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None, end_reason: str | None = None):
         super().__init__(f"export rejected ({stage}): " + "; ".join(reasons[:10]))
         self.stage = stage
         self.reasons = reasons
         self.report = dict(report or {})
+        self.end_reason = end_reason  # the driver's own rerun reason for it (round 5, 1.2), else None
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class Turn:
     closing: str | None = None  # the item id of the output that closed the turn (final, question or secret), or None; never a progress message
     started_by_t3: tuple[str, ...] = ()
     at: str | None = None  # D-037: when the hand-back happened, as the driver saw it (a silent one has no closing output to date it)
+    unmodelled_runs: tuple[str, ...] = ()  # runs T3 started on its own (round 3, B-4): the episode is unusable
 
 
 @dataclass(frozen=True)
@@ -197,11 +200,16 @@ class MarkAck:
 @dataclass(frozen=True)
 class Usage:
     """Token totals so far. `tokens` None means unavailable; `complete` False
-    means some calls had no usage. `raw` is the gateway summary as given."""
+    means some calls are not settled (more usage may still come). Once every
+    call is settled `tokens` is a number. `tokens_unknown` counts settled
+    calls whose tokens are not known (cancelled by the client on a
+    subscription route), which alone never makes usage incomplete (round
+    neon, m1). `raw` is the gateway summary as given."""
 
     tokens: int | None
     complete: bool = True
     raw: dict[str, Any] = field(default_factory=dict)
+    tokens_unknown: int = 0
 
 
 @dataclass(frozen=True)
@@ -218,6 +226,12 @@ class Description:
     t3_version: str | None
     driver_version: str | None
     model: str
+    # What the run was configured with (A-S3; round neon, m2; round 7, ruling b): the model's
+    # settings (a model option under its shared key, such as `reasoning`) and the harness's own.
+    settings: dict[str, str] = field(default_factory=dict)
+    harness_settings: dict[str, str] = field(default_factory=dict)
+    # How the harness takes a correction while it works (R4-05), None: not observed.
+    correction_delivery: str | None = None
 
 
 @dataclass
@@ -269,6 +283,10 @@ class EpisodeSpec:
     metric_timeout_s: float | None
     out_dir: Path  # the driver's working directory inside the episode's staging directory
     collect: tuple[dict[str, str], ...] = ()
+    # The task's elapsed budget in seconds (None: none set). A subscription
+    # login must outlive it, with a margin, before the episode starts.
+    time_budget_s: float | None = None
+    model_options: tuple[tuple[str, str], ...] = ()  # an explicit override of the harness's model options
 
 
 class EpisodePort(Protocol):

@@ -87,7 +87,10 @@ def read_index(path: Path, require_plan: bool = False) -> dict[str, dict[str, An
             raise ReportError(f"index entry {eid}: a configuration names model and harness; settings and harness_settings are objects, and other values are strings or numbers")
         if require_plan:
             # The specification's section 3: the pinned T3 Code version is part of every configuration.
-            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "t3_version", "settings") if k not in c or c[k] == "" or (k == "settings" and not isinstance(c[k], dict))]
+            # Round 5, 2.6: an absent `settings` is an empty one, as in the identity (which drops an empty one).
+            missing = [k for k in ("model", "harness", "harness_version", "driver_version", "t3_version") if k not in c or c[k] == ""]
+            if "settings" in c and not isinstance(c["settings"], dict):
+                missing.append("settings")
             if missing:
                 raise ReportError(f"index entry {eid} ({c['model']} in {c['harness']}): required plan configuration lacks {', '.join(missing)}")
     return doc["episodes"]

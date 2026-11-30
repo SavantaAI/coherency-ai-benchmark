@@ -540,3 +540,40 @@ def test_an_unsent_continuation_then_a_cutoff_exports(ad, tmp_path: Path) -> Non
     ep.runner_events[0]["continuation"] = "launched"
     with pytest.raises(ExportRejected, match="continuation is unsent, the driver's launched"):
         a.export(tmp_path / "y", h)
+
+
+def test_a_question_that_does_not_block_is_a_message_beside_a_blocking_request(ad) -> None:
+    """Round 4, R4-04: the driver gives it the message kind, so the runner
+    never holds it among the requests waiting for a reply when a real
+    blocking request shares the hand-back; its text is rendered as the view
+    renders the question."""
+    a, ep = ad
+    a.start("Hello.")
+    q = Question("Fast or slow?", ["fast", "slow"], "t1", "item-q", "req-q", ["q1"],
+                 raw={"questions": [{"id": "q1", "question": "Fast or slow?", "options": [{"label": "Fast", "value": "fast"}, {"label": "Slow", "value": "slow"}]}]})
+    async_raw = {"type": "user_input_request", "requestId": "req-a", "questions": [{"id": "a1", "question": "Which job should I keep?", "options": []}]}
+    ep.turn = DTurn("question", question=q, outputs=[
+        {"kind": "message", "text": "Which job should I keep?", "item_id": "item-a", "run_id": "r1", "delivered_utc": "x", "raw": async_raw},
+        {"kind": "question", "text": "Fast or slow?", "item_id": "item-q", "run_id": "r1", "delivered_utc": "y"}])
+    t = a.wait(2.0)
+    assert [(o.kind, o.item_id) for o in t.outputs] == [("message", "item-a"), ("question", "item-q")] and t.pending.item_id == "item-q"
+    assert t.outputs[0].text.startswith("Which job should I keep?")
+
+
+def test_settled_usage_has_a_number_of_tokens_and_unknown_tokens_are_a_separate_fact(ad) -> None:
+    """Round neon, m1: an episode whose first calls were cancelled by the
+    client before any completed has every token field None in the gateway's
+    summary with status complete; the tokens known are then 0, never None,
+    and the count of calls whose tokens are not known is reported apart,
+    which alone never makes usage incomplete."""
+    a, ep = ad
+    a.start("Hello.")
+    ep.usage_doc = {"calls": 2, "input_tokens": None, "cached_input_tokens": None, "cache_write_tokens": None, "output_tokens": None,
+                    "calls_not_complete": 0, "calls_client_cancelled": 2, "usage_status": "complete"}
+    u = a.usage()
+    assert (u.tokens, u.complete, u.tokens_unknown) == (0, True, 2)
+    ep.usage_doc = {**ep.usage_doc, "calls": 3, "input_tokens": 10, "output_tokens": 4, "calls_client_cancelled": 1}
+    u = a.usage()
+    assert (u.tokens, u.complete, u.tokens_unknown) == (14, True, 1)
+    ep.usage_doc = {**ep.usage_doc, "calls_not_complete": 1, "usage_status": "partial", "input_tokens": None, "output_tokens": None}
+    assert a.usage().tokens is None and not a.usage().complete

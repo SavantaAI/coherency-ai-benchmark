@@ -73,7 +73,7 @@ import pytest  # noqa: E402
 from .conftest import no_events  # noqa: E402
 
 
-@pytest.mark.parametrize("where", ["origin", "excluded", "episode_end_log"])
+@pytest.mark.parametrize("where", ["notice", "origin", "excluded", "episode_end_log"])
 def test_4b_a_failed_lookup_or_log_write_at_the_end_is_a_rerun(run_factory, monkeypatch, where):
     # The reviewer's cases: a ValueError injected into the final clock-origin lookup, the final excluded-interval
     # lookup, or the raw episode_end log write each left the episode usable and finished.
@@ -91,6 +91,17 @@ def test_4b_a_failed_lookup_or_log_write_at_the_end_is_a_rerun(run_factory, monk
         finally:
             state["final"] = False
     monkeypatch.setattr(R.Runner, "_clock_ms_at", clock_ms_at)
+
+    if where == "notice":
+        real_elapsed = R.Runner.elapsed_ms
+
+        def elapsed_ms(self):
+            state["final"] = self._strict_clock and self._noticed_ms is None
+            try:
+                return real_elapsed(self)
+            finally:
+                state["final"] = False
+        monkeypatch.setattr(R.Runner, "elapsed_ms", elapsed_ms)
 
     def raise_once():
         if state["final"] and not state["raised"]:
@@ -112,7 +123,7 @@ def test_4b_a_failed_lookup_or_log_write_at_the_end_is_a_rerun(run_factory, monk
 
     def factory(spec):
         ep = original(spec)
-        if where == "origin":
+        if where in ("notice", "origin"):
             origin = ep.origin_utc
             ep.origin_utc = lambda: (raise_once(), origin())[1]
         elif where == "excluded":
@@ -123,6 +134,8 @@ def test_4b_a_failed_lookup_or_log_write_at_the_end_is_a_rerun(run_factory, monk
     run.go()
     assert state["raised"]
     assert run.outcome.status == "failed" and run.outcome.end_reason != "finished", (run.outcome.status, run.outcome.end_reason)
+    if where == "notice":
+        assert "the episode clock could not be read" in run.outcome.detail
 
 
 # 4c: reopens compare with the previous check-in ------------------------------------------------------------------

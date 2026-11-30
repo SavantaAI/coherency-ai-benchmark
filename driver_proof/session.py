@@ -55,7 +55,9 @@ class Sent:
 class Workspace:
     """One harness container with its own gateway topology."""
 
-    def __init__(self, harness: Harness, image: str, key: dk.KeySource, rec: Recorder, label: str, gateway_image: str):
+    def __init__(self, harness: Harness, image: str, key: dk.KeySource, rec: Recorder, label: str, gateway_image: str, login=None):
+        # The run's placeholder login, one per proof run (round 3, M5).
+        self.login = login
         self.harness = harness
         self.image = image
         self.key = key
@@ -76,6 +78,8 @@ class Workspace:
         self.registered: list[tuple[str, str]] = []
         self.restarted: list[tuple[subprocess.Popen, list[str]]] = []
         self.snaps: dict[str, dict[str, Any]] = {}
+        self._gw_root: Path | None = None  # the last copy of the gateway's log (gateway_log)
+        self._gw_copy: Path | None = None
 
     @property
     def gateway_dir(self) -> Path:
@@ -84,7 +88,7 @@ class Workspace:
     # ----- lifecycle -------------------------------------------------------
 
     def start(self, *, from_image: str | None = None, add_project: bool = True) -> None:
-        self.topo = dk.start_topology(self.label, self.gateway_image, self.key, self.gateway_dir / "log", self.registered)
+        self.topo = dk.start_topology(self.label, self.gateway_image, self.key, self.gateway_dir / "log", self.registered, provider=self.harness.provider)
         self.rec.facts.setdefault("docker_names", {})[self.label] = dict(self.topo.names)
         self.rec.event("gateway started", label=self.label, gateway=self.topo.gateway.name, subnet=self.topo.subnet, gateway_ip=self.topo.gateway_ip)
         self.boot(from_image or self.image, add_project=add_project)
@@ -95,7 +99,7 @@ class Workspace:
         assert self.topo is not None
         tag = self.label + (f" {phase}" if phase else "")
         t0 = time.time()
-        self.c = dk.start_harness(image, self.topo, label=self.label, cleanup=self.registered, workspace_tar=workspace_tar)
+        self.c = dk.start_harness(image, self.topo, label=self.label, cleanup=self.registered, workspace_tar=workspace_tar, login=self.login)
         t_started = time.time()
         self.rec.facts.setdefault("docker_names", {}).setdefault(self.label, {})[f"harness_container{(' ' + phase) if phase else ''}"] = self.c.name
         self.rec.event("container started", container=self.c.name, image=image, phase=phase)
@@ -215,6 +219,7 @@ class Workspace:
                     self.rec.save_text(f"server-log-{self.label}-restart-{n + 1}.txt", "".join(lines))
                 self.restarted = []
         finally:
+            self.final_credential_check()
             if self.registered:
                 results = dk.remove_registered(self.registered)
                 self.cleanup += results
@@ -224,9 +229,59 @@ class Workspace:
                     self.registered = []
                     self.topo = None
                     self.c = None
+            if self._gw_root is not None:
+                import shutil
+
+                shutil.rmtree(self._gw_root, ignore_errors=True)
+                self._gw_root = self._gw_copy = None
+
+    def gateway_log(self) -> Path:
+        """The gateway's log directory read as the episode code reads it,
+        by the one function for it (cohbench/driver/gateway_log.py; round 3,
+        M2, and round 4, A-6): copied out of the gateway container through
+        Docker, scanned for the key, unpacked into a private directory, every
+        failure retried, then the proof blocked: a log not read never passes.
+        Once the gateway is gone, its last copy."""
+        import shutil
+        import tempfile
+
+        from cohbench.driver import gateway_log
+        from cohbench.env.docker import KeyLeak
+
+        if self.topo is None:
+            if self._gw_copy is None:
+                raise Blocked("the gateway's log was never read", {"label": self.label})
+            return self._gw_copy
+        fresh = Path(tempfile.mkdtemp(prefix=f"proof-gateway-{self.label}-"))
+        try:
+            gateway_log.read(self.topo.gateway.name, [self.key], dest=fresh / "log")
+        except KeyLeak:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise Blocked("the gateway's log held the key; nothing written", {"label": self.label}) from None
+        except gateway_log.LogUnread as exc:
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise Blocked(str(exc), {"label": self.label}) from None
+        if self._gw_root is not None:
+            shutil.rmtree(self._gw_root, ignore_errors=True)
+        self._gw_root, self._gw_copy = fresh, fresh / "log"
+        return self._gw_copy
+
+    def final_credential_check(self) -> None:
+        """The last check of this gateway, on its log after it has stopped
+        (round 4, A-6): a credential record there, or a log that cannot be
+        read, blocks the proof with the episode code's message."""
+        if self.key.kind != "chatgpt_auth" or self.topo is None:
+            return
+        try:
+            dk.run(["stop", "-t", "10", self.topo.gateway.name], check=False, timeout=60)
+            self.check_credential()
+        except Blocked as exc:
+            self.rec.block(exc.cause, exc.detail)
+        except Exception as exc:  # noqa: BLE001
+            self.rec.block(f"the gateway could not be stopped for its last credential check: {type(exc).__name__}: {exc}"[:300], {"label": self.label})
 
     def gateway_records(self) -> list[dict[str, Any]]:
-        return gatewaylog.load(self.gateway_dir / "log")
+        return gatewaylog.load(self.gateway_log())
 
     # ----- driving threads (WebSocket RPC) ---------------------------------
 
@@ -418,13 +473,36 @@ class Workspace:
             st = self.state(tid, run_id)
             if st["kind"] in until:
                 self.rec.event("wait done", thread_id=tid, run_id=run_id, kind=st["kind"], run_status=st["run_status"])
+                self.check_credential()
                 return st
             if st["kind"] == "finished" and "finished" not in until:
                 self.rec.event("wait ended early", thread_id=tid, run_id=run_id, kind=st["kind"], run_status=st["run_status"])
+                self.check_credential()
                 return st
             if time.time() > deadline:
                 raise TimeoutError(f"run {run_id} still {st['kind']}/{st['run_status']} after {timeout_s}s")
             time.sleep(poll_s)
+
+    def check_credential(self) -> None:
+        """A2-B1, as the episode driver does: at every hand-back, at the end
+        of every operation (round 3, M1) and, last, on the stopped gateway's
+        log (round 4, A-6), whatever the run's status, a credential record
+        since the last look blocks the proof with the episode code's message
+        and renewal hint, read by the one function for it."""
+        if self.key.kind != "chatgpt_auth" or self.topo is None:
+            return  # an API key route, or no gateway was ever started
+        from cohbench.driver import gateway_log
+
+        seen = self.__dict__.setdefault("_credential_seen", set())
+        try:
+            records = gateway_log.read(self.topo.gateway.name, [self.key])
+        except gateway_log.LogUnread as exc:
+            raise Blocked(str(exc), {"label": self.label}) from None
+        spent = [r for r in records if r.get("id") not in seen and gateway_log.refused(r)]
+        seen.update(r.get("id") for r in records)
+        if spent:
+            raise Blocked(gateway_log.message(spent),
+                          {"gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]]})
 
     def require_completed(self, st: dict[str, Any], what: str) -> bool:
         """True if the run completed. Raises Blocked when the run did not complete
@@ -434,6 +512,11 @@ class Workspace:
             return True
         refused = self.gateway_refusals(st["snap"], st["run_id"])
         if refused["refused"]:
+            if self.key.kind == "chatgpt_auth" and any(r.get("credential_problem") for r in refused["gateway_refusals"]):
+                # The login was rejected or has expired. Never refreshed here.
+                from gateway.credentials import RENEW_HINT
+
+                raise Blocked(f"the ChatGPT login was rejected or has expired; {RENEW_HINT}", {"what": what, "run_status": st["run_status"], **refused})
             raise Blocked("model API refused the harness's requests", {"what": what, "run_status": st["run_status"], **refused})
         return False
 
@@ -473,7 +556,14 @@ class Workspace:
             if t not in {r["_thread"] for r in fresh}:
                 others += [dict(r, _thread=t) for r in sn["projection"]["runs"]]
         texts = [m["text"] for m in proj.get("messages", []) if m.get("runId") == run_id and m.get("role") == "user"]
-        bound = gatewaylog.bind_to_run(self.gateway_dir / "log", self.gateway_records(), run, others, texts)
+        records = self.gateway_records()
+        spent = [r for r in gatewaylog.in_window(records, run.get("startedAt"), run.get("completedAt")) if r.get("credential_problem")]
+        if spent and run.get("status") in TERMINAL:
+            # The gateway's explicit record that the login is spent decides alone (A-B1).
+            return {"refused": True, "run_terminal": True, "bound_requests": 0, "ambiguous_requests": 0, "unreadable_threads": [], "content_confirmed": 0,
+                    "gateway_refusals": [{k: r.get(k) for k in ("time", "path", "status", "gateway_error", "credential_problem")} for r in spent[:5]],
+                    "harness_native_errors": [], "t3_run_errors": self.run_errors(snap, run_id), "reason": "the login behind the gateway is spent"}
+        bound = gatewaylog.bind_to_run(self.gateway_log(), records, run, others, texts)
         refused = gatewaylog.refusals(bound["bound"])
         terminal = run.get("status") in TERMINAL
         # An unreadable thread in the tree may hold a run that overlaps: no block.
@@ -606,7 +696,17 @@ const s=require('node:sqlite');
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            return {}
+            data = {}
+        if not data.get("version"):
+            # Not every T3 provider caches its status in a file of its own
+            # name; the version is also in the server's provider list.
+            try:
+                cfg = self.api.rpc("server.getConfig", {}) if self.api is not None else {}
+                prov = next((p for p in (cfg.get("providers") or []) if p.get("instanceId") == self.harness.provider_instance), None) if isinstance(cfg, dict) else None
+                if prov:
+                    data = {**data, **prov}
+            except Exception:  # an observation; the check below says what was found
+                pass
         return {k: data.get(k) for k in ("displayName", "version", "status", "installed", "enabled", "auth")}
 
 

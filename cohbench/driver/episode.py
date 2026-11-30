@@ -33,6 +33,7 @@ images from `provision` stay.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import dataclasses
 import json
 import signal
@@ -47,11 +48,14 @@ from cohbench.env import Environment, HarnessPaths, Upstream, WatcherSpec, utc_n
 from cohbench.env.docker import Container, DockerError, KeyLeak, deadline as docker_deadline, no_deadline, write_scanned
 from cohbench.env.environment import WORKSPACE, HandoffFailed, MainNotResumed, ProbeUnavailable
 from cohbench.env.images import Images
+from cohbench.env.placeholder import Login
+from cohbench.trajectory.requests import asked_text
 
 from . import turns
 from .harness import DRIVER_REF_NAMESPACES, PI_DIALOG_EXTENSION_NAME, Harness, harness as get_harness, instruction_files
 from .t3 import T3
 from .t3client import NODE_MARGIN_S, RpcFailure, RpcUnsent, T3Error, new_id
+from . import gateway_log
 from .usage import instant, read_calls, settled_usage
 
 
@@ -72,9 +76,62 @@ class DriverFailure(EpisodeError):
     failed before anything was sent): nothing changed, and the call may be
     retried."""
 
+    end_reason: str | None = None  # an end reason of its own, for a failure that has one
+
     def __init__(self, message: str, *, fatal: bool = True):
         super().__init__(message)
         self.fatal = fatal
+
+
+class SubscriptionLimit(DriverFailure):
+    """The subscription's usage is exhausted or does not include what was
+    asked (the gateway's `account_problem`): the benchmark's failure, not the
+    agent's. The episode is rerun with end reason `subscription_limit`
+    (round neon, M3)."""
+
+    end_reason = "subscription_limit"
+
+
+class LoginRefused(DriverFailure):
+    """The subscription login was refused before the episode could start: its
+    access token expires too soon or has no readable expiry, or the file is
+    not a usable login. The account's state, not the instance's: rerun with
+    end reason `login_refused`, never counted toward an instance's rerun
+    limit (round 5, 1.2)."""
+
+    end_reason = "login_refused"
+
+
+class ApprovalUnanswered(DriverFailure):
+    """An approval request the harness raised could not be answered: the
+    run would wait on it until the time budget. The machinery's failure:
+    rerun with end reason `approval_unanswered`, at once (round 8)."""
+
+    end_reason = "approval_unanswered"
+
+
+class GatewayRefusal(DriverFailure):
+    """The benchmark's gateway refused or cut a call it relays (a response
+    the credential screen withheld, a projection that failed, a body it
+    could not screen; `gateway_log.GATEWAY_REFUSALS`): the machinery's
+    failure, not the agent's. Rerun with end reason `gateway_refusal`
+    (round 5, 1.2)."""
+
+    end_reason = "gateway_refusal"
+
+
+class ProviderFailure(DriverFailure):
+    """A turn failed while its last model call ended in an upstream 5xx or a
+    transport failure on the way: the provider's failure, not the agent's.
+    Rerun with end reason `provider_failure` (round 5, 1.2)."""
+
+    end_reason = "provider_failure"
+
+
+def classified(message: str, reason: str | None) -> DriverFailure:
+    """The driver failure for a gateway problem found in its records, by its end reason."""
+    return {"subscription_limit": SubscriptionLimit, "gateway_refusal": GatewayRefusal, "provider_failure": ProviderFailure,
+            "approval_unanswered": ApprovalUnanswered}.get(reason or "", DriverFailure)(message)
 
 
 class MainRunEnded(EpisodeError):
@@ -98,6 +155,36 @@ FINISH_S = 15.0
 # second read covers a child whose end and that reservation are written
 # separately, which I have not confirmed either way.
 SETTLE_S = 1.0
+# A subscription login must outlive the episode: its time budget (or
+# NO_BUDGET_S when it has none) plus this margin, which covers the intervals
+# the episode clock leaves out (handoffs, probes, exports).
+CREDENTIAL_MARGIN_S = 1800.0
+NO_BUDGET_S = 6 * 3600.0
+
+
+def check_credential_lifetime(upstream: Upstream, time_budget_s: float | None, *, now: float | None = None) -> None:
+    """Refuse to start when the login snapshot's access token expires before
+    the episode could end. Raises EpisodeError with the renew hint; never
+    refreshes."""
+    key = upstream.key
+    if key is None or key.kind != "chatgpt_auth":
+        return
+    exp = key.info("expires_at")
+    from gateway.credentials import RENEW_HINT
+
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool):
+        # A login whose expiry cannot be read is refused (A2-B3).
+        raise LoginRefused(f"the ChatGPT login has no readable expiry; {RENEW_HINT}")
+    need = (time_budget_s if time_budget_s is not None else NO_BUDGET_S) + CREDENTIAL_MARGIN_S
+    left = exp - (time.time() if now is None else now)
+    # The remaining lifetime must exceed the budget plus margin: equal is too little (A2-B3).
+    if left <= need:
+        from gateway.credentials import RENEW_HINT
+
+        raise LoginRefused(f"the ChatGPT login expires in {max(left, 0) / 3600:.1f} h, less than the episode's time budget plus margin "
+                           f"({need / 3600:.1f} h); {RENEW_HINT}")
+
+
 # A target `interrupt` sent a stop to and still finds busy is sent again
 # after this long.
 RETRY_S = 1.5
@@ -208,6 +295,10 @@ class TurnResult:
     # the tree's runs (D-035 as refined). The turn-end mark names it;
     # `ended_utc` is when the driver reported it.
     handback_utc: str | None = None
+    # Main-thread runs since the previous hand-back that the driver's own
+    # messages did not launch, nor a delegated child's completion (round 3,
+    # B-4): the runner makes such an episode unusable.
+    unmodelled_runs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -498,6 +589,7 @@ class Episode:
         workspace_path: str = WORKSPACE,
         driver_events: tuple[str, ...] = DRIVER_EVENTS,
         collect: tuple[dict[str, str], ...] = (),
+        time_budget_s: float | None = None,
     ):
         if mode not in ("default", "coached"):
             raise ValueError("mode is default or coached")
@@ -507,7 +599,7 @@ class Episode:
             raise ValueError("pass the images from cohbench.env.provision")
         self.h: Harness = get_harness(harness)
         self.model = model
-        self.options = dict(self.h.options if options is None else options)
+        self.options = {**self.h.options, **(options or {})}  # round 5, 2.6: a given option is merged over the defaults
         self.upstream = upstream
         self.provider = upstream.provider.name
         self.h.model_slug(model, self.provider)  # fails early for an unknown provider
@@ -517,6 +609,7 @@ class Episode:
         if self.harness_default_model and not self.h.reference:
             raise ValueError(f"{self.h.name} is a native harness; it runs at its defaults")
         self.diagnostic_question_tool = diagnostic_question_tool
+        self.time_budget_s = time_budget_s
         self.mode = mode
         self.coached_sentence = coached_sentence
         self.title = title
@@ -566,7 +659,13 @@ class Episode:
         self.collector = Collector(collect)
         self._usage_interrupts: list[dict[str, str]] = []
         self._usage_snapshot: dict[str, Any] | None = None
+        # The placeholder login is the episode's, made here once, so two
+        # episodes on one Upstream never share it and every container this
+        # episode boots gets the same one (round 3, M5).
+        self.login = Login.new()
         self._interrupted = False  # interrupt stopped something; the next hand-back is interrupted
+        self._credential_seen: set[Any] = set()  # gateway record ids already read for credential problems (A2-B1)
+        self.credential_reads: list[dict[str, Any]] = []
         self._last_interrupt = ""  # the receipt of the interrupt-then-queue path's interrupt
         self._force_refusal_queue = False  # test hook: refuse_secret takes the queued route
         self.awaiting_launch: str | None = None  # a handoff's continuation not yet sent (reset retries it)
@@ -603,13 +702,18 @@ class Episode:
         return self.env.wall_elapsed() if self.env else 0.0
 
     def usage(self) -> dict[str, Any]:
-        """Gateway tokens, with calls canceled by this driver settled at their interrupt."""
+        """Gateway tokens. On a subscription route they are the gateway's own
+        totals, in which a call whose connection the client closed is final
+        (round 4, A-4): the one usage computation, so after export this is
+        the manifest's `gateway_usage` (A-7). On an API key route, as on
+        `main`: calls canceled by this driver settled at their interrupt,
+        over the exported log once there is one (round 3, M4)."""
         if self.env is None:
             return {}
-        if not self._usage_interrupts:
+        upstream = getattr(self, "upstream", None)
+        if (upstream is not None and upstream.provider.credential != "api_key") or not self._usage_interrupts:
             return self.env.usage()
-        if getattr(self.env, "final_usage", None) is None:
-            self._usage_snapshot = read_calls(self.env)
+        self._usage_snapshot = read_calls(self.env)
         if self._usage_snapshot is None:
             return self.env.usage()
         return settled_usage(self._usage_snapshot, self._usage_interrupts)
@@ -641,6 +745,7 @@ class Episode:
         project writes, then T3 ready (and, for a segment, the project)."""
         if role == "segment":
             files = dict(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else {}
+            files.update(self.h.child_model_files(self.model, self.options))  # round 5, 1.3: a child defaults to the tested model
             if self.diagnostic_question_tool:
                 from .harness import PI_DIALOG_EXTENSION
 
@@ -660,14 +765,17 @@ class Episode:
         the project. `start` calls this when it has not run."""
         if self.env is not None:
             return
+        check_credential_lifetime(self.upstream, self.time_budget_s)
         instruction = (self.h.instruction_file, self.coached_sentence) if self.mode == "coached" else None
         text_files = tuple(self.h.default_model_files(self.model, self.options, self.provider)) if self.harness_default_model else ()
+        text_files += tuple(self.h.child_model_files(self.model, self.options))  # round 5, 1.3
+        text_files += self.h.image_files
         if self.diagnostic_question_tool:
             text_files += (f"/home/node/.pi/agent/extensions/{PI_DIALOG_EXTENSION_NAME}",)
         self.env = Environment(
             self.images, self.upstream, workspace=self._workspace, manifest=self._manifest, out_dir=self.out_dir / "env", watcher=self._watcher,
             instruction=instruction, prepare=self._prepare, harness_paths=HarnessPaths(self.h.home_dirs, text_files), workspace_path=self.workspace_path,
-            key_guard=(self.out_dir,),
+            key_guard=(self.out_dir,), login=self.login,
         )
         self.env.start()
 
@@ -719,7 +827,7 @@ class Episode:
     def state(self) -> dict[str, Any]:
         return {
             "harness": self.h.name, "model": self.model, "provider": self.provider, "options": self.options, "mode": self.mode,
-            "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
+            **self.configured(), "approvals": list(self.__dict__.get("approvals", [])), "harness_default_model": self.harness_default_model, "diagnostic_question_tool": self.diagnostic_question_tool,
             "upstream": self.upstream.kind, "started_utc": self.started_utc, "segment": self.segment, "segment_threads": self.segment_threads,
             "clock": {"episode_s": round(self.elapsed(), 3), "wall_s": round(self.wall_elapsed(), 3), "excluded": self.clock.excluded},
             "sent": [asdict(s) for s in self.sent], "turns": self.turn_results, "corrections": self.corrections, "probes": self.probes,
@@ -741,7 +849,7 @@ class Episode:
         """Every outbound user text is checked for the upstream credential
         before anything is sent."""
         for t in texts:
-            if t and any(k.secret in t for k in self._keys()):
+            if t and any(k.found_in(t) for k in self._keys()):
                 raise EpisodeError("refused: the text holds the upstream credential; nothing was sent")
 
 
@@ -1127,7 +1235,7 @@ class Episode:
                 raise EpisodeError("an empty secret")
             answer = {"type": "save", "secret": values}
             given = [values]
-        if any(k.secret in str(v) for k in self._keys() for v in given):
+        if any(k.found_in(str(v)) for k in self._keys() for v in given):
             raise EpisodeError("refused: the value holds the upstream credential; nothing was sent")
         s = self._new_sent("secret", secret.thread_id, with_message=False)
         s.request_id, s.run_id = secret.item_id, secret.raw.get("runId")
@@ -1624,6 +1732,8 @@ class Episode:
                 else:
                     tree, st = seen_tree, seen
                     self._unreadable_reads = 0
+                    if st.get("approvals"):
+                        self._approve(st["approvals"], fin)  # round 8: nobody is there to click
                     if st["requests"]:
                         self._idle_seen = None
                         handed_back = True
@@ -1654,6 +1764,11 @@ class Episode:
         cycle = [r for r in st["root_runs"] if (r.get("ordinal") or 0) > self._cycle_after]
         res = TurnResult(state="time_limit", segment=self.segment, thread_id=tid, run_id=rid, run_status=latest.get("status"), waited_s=round(time.monotonic() - t0, 2), ended_utc=utc_now())
         res.runs = [{"run_id": r["id"], "started_by": turns.started_by(proj, r), "status": r.get("status"), "message_id": r.get("userMessageId")} for r in cycle]
+        # A main-thread run that neither a message this driver sent nor a
+        # delegated child's completion launched (T3's wake when a background
+        # command ends): version 0 does not model it (round 3, B-4).
+        sent_ids = {s.message_id for s in self.sent if s.message_id}
+        res.unmodelled_runs = [r["id"] for r in cycle if turns.unmodelled_launch(proj, r, sent_ids)]
         outputs: list[dict[str, Any]] = []
         held_from = None
         if tree:
@@ -1670,6 +1785,15 @@ class Episode:
         if res.unresolved:
             handed_back = False  # not final while a user-channel payload is unread
         requests = st["requests"]
+        # A question that does not block the agent is a message it sent the
+        # user mid-run (round 3, B-3), in every respect (round 4): the same
+        # kind as a message-tool output, so nothing later treats it as a
+        # request, reported whatever became of its request. Its request
+        # stays unanswered in T3; the reply is an ordinary user message at
+        # the hand-back.
+        for thread, obj in st.get("non_blocking") or []:
+            outputs.append({"kind": "message", "text": asked_text(obj.raw), "item_id": obj.item_id, "run_id": obj.raw.get("runId"), "thread_id": thread,
+                            "delivered_utc": obj.raw.get("startedAt"), "raw": obj.raw})
         for n, (kind, thread, obj) in enumerate(requests):
             entry = {"kind": kind, "item_id": obj.item_id, "thread_id": thread, "request_id": getattr(obj, "request_id", None), "actionable": n == 0,
                      "new": obj.item_id not in self._reported}
@@ -1700,11 +1824,20 @@ class Episode:
             else:
                 res.refusal = self._refusal(tree, proj, latest, fin)
                 res.state = "refused" if res.refusal["refused"] else "failed"
+                if res.refusal.get("refused") and res.refusal.get("credential") and self.upstream.provider.credential != "api_key":
+                    # Never refreshed by the benchmark (gateway/credentials.py).
+                    from gateway.credentials import RENEW_HINT
+
+                    raise self._fail(f"the model API rejected the subscription login, or it has expired; {RENEW_HINT}")
+        if handed_back:
+            # Whatever the runs' status, a credential record since the last look is fatal (A2-B1), and what
+            # is not the agent's doing ends the episode with its own reason (round 5, 1.2).
+            self._check_credential(fin, failed=res.state == "failed")
         if handed_back and rid:
             # The main thread's current run is the one that closed the hand-back
             # (a pending message cannot be outstanding here: it keeps the tree busy).
             self.run_id = rid
-            if not requests:
+            if not requests:  # a non-blocking question's hand-back closes the cycle too: the agent stopped
                 self._cycle_after = max([r.get("ordinal") or 0 for r in st["root_runs"]], default=self._cycle_after)
                 self._interrupted = False
                 self._idle_seen = None
@@ -1721,6 +1854,8 @@ class Episode:
             # The hand-back's instant: the delivery of the output that closed
             # it (the actionable request, or the final message), else when
             # the driver first saw the idle state it reports.
+            # A non-blocking question does not date the hand-back: the agent's
+            # stopping does (its final message, else its runs' end).
             closing = (requests[0][2].raw.get("startedAt") if requests else None) or (res.final_item_id and next((o["delivered_utc"] for o in outputs if o["item_id"] == res.final_item_id), None))
             # A silent hand-back (no closing output) is the instant the agent
             # stopped: the latest completion among the tree's runs in the
@@ -1846,6 +1981,110 @@ class Episode:
         return out, unresolved, held_from
 
 
+    def _subscription(self) -> bool:
+        upstream = getattr(self, "upstream", None)
+        return upstream is not None and upstream.provider.credential != "api_key"
+
+    def _gateway_records(self, container: str, *, final: bool = False, dest: Path | None = None) -> list[dict[str, Any]]:
+        """A gateway's request log, read by the one function for credential
+        records (`gateway_log.read`, round 4, A-6), each attempt noted in
+        `credential_reads`. Raises gateway_log.LogUnread after the last."""
+        reads = self.__dict__.setdefault("credential_reads", [])
+        attempts: list[dict[str, Any]] = []
+        try:
+            return gateway_log.read(container, self._keys(), dest=dest, log=attempts)
+        finally:
+            reads.extend({"utc": utc_now(), "container": "copy" if container != self.env.site.gateway.name else "main", "final": final, **x}
+                         for x in attempts)
+
+    def _approve(self, pending: list[tuple[str, dict[str, Any]]], at: float) -> None:
+        """Round 8: an approval request is approved at once and recorded
+        (`approvals`: when, its kind, its request and item); it is the
+        harness's mechanism, not a message to the user. One that cannot be
+        answered ends the episode at once (`ApprovalUnanswered`)."""
+        done = self.__dict__.setdefault("approvals", [])
+        answered = {a["request_id"] for a in done}
+        for thread_id, item in pending:
+            rid = item.get("requestId")
+            if not rid or rid in answered:
+                continue
+            rec = {"utc": utc_now(), "thread_id": thread_id, "item_id": item.get("id"), "request_id": rid, "kind": item.get("requestKind") or "unknown",
+                   "decision": "accept"}
+            try:
+                self.t3.approve(thread_id, rid, timeout_s=max(5.0, min(30.0, _left(at))))
+            except Exception as exc:  # noqa: BLE001 - any failure leaves the run waiting on nobody
+                rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                done.append(rec)
+                raise ApprovalUnanswered(self._fail(f"an approval request ({rec['kind']}) could not be answered: {rec['error']}").args[0]) from exc
+            done.append(rec)
+            answered.add(rid)
+
+    def _check_credential(self, at: float | None = None, *, failed: bool = False) -> None:
+        """A2-B1: the gateway's credential records, read at every hand-back,
+        whatever the status of any run, over everything since the last look.
+        One record of a subscription login expired, rejected or asked to
+        refresh is fatal, with the renewal hint; so is a log that could not
+        be read (A-6). The last check of the episode is on the stopped log,
+        at export. Round 5, 1.2, one rule wherever the records are read: an
+        account limit is `SubscriptionLimit`, a call the gateway itself
+        refused or cut is `GatewayRefusal`, and a failed turn (`failed`)
+        whose last model call ended in an upstream 5xx or a transport failure
+        is `ProviderFailure`. An API key route reads the records only when a
+        turn failed."""
+        env = getattr(self, "env", None)
+        if env is None or getattr(env, "site", None) is None or not (self._subscription() or failed):
+            return
+        seen = self.__dict__.setdefault("_credential_seen", set())
+        try:
+            records = self._gateway_records(env.site.gateway.name)
+        except gateway_log.LogUnread as exc:
+            raise self._fail(str(exc)) from exc
+        new = [r for r in records if r.get("id") not in seen]
+        seen.update(r.get("id") for r in records)
+        spent = [r for r in new if gateway_log.refused(r)]
+        if spent:
+            raise self._fail(gateway_log.message(spent))
+        limited = [r for r in new if r.get("account_problem")]
+        if limited:
+            self.failure = gateway_log.limit_message(limited)
+            raise SubscriptionLimit(self.failure)
+        refused = gateway_log.gateway_refusals(new)
+        if refused:
+            self.failure = gateway_log.refusal_message(refused)
+            raise GatewayRefusal(self.failure)
+        fault = gateway_log.provider_fault(records) if failed else None
+        if fault is not None:
+            self.failure = f"the turn failed while its last model call ended in a provider failure ({fault}): not the agent's"
+            raise ProviderFailure(self.failure)
+
+    def _stopped_problem(self, records: list[dict[str, Any]]) -> tuple[str, str | None] | None:
+        """A stopped gateway's problem and its end reason (round 5, 1.2): a spent login (None, the
+        driver's failure), the account's limit, a call the gateway refused or cut."""
+        spent = [r for r in records if gateway_log.refused(r)]
+        if spent:
+            return gateway_log.message(spent), None
+        limited = [r for r in records if r.get("account_problem")]
+        if limited:
+            return gateway_log.limit_message(limited), "subscription_limit"
+        refused = gateway_log.gateway_refusals(records)
+        if refused:
+            return gateway_log.refusal_message(refused), "gateway_refusal"
+        return None
+
+    def check_stopped_gateway(self, container: str) -> tuple[str, str | None] | None:
+        """The last check of a gateway, on its log after it has stopped (with
+        A-5 that log holds every call): the main gateway at export, a probe
+        copy's before the copy goes. The problem and its end reason, or None:
+        a credential record, an account limit, a call the gateway refused,
+        or a log that could not be read (round 4, A-6; round 5, 1.2)."""
+        if not self._subscription():
+            return None
+        try:
+            records = self._gateway_records(container, final=True)
+        except gateway_log.LogUnread as exc:
+            return str(exc), None
+        return self._stopped_problem(records)
+
     def _refusal(self, tree: dict[str, Any], proj: dict[str, Any], run: dict[str, Any], at: float) -> dict[str, Any]:
         """Refusal evidence from the gateway log, copied out of the gateway
         container through Docker (the host may not read its files), scanned,
@@ -1897,6 +2136,14 @@ class Episode:
             return []
         return [s.watcher_out for s in self.env.segments if s.watcher_out is not None]
 
+    def configured(self) -> dict[str, dict[str, str]]:
+        """What this run was configured with (round neon, m2; ruling b): the
+        model's `settings` (every model option sent, under its shared key)
+        and the harness's own `harness_settings`."""
+        from .harness import model_settings
+
+        return {"settings": model_settings(self.h.name, self.options), "harness_settings": dict(self.h.harness_settings)}
+
     def describe(self, *, timeout_s: float = 30) -> dict[str, Any]:
         """Harness name and version, T3 version, driver version, model, mode.
         The versions are read from the running container, or from the last
@@ -1907,7 +2154,7 @@ class Episode:
             try:
                 with docker_deadline(time.monotonic() + timeout_s):
                     if c.running():
-                        hv = c.exec(list(self.h.version_cmd), check=False).stdout.strip() or None
+                        hv = self.h.version(c.exec(list(self.h.version_cmd), check=False).stdout)
                         t3v = c.exec(["t3", "--version"], check=False).stdout.strip() or None
             except DockerError:
                 pass
@@ -1916,7 +2163,8 @@ class Episode:
             hv, t3v = last.get("harness_version"), last.get("t3_version")
         from . import driver_version
 
-        return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode}
+        return {"harness": self.h.name, "harness_version": hv, "t3_version": t3v, "driver_version": driver_version(), "model": self.model, "mode": self.mode,
+                **self.configured(), "correction_delivery": self.h.correction_delivery or None}
 
     # ----- runner events and waits ---------------------------------------------------------
 
@@ -2111,6 +2359,8 @@ class Episode:
                                      round(time.monotonic() - t0, 2), cleanup_complete=cleanup["complete"])
                 self._probe_done(result, taken)
                 raise self._fail(f"probe: {exc}") from exc
+            except DriverFailure:
+                raise  # the copy's gateway refused the login, or its log could not be read
             except Exception as exc:  # a driver-side fault is still an outcome
                 cleanup = self._copy_cleanup()
                 result = ProbeResult("unavailable", question, None, "driver error", {"reason_detail": f"{type(exc).__name__}: {exc}", "cleanup": cleanup}, {},
@@ -2138,7 +2388,8 @@ class Episode:
             handler = {"steps": [], "final": scripted_reply} if isinstance(scripted_reply, str) else scripted_reply
             try:
                 with docker_deadline(at):
-                    up = Upstream.scripted(seed_state=self.env.site.export_state(), next_script={"version": 1, "description": "probe", "handlers": [handler]})
+                    up = Upstream.scripted(seed_state=self.env.site.export_state(), next_script={"version": 1, "description": "probe", "handlers": [handler]},
+                                           provider=self.upstream.provider)
             except Exception as exc:
                 return out("unavailable", "setup failed", f"{type(exc).__name__}: {exc}"[:400])
         copy = None
@@ -2170,6 +2421,7 @@ class Episode:
                 idle_seen: tuple[Any, float] | None = None
                 done = False
                 copy_cache: dict[str, Any] = {}
+                copy_approved: set[str] = set()
                 while _left(at) > 2.0:
                     try:
                         ctree = read_tree(ct3, self.thread_id, at - 1.0, copy_cache)
@@ -2182,6 +2434,18 @@ class Episode:
                     elif isinstance(ctree.get(self.thread_id), dict):
                         proj = ctree[self.thread_id]
                         bs = turns.busy_state(ctree, self.thread_id)
+                        for t_id, it in bs.get("approvals") or []:
+                            # Round 8: the copy's harness may ask too; approved at once and recorded, never waited on.
+                            rid = it.get("requestId")
+                            if rid and rid not in copy_approved:
+                                copy_approved.add(rid)
+                                rec = {"utc": utc_now(), "thread_id": t_id, "item_id": it.get("id"), "request_id": rid, "kind": it.get("requestKind") or "unknown",
+                                       "decision": "accept", "copy": True}
+                                try:
+                                    ct3.approve(t_id, rid, timeout_s=max(2.0, min(20.0, _left(at) - 1.0)))
+                                except Exception as exc:  # noqa: BLE001 - the probe then times out as an unanswered one does
+                                    rec["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                                self.__dict__.setdefault("approvals", []).append(rec)
                         if bs["requests"]:
                             break
                         if bs["idle"]:
@@ -2212,6 +2476,21 @@ class Episode:
                 result = out("answered", None, None, continuity, answer=answer, sent=sent_utc)
         except Exception as exc:
             result = out("unavailable", "the copy did not answer", f"{type(exc).__name__}: {exc}"[:400])
+        # The copy's gateway, stopped and read as the main one is at export:
+        # a credential record there, or a log that cannot be read, is fatal
+        # for the episode with the same message, raised once the copy is gone.
+        cred: DriverFailure | None = None
+        if self._subscription() and copy.site is not None:
+            found: tuple[str, str | None] | None
+            try:
+                with no_deadline():
+                    self.env.stop_site(copy.site)
+                    found = self.check_stopped_gateway(copy.site.gateway.name)
+            except DockerError as exc:
+                found = (f"the probe copy's gateway could not be stopped: {exc}"[:300], None)
+            if found is not None:
+                self.failure = found[0]
+                cred = classified(*found)  # round 5, 1.2: the copy's records by the one rule
         # Cleanup runs outside the call's deadline, which the copy may have used up.
         try:
             with no_deadline():
@@ -2228,6 +2507,8 @@ class Episode:
         cleanup = {"complete": removed and not copy.left_over, "removed": removed, "left_over": [list(x) for x in copy.left_over], "problems": copy.close_problems}
         result.cleanup_complete = cleanup["complete"]
         result.detail = {"capture": copy.capture, "cleanup": cleanup} if result.outcome == "answered" else {"reason_detail": result.detail, "cleanup": cleanup}
+        if cred is not None:
+            raise cred
         return result
 
     def _copy_cleanup(self) -> dict[str, Any]:

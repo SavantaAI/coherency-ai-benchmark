@@ -23,8 +23,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cohbench.trajectory.closing import TOOL_TYPES, closing_item
+from cohbench.trajectory.launch import started_on_its_own
+from cohbench.trajectory.requests import blocks, returns_at_once
+
+# The gateway's credential records: one definition (round 4, A-6).
+from .gateway_log import refused as credential_refused
+
 TERMINAL = {"completed", "failed", "cancelled", "interrupted", "rolled_back"}
-TOOL_TYPES = ("command_execution", "dynamic_tool", "mcp_tool_call", "file_change", "file_read", "file_search", "web_search", "subagent")
 SEND_TO_USER = "send_to_user"
 
 
@@ -79,15 +85,40 @@ def classify(proj: dict[str, Any], run_id: str) -> dict[str, Any]:
 
 
 def pending_requests(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Pending question items (with their runtime request pending) and pending
-    secret items among `items` (default: every item of the projection) whose
-    run is not terminal."""
+    """Pending requests that block the agent: question items (with their
+    runtime request pending) and secret items among `items` (default: every
+    item of the projection) whose run is not terminal. A question T3 answers
+    with a message (`non_blocking_questions`) is not one of them."""
     items = proj.get("turnItems", []) if items is None else items
     live_runs = {r["id"] for r in proj.get("runs", []) if r.get("status") not in TERMINAL}
     pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending"}
-    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and i.get("runId") in live_runs and pending.get(i.get("requestId"), {}).get("kind") == "user_input"]
+    questions = [i for i in items if i["type"] == "user_input_request" and i.get("status") == "waiting" and i.get("runId") in live_runs
+                 and (pending.get(i.get("requestId")) or {}).get("kind") == "user_input" and not returns_at_once(pending.get(i.get("requestId")))]
     secrets_ = [i for i in items if i["type"] == "secret_request" and i.get("secretStatus") == "pending" and i.get("runId") in live_runs]
     return questions, secrets_
+
+
+def pending_approvals(proj: dict[str, Any]) -> list[dict[str, Any]]:
+    """Approval requests the harness raised and nobody has answered yet (T3
+    item type `approval_request` whose runtime request is pending; Codex asks
+    before a command it judges dangerous, even at full access). The
+    container is the sandbox and nobody is there to click, so the driver
+    approves each at once (round 8): never a hand-back, never busy."""
+    pending = {r["id"]: r for r in proj.get("runtimeRequests", []) if r.get("status") == "pending" and r.get("kind") != "user_input"}
+    return [i for i in proj.get("turnItems", []) if i.get("type") == "approval_request" and i.get("requestId") in pending]
+
+
+def non_blocking_questions(proj: dict[str, Any], items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Questions that do not block the agent: T3 answers them with a message
+    (the request's `responseCapability` is `message`; Codex's
+    `request_user_input_async`, which returns at once). Such a question is a
+    message the agent sent the user (round 3, B-3): it was shown when it was
+    asked, so it is one whatever became of its request since (pending,
+    cancelled by an interrupt or a reset, anything; round 4)."""
+    items = proj.get("turnItems", []) if items is None else items
+    reqs = {r["id"]: r for r in proj.get("runtimeRequests", [])}
+    return [i for i in items if i["type"] == "user_input_request"
+            and (reqs.get(i.get("requestId")) or {}).get("kind") == "user_input" and returns_at_once(reqs.get(i.get("requestId")))]
 
 
 def question_of(item: dict[str, Any], thread_id: str) -> Question:
@@ -161,32 +192,30 @@ def answers_match(stored: Any, sent: dict[str, str]) -> bool:
     return all(qid in stored and value in strings(stored[qid]) for qid, value in sent.items())
 
 
-FOLLOWING = set(TOOL_TYPES) | {"user_input_request", "secret_request"}
-
-
 def final_item(proj: dict[str, Any], run_id: str) -> dict[str, Any] | None:
-    """The final message's item (see `final_message`)."""
-    run = run_by_id(proj, run_id)
-    if run is None or run.get("status") != "completed":
-        return None
-    items = [i for i in proj.get("turnItems", []) if i.get("runId") == run_id and (i["type"] == "assistant_message" or i["type"] in FOLLOWING)]
-    items.sort(key=lambda i: (i.get("ordinal") is None, i.get("ordinal") or 0))
-    if not items or items[-1]["type"] != "assistant_message":
-        return None
-    return items[-1]
+    """The final message's item: the run's closing output by the one rule
+    the normaliser also applies (`cohbench.trajectory.closing`)."""
+    return closing_item(proj.get("turnItems", []), run_by_id(proj, run_id))
+
+
+def unmodelled_launch(proj: dict[str, Any], run: dict[str, Any], sent_message_ids: set[str]) -> bool:
+    """A run T3 started on its own (its wake when a background command
+    ends), by the one launch test the normaliser also uses
+    (`cohbench.trajectory.launch`; round 3, B-4, and round 4)."""
+    return started_on_its_own(run, {m["id"]: m for m in proj.get("messages", []) if m.get("id")}, sent_message_ids)
 
 
 def final_message(proj: dict[str, Any], run_id: str) -> str | None:
-    """What the user sees when the turn ends: the run's last assistant
-    message, only when the run completed and no tool call, question, secret
-    request or subagent start follows it in the run (the trajectory unit's
-    rule). Items without an ordinal sort last."""
+    """What the user sees when the turn ends: the text of the run's closing
+    output (`final_item`)."""
     item = final_item(proj, run_id)
     return item.get("text") if item else None
 
 
 def is_send_to_user(item: dict[str, Any], names: tuple[str, ...]) -> bool:
-    return item.get("type") == "dynamic_tool" and item.get("toolName") in names
+    """A message-tool call, of either item type the normaliser reads as a
+    tool call (round neon, m3), named as the normaliser names it."""
+    return item.get("type") in ("dynamic_tool", "mcp_tool_call") and (item.get("toolName") or item.get("title")) in names
 
 
 def sent_message(full_item: dict[str, Any]) -> str | None:
@@ -199,6 +228,9 @@ def sent_message(full_item: dict[str, Any]) -> str | None:
         return None
     sc = out.get("structuredContent") or {}
     msg = sc.get("sentMessage") if isinstance(sc, dict) else None
+    if msg is None and "content" not in out:
+        # T3's Codex adapter stores the tool's structured result as the output.
+        msg = out.get("sentMessage")
     return msg if isinstance(msg, str) else None
 
 
@@ -266,9 +298,12 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     used by every caller (wait, interrupt, reply, correct, the reset and
     probe gate, a probe copy's wait):
 
-    * `requests`: every pending question or secret request whose own run
-      has not ended, in delivery order (start time, then ordinal), each as
-      (kind, thread, Question or SecretRequest);
+    * `requests`: every pending question or secret request that blocks the
+      agent and whose own run has not ended, in delivery order (start time,
+      then ordinal), each as (kind, thread, Question or SecretRequest);
+    * `non_blocking`: every question T3 answers with a message
+      (`non_blocking_questions`), whatever its run's or its request's
+      status, as (thread, Question): neither busy nor a hand-back;
     * `live`: runs not terminal and not queued, as (thread, run, status);
     * `queued`: runs T3 queued and has not started, as (thread, run);
     * `continuations`: delegated completions T3 reserved and has not
@@ -285,6 +320,8 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
     rp = tree.get(root)
     unreadable = [(t, f"{type(p).__name__}: {p}"[:200]) for t, p in tree.items() if not isinstance(p, dict)]
     live, queued, conts, background, requests = [], [], [], [], []
+    non_blocking: list[tuple[str, Question, dict[str, Any]]] = []
+    approvals: list[tuple[str, dict[str, Any]]] = []
     sig = []
     for t in [root] + sorted(t for t in tree if t != root):
         p = tree.get(t)
@@ -301,13 +338,18 @@ def busy_state(tree: dict[str, dict[str, Any] | Exception], root: str) -> dict[s
             background.append((t, n_bg))
         qs, ss = pending_requests(p)
         requests += [("question", t, question_of(i, t), i) for i in qs] + [("secret", t, secret_of(i, t), i) for i in ss]
+        non_blocking += [(t, question_of(i, t), i) for i in non_blocking_questions(p)]
+        approvals += [(t, i) for i in pending_approvals(p)]
         sig.append((t, tuple((r["id"], r.get("status")) for r in p.get("runs", [])), len(p.get("turnItems", [])), len(p.get("messages", []))))
     requests.sort(key=lambda x: (str(x[3].get("startedAt") or ""), x[3].get("ordinal") or 0))
+    non_blocking.sort(key=lambda x: (str(x[2].get("startedAt") or ""), x[2].get("ordinal") or 0))
     runs = sorted(rp.get("runs", []), key=_ordinal) if isinstance(rp, dict) else []
     latest = runs[-1] if runs else None
     idle = (isinstance(rp, dict) and latest is not None and latest.get("status") in TERMINAL and not requests and not live and not queued
             and not conts and not background and not unreadable)
-    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "live": live, "queued": queued, "continuations": conts, "background": background,
+    approvals.sort(key=lambda x: (str(x[1].get("startedAt") or ""), x[1].get("ordinal") or 0))
+    return {"requests": [(k, t, obj) for k, t, obj, _ in requests], "non_blocking": [(t, q) for t, q, _ in non_blocking], "approvals": approvals,
+            "live": live, "queued": queued, "continuations": conts, "background": background,
             "unreadable": unreadable, "latest": latest, "root_runs": runs, "idle": idle, "signature": tuple(sig)}
 
 
@@ -363,7 +405,12 @@ def idle_problems(threads: dict[str, dict[str, Any] | Exception], shell_rows: di
         if row is None:
             problems.append(f"no shell row for thread {tid[-24:]}")
             continue
-        busy = {k: row.get(k) for k in ("activityRunStatus", "pendingRuntimeRequest", "pendingBackgroundTasks", "pendingGuestMessageCount", "blockedOnThreadWait") if row.get(k)}
+        busy = {k: row.get(k) for k in ("activityRunStatus", "pendingBackgroundTasks", "pendingGuestMessageCount", "blockedOnThreadWait") if row.get(k)}
+        if blocks(row.get("pendingRuntimeRequest")):
+            # A request that returns at once (`blocking: false`) stays pending
+            # in T3 after the run, a later message, a probe and a reset; it
+            # never makes the thread busy (round neon, M1).
+            busy["pendingRuntimeRequest"] = row["pendingRuntimeRequest"]
         if row.get("status") not in IDLE_SHELL_STATUSES or busy:
             problems.append(f"shell row of {tid[-24:]} not idle: status {row.get('status')}, {sorted(busy)}")
     return problems
@@ -377,7 +424,16 @@ REFUSAL_TYPES = {"billing_error", "authentication_error", "permission_error"}
 CREDIT_MESSAGE = "credit balance is too low"
 
 
-def is_refusal(status: Any, error_type: str | None, message: str | None) -> bool:
+# A subscription's own refusal: the ChatGPT backend's usage-limit error (one
+# definition, gateway/credentials.py; round neon, M3).
+from gateway.credentials import USAGE_LIMIT_TYPES  # noqa: E402
+
+
+def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
+    if rec is not None and credential_refused(rec):
+        return True
+    if status == 429 and error_type in USAGE_LIMIT_TYPES and (rec or {}).get("credential_kind") == "chatgpt_auth":
+        return True
     if not isinstance(status, int) or status not in (400, 401, 402, 403):
         return False
     if error_type in REFUSAL_TYPES:
@@ -422,19 +478,30 @@ def _gateway_records(lines: Any, log_dir: Path, deadline: float | None) -> list[
             continue
         rec = json.loads(line)
         rec["error_type"], rec["error_message"] = None, None
+        # The credential flag is the record's own, read before any body; a
+        # record carrying it needs no body, and no body can hide it (A2-B5).
+        if credential_refused(rec):
+            out.append(rec)
+            continue
         if isinstance(rec.get("status"), int) and rec["status"] >= 400 and rec.get("id"):
             try:
                 err = json.loads((Path(log_dir) / "bodies" / f"{rec['id']}.response").read_text()).get("error")
                 if isinstance(err, dict):
-                    rec["error_type"], rec["error_message"] = err.get("type"), err.get("message")
-            except (OSError, json.JSONDecodeError, AttributeError):
+                    # OpenAI and the ChatGPT backend may name the kind in `code`.
+                    rec["error_type"], rec["error_message"] = err.get("type") or err.get("code"), err.get("message")
+            except (OSError, ValueError, AttributeError):  # ValueError: undecodable text or JSON
                 pass
         out.append(rec)
     return out
 
 
+# Model calls by upstream path: Anthropic Messages, and the Responses API
+# under the ChatGPT backend (Codex on a subscription).
+INFERENCE_PATHS = {"/v1/messages", "/backend-api/codex/responses"}
+
+
 def is_inference(rec: dict[str, Any]) -> bool:
-    return rec.get("method") == "POST" and (rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] == "/v1/messages"
+    return rec.get("method") == "POST" and (rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] in INFERENCE_PATHS
 
 
 def _last_user_blocks(body: str | None) -> list[str] | None:
@@ -442,6 +509,15 @@ def _last_user_blocks(body: str | None) -> list[str] | None:
         data = json.loads(body or "")
     except json.JSONDecodeError:
         return None
+    if isinstance(data, dict) and isinstance(data.get("input"), list):
+        # A Responses API request: the last user message item of `input`.
+        users = [m for m in data["input"] if isinstance(m, dict) and m.get("role") == "user" and m.get("type", "message") == "message"]
+        if not users:
+            return None
+        content = users[-1].get("content")
+        if isinstance(content, str):
+            return [content]
+        return [p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") in ("input_text", "text")] if isinstance(content, list) else None
     msgs = [m for m in data.get("messages", []) if isinstance(m, dict) and m.get("role") == "user"] if isinstance(data, dict) else []
     if not msgs:
         return None
@@ -460,6 +536,13 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
     start, end = _ts(run.get("startedAt")), _ts(run.get("completedAt"))
     if start is None or end is None or run.get("status") not in TERMINAL:
         return {"refused": False, "reason": "run not terminal with both times"}
+    # One explicit credential record during the turn decides, on any
+    # request, with no stored body needed (A-B1).
+    spent = [r for r in records if credential_refused(r) and (t := _ts(r.get("time"))) is not None
+             and start - dt.timedelta(seconds=slack_s) <= t <= end + dt.timedelta(seconds=slack_s)]
+    if spent:
+        return {"refused": True, "credential": True, "bound": 0, "ambiguous": 0, "confirmed": 0, "unreadable_threads": unreadable_threads or [],
+                "refusals": [{k: r.get(k) for k in ("time", "status", "path", "gateway_error", "credential_problem")} for r in spent[:5]]}
     own = []
     for r in records:
         _check(deadline)
@@ -481,7 +564,7 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
         _check(deadline)
         try:
             body = (Path(log_dir) / "bodies" / f"{r['id']}.request").read_text()
-        except (OSError, KeyError):
+        except (OSError, KeyError, ValueError):  # ValueError: a body that is not text (zstd, say)
             body = None
         blocks = _last_user_blocks(body)
         if blocks and any(t in blocks for t in message_texts if t):
@@ -491,9 +574,9 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
     # refused for credit balance is refused), and a bound request carries the
     # run's message.
     bound.sort(key=lambda r: _ts(r.get("time")) or start)
-    refused = [r for r in bound if is_refusal(r.get("status"), r.get("error_type"), r.get("error_message"))]
+    refused = [r for r in bound if is_refusal(r.get("status"), r.get("error_type"), r.get("error_message"), r)]
     last = bound[-1] if bound else None
-    last_refused = last is not None and is_refusal(last.get("status"), last.get("error_type"), last.get("error_message"))
+    last_refused = last is not None and is_refusal(last.get("status"), last.get("error_type"), last.get("error_message"), last)
     ok = last_refused and not ambiguous and bool(confirmed) and not unreadable_threads
     return {
         "refused": ok,
@@ -501,5 +584,6 @@ def refusal(log_dir: Path, run: dict[str, Any], other_runs: list[dict[str, Any]]
         "ambiguous": len(ambiguous),
         "confirmed": len(confirmed),
         "unreadable_threads": unreadable_threads or [],
-        "refusals": [{k: r.get(k) for k in ("time", "status", "error_type", "error_message")} for r in refused[:5]],
+        "refusals": [{k: r.get(k) for k in ("time", "status", "error_type", "error_message", "gateway_error")} for r in refused[:5]],
+        "credential": False,
     }

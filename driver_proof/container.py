@@ -40,6 +40,7 @@ DEFAULT_NODE_IMAGE = "node:24.22.3-bookworm-slim"
 HARNESS_BUILD_ARGS = {
     "pi": {"PI_VERSION": "1.6.0"},
     "claude": {"CLAUDE_CODE_VERSION": "2.1.330"},
+    "codex": {"CODEX_VERSION": "0.171.0"},
 }
 
 # Inside the harness container. Neutral names only.
@@ -82,13 +83,23 @@ def run(args: list[str], *, input_text: str | None = None, check: bool = True, t
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class KeySource:
-    path: Path
-    secret: str = field(repr=False)
+# One credential snapshot, shared with cohbench/env: an API key (the file is
+# the key) or a Codex auth.json (its tokens and account id are each a
+# needle). Every scan below looks for every needle.
+from cohbench.env.docker import KeySource, needle_hits  # noqa: E402
 
-    def __repr__(self) -> str:  # never print the key
-        return f"KeySource(path={str(self.path)!r})"
+
+def load_auth(flag_value: str | None) -> KeySource:
+    """The Codex CLI's ChatGPT login (default ~/.codex/auth.json), read
+    once, outside the repository. Refuses an expired one: the benchmark never
+    refreshes a login."""
+    from cohbench.env.docker import load_chatgpt_auth
+
+    raw = flag_value or os.environ.get("DRIVER_PROOF_CODEX_AUTH") or str(Path.home() / ".codex" / "auth.json")
+    try:
+        return load_chatgpt_auth(raw, repo_root=REPO_ROOT)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 def load_key(flag_value: str | None) -> KeySource:
@@ -159,7 +170,7 @@ def scan_command(args: list[str], needles: dict[str, bytes], *, timeout: float =
 
 def scan_container_export(name: str, key: KeySource, extra: dict[str, bytes] | None = None) -> dict:
     """The whole filesystem of a container, through `docker export`."""
-    return scan_command(["export", name], {"key": key.secret.encode(), **(extra or {})})
+    return scan_command(["export", name], {**key.needle_map(), **(extra or {})})
 
 
 def scan_image_save(image: str, key: KeySource) -> dict:
@@ -187,7 +198,7 @@ def scan_image_save(image: str, key: KeySource) -> dict:
                 f = tar.extractfile(member)
                 if f is None:
                     continue
-                scanner = StreamScanner({"key": key.secret.encode()})
+                scanner = StreamScanner(key.needle_map())
                 head = f.read(4)
                 raw_bytes += len(head)
                 if head[:2] == b"\x1f\x8b":
@@ -224,7 +235,7 @@ def scan_image_save(image: str, key: KeySource) -> dict:
                         raw_bytes += len(chunk)
                         decoded_bytes += len(chunk)
                         scanner.feed(chunk)
-                hits += scanner.hits["key"]
+                hits += needle_hits(scanner.hits)
     except BaseException as exc:
         # Stop `docker save` before waiting on it: a writer blocked on a full
         # pipe that nobody reads would never exit.
@@ -256,20 +267,19 @@ def scan_image_save(image: str, key: KeySource) -> dict:
 
 def scan_ok(result: dict, name: str = "key") -> bool:
     """A scan passes only if it completed, read bytes, decoded everything, and found nothing."""
-    return result["exit"] == 0 and result["bytes"] > 0 and not result.get("error") and not result.get("undecodable") and result["hits"].get(name, 0) == 0
+    return result["exit"] == 0 and result["bytes"] > 0 and not result.get("error") and not result.get("undecodable") and needle_hits(result["hits"], name) == 0
 
 
 def key_in_inspect(target: str, key: KeySource, *, kind: str = "container") -> bool:
-    return key.secret in run([kind, "inspect", target]).stdout
+    return key.found_in(run([kind, "inspect", target]).stdout)
 
 
 def key_in_image_history(image: str, key: KeySource) -> bool:
-    return key.secret in run(["history", "--no-trunc", image]).stdout
+    return key.found_in(run(["history", "--no-trunc", image]).stdout)
 
 
 def text_has_key(text: str | bytes, key: KeySource) -> bool:
-    needle = key.secret.encode() if isinstance(text, bytes) else key.secret
-    return needle in text
+    return key.found_in(text)
 
 
 def scan_host_tree_for_key(root: Path, key: KeySource) -> dict:
@@ -280,11 +290,11 @@ def scan_host_tree_for_key(root: Path, key: KeySource) -> dict:
         if path.is_symlink() or not path.is_file():
             continue
         try:
-            scanner = StreamScanner({"key": key.secret.encode()})
+            scanner = StreamScanner(key.needle_map())
             with path.open("rb") as f:
                 while chunk := f.read(1 << 20):
                     scanner.feed(chunk)
-            if scanner.hits["key"]:
+            if needle_hits(scanner.hits):
                 hits.append(str(path))
         except OSError as exc:
             errors.append(f"{path}: {exc.strerror}")
@@ -297,10 +307,10 @@ def copy_out_scanned(container: str, src: str, dest_dir: Path, key: KeySource) -
     proc = subprocess.run(["docker", "cp", f"{container}:{src}", "-"], capture_output=True)
     if proc.returncode != 0:
         return {"ok": False, "error": proc.stderr.decode(errors="replace").strip()[:300], "files": []}
-    scanner = StreamScanner({"key": key.secret.encode()})
+    scanner = StreamScanner(key.needle_map())
     scanner.feed(proc.stdout)
-    if scanner.hits["key"]:
-        return {"ok": False, "error": "the key was in the copied bytes; nothing written", "key_hits": scanner.hits["key"], "files": []}
+    if needle_hits(scanner.hits):
+        return {"ok": False, "error": "the key was in the copied bytes; nothing written", "key_hits": needle_hits(scanner.hits), "files": []}
     dest_dir.mkdir(parents=True, exist_ok=True)
     files = []
     with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
@@ -434,6 +444,17 @@ class Topology:
     bridge_ip: str = ""
     bridge: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)
+    # The model API account (cohbench/env/site.py PROVIDERS name).
+    provider: str = "anthropic"
+    # The credential snapshot behind the gateway: its non-secret facts set
+    # the placeholder auth.json (plan type, expiry).
+    key: KeySource | None = field(default=None, repr=False)
+
+
+def provider_of(name: str):
+    from cohbench.env.site import PROVIDERS
+
+    return PROVIDERS[name]
 
 
 FLUSH_HELPER_IMAGE = "alpine:3.20"
@@ -507,7 +528,7 @@ def _create_internal_network(name: str) -> tuple[str, str, str, dict]:
     raise DockerError("no free 172.31.x.0/24 subnet")
 
 
-def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path, cleanup: list[tuple[str, str]]) -> Topology:
+def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path, cleanup: list[tuple[str, str]], provider: str = "anthropic") -> Topology:
     """Networks and a started gateway with body storage on, its CA copied to the host.
 
     Every resource name is appended to `cleanup` before Docker is asked to
@@ -518,17 +539,32 @@ def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path
     subnet, gw_ip, bridge_ip, bridge_info = _create_internal_network(internal)
     cleanup.append(("network", egress))
     run(["network", "create", egress])
-    log_dir.mkdir(parents=True, exist_ok=True)
+    # Writable by the gateway's own user whatever the host user (native
+    # Linux), as cohbench/env prepares an episode's (A2-B4).
+    from cohbench.env.site import _host_dir
+
+    log_dir = _host_dir(log_dir)
     cleanup.insert(0, ("container", gw_name))
     run([
-        "run", "-d", "--name", gw_name, "--network", egress,
-        "-v", f"{key.path}:{GATEWAY_KEY_PATH}:ro",
+        "create", "-i", "--ulimit", "core=0", "--name", gw_name, "--network", egress,
         "-v", f"{log_dir}:{GATEWAY_LOG}",
         "-e", "GATEWAY_STORE_BODIES=1",
+        # The provider's route takes its credential on stdin, the one
+        # snapshot every scan uses; it is the gateway's only active route
+        # (single_provider). The host file is never mounted.
+        "-e", "GATEWAY_CREDENTIAL_STDIN=1",
+        "-e", f"GATEWAY_KEY_FILE_{provider_of(provider).name.upper()}=-",
         gateway_image,
     ])
+    from cohbench.env.docker import start_with_stdin, stop_attach
+
+    attach = start_with_stdin(gw_name, key.secret.encode())
     gateway = Container(gw_name, gateway_image)
-    run(["network", "connect", "--ip", gw_ip, internal, gw_name])
+    try:
+        run(["network", "connect", "--ip", gw_ip, internal, gw_name])
+    except BaseException:
+        stop_attach(attach)
+        raise
     # The CA certificate is screened in memory before it is written (copy_out_scanned).
     ca_dir = log_dir.parent / f"{label}-ca"
     deadline = time.time() + 30
@@ -538,12 +574,18 @@ def start_topology(label: str, gateway_image: str, key: KeySource, log_dir: Path
             ca_file = res["files"][0]
             break
         if res.get("key_hits"):
+            stop_attach(attach)
             raise KeyLeak("the gateway's CA certificate held the key")
         if time.time() > deadline:
+            stop_attach(attach)
             raise DockerError(f"gateway {gw_name} wrote no CA certificate: {res['error']}\n{gateway.logs()[-1500:]}")
         time.sleep(0.5)
+    stop_attach(attach)
     names = {"internal_network": internal, "egress_network": egress, "gateway_container": gw_name}
-    return Topology(label, internal, egress, subnet, gw_ip, gateway, log_dir, ca_file, placeholder_key(), bridge_ip=bridge_ip, bridge=bridge_info, names=names)
+    p = provider_of(provider)
+    placeholder = p.placeholder() if p.key_env else ""
+    return Topology(label, internal, egress, subnet, gw_ip, gateway, log_dir, ca_file, placeholder, bridge_ip=bridge_ip, bridge=bridge_info, names=names,
+                    provider=provider, key=key)
 
 
 def remove_registered(cleanup: list[tuple[str, str]]) -> list[dict]:
@@ -574,13 +616,14 @@ def _ca_tar(ca_file: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         info = tarfile.TarInfo(Path(CA_PATH_IN_HARNESS).name)
-        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o644, 0, 0, 0
+        # The image's own time, never the epoch (round neon, M6).
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o644, 0, 0, int(ca_file.stat().st_mtime)
         info.uname = info.gname = "root"
         tar.addfile(info, io.BytesIO(data))
     return buf.getvalue()
 
 
-def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: list[tuple[str, str]], workspace_tar: bytes | None = None) -> Container:
+def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: list[tuple[str, str]], workspace_tar: bytes | None = None, login=None) -> Container:
     """Create a harness container, copy files in, then start it. No bind mounts.
 
     On the topology's internal network: the CA certificate is copied in with
@@ -593,16 +636,21 @@ def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: lis
     if topo is None:
         args += ["--network", "none"]
     else:
-        args += [
-            "--network", topo.internal,
-            "--add-host", f"{API_HOST}:{topo.gateway_ip}",
-            "-e", f"NODE_EXTRA_CA_CERTS={CA_PATH_IN_HARNESS}",
-            "-e", f"ANTHROPIC_API_KEY={topo.placeholder}",
-        ]
+        p = provider_of(topo.provider)
+        args += ["--network", topo.internal]
+        # The API host and the hosts the gateway only refuses (a token
+        # refresh endpoint) resolve to the gateway.
+        for host in p.hosts():
+            args += ["--add-host", f"{host}:{topo.gateway_ip}"]
+        for var in ("NODE_EXTRA_CA_CERTS", *p.ca_env):
+            args += ["-e", f"{var}={CA_PATH_IN_HARNESS}"]
+        if p.key_env:
+            args += ["-e", f"{p.key_env}={topo.placeholder}"]
     try:
         run([*args, image])
         if topo is not None:
             _cp_in(name, str(Path(CA_PATH_IN_HARNESS).parent), _ca_tar(topo.ca_file))
+            _placeholder_files(name, topo, login)
         if workspace_tar is not None:
             # Staged in /tmp/.w; the entrypoint replaces /work/project with it
             # before T3 starts, so the image's own workspace does not merge in.
@@ -612,6 +660,34 @@ def start_harness(image: str, topo: Topology | None, *, label: str, cleanup: lis
         remove_container(name)
         raise
     return Container(name=name, image=image)
+
+
+def _placeholder_files(name: str, topo: Topology, login) -> None:
+    """A placeholder login file (Codex's auth.json), the proof run's one
+    login (`login`, made once per run; round 3, M5), owned by the harness
+    user, into a directory the image made."""
+    from cohbench.env.site import Upstream
+
+    if login is None:
+        raise ValueError("a placeholder login needs the run's Login")
+    up = Upstream("real", key=topo.key, provider=provider_of(topo.provider))
+    # The agent's git identity: the run's placeholder person (round neon, M6).
+    gitconfig = up.git_config(login)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo(".gitconfig")
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(gitconfig), 0o644, 1000, 1000, int(time.time())
+        tar.addfile(info, io.BytesIO(gitconfig))
+    _cp_in(name, "/home/node", buf.getvalue())
+    for path, data in up.harness_files(login).items():
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            info = tarfile.TarInfo(Path(path).name)
+            from cohbench.env.placeholder import file_time
+
+            info.size, info.mode, info.uid, info.gid, info.mtime = len(data), 0o600, 1000, 1000, int(file_time(data) or time.time())
+            tar.addfile(info, io.BytesIO(data))
+        _cp_in(name, str(Path(path).parent), buf.getvalue())
 
 
 STAGE_ROOT = ".w"
@@ -682,9 +758,9 @@ def workspace_tar(name: str, key: KeySource) -> bytes:
     proc = subprocess.run(["docker", "cp", f"{name}:{WORKSPACE}", "-"], capture_output=True)
     if proc.returncode != 0:
         raise DockerError(f"docker cp of the workspace from {name} failed: {proc.stderr.decode(errors='replace')[:300]}")
-    scanner = StreamScanner({"key": key.secret.encode()})
+    scanner = StreamScanner(key.needle_map())
     scanner.feed(proc.stdout)
-    if scanner.hits["key"]:
+    if needle_hits(scanner.hits):
         raise KeyLeak("the workspace held the key; handoff refused")
     return proc.stdout
 

@@ -457,3 +457,36 @@ def test_tls_refusal_received_while_client_still_sends(transparent_factory, tls_
         assert resp.status == 413
         assert json.loads(body)["error"]["type"] == "request_too_large"
         conn.close()
+
+
+def test_the_ca_was_made_some_time_ago_and_runs_for_an_ordinary_period(tmp_path):
+    """Round neon, M6 (every harness): the CA's validity starts weeks to
+    months before now and runs two years; each leaf starts after it, covers
+    now, and verifies against it."""
+    import shutil
+    import subprocess
+    import time
+    from datetime import datetime, timezone
+
+    import pytest as _pytest
+
+    from gateway import tls
+
+    if shutil.which("openssl") is None:
+        _pytest.skip("no openssl")
+    got = tls.generate(tmp_path / "tls", ["api.example.com"])
+
+    def dates(path):
+        out = subprocess.run(["openssl", "x509", "-noout", "-startdate", "-enddate", "-in", str(path)], capture_output=True, text=True, check=True).stdout
+        vals = dict(line.split("=", 1) for line in out.strip().splitlines())
+        parse = lambda v: datetime.strptime(v.replace("  ", " "), "%b %d %H:%M:%S %Y GMT").replace(tzinfo=timezone.utc).timestamp()  # noqa: E731
+        return parse(vals["notBefore"]), parse(vals["notAfter"])
+
+    now = time.time()
+    ca_start, ca_end = dates(got["ca.crt"])
+    crt, _ = got["leaves"]["api.example.com"]
+    leaf_start, leaf_end = dates(crt)
+    day = 86400
+    assert now - ca_start > 30 * day and 700 * day < ca_end - ca_start < 760 * day
+    assert ca_start < leaf_start < now < leaf_end <= ca_end
+    assert subprocess.run(["openssl", "verify", "-CAfile", str(got["ca.crt"]), str(crt)], capture_output=True).returncode == 0

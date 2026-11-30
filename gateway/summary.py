@@ -57,7 +57,24 @@ def _class(status: int) -> str:
 
 
 def outcome(record: dict) -> str:
-    """ok, 4xx, 5xx, other, unknown, or not_sent (never reached the upstream)."""
+    """ok, 4xx, 5xx, other, unknown, not_sent (never reached the upstream),
+    cancelled, or stopped.
+
+    `cancelled`: on a subscription route, a call whose connection the client
+    itself closed before the response ended. It is final when it closes: no
+    more usage can arrive for it, so it is settled with what the gateway
+    recorded, its tokens not known (round 4, A-4). An API key route has no
+    such outcome; its calls are decided as on `main`. `stopped`: a call the
+    gateway's own stop cut, written at shutdown (A-5)."""
+    if record.get("gateway_error") == "gateway_stopped":
+        return "stopped"
+    # Round 5, 2.8: the status first. An HTTP error the client stopped reading is an error, not a
+    # cancelled model call.
+    head = _int(record.get("upstream_status"))
+    head = head if head is not None else _int(record.get("status"))
+    if (record.get("credential_kind") and record.get("closed_by") == "client" and record.get("upstream_sent") is not False
+            and not record.get("client_closed_after_terminal") and not (head is not None and head >= 400)):
+        return "cancelled"
     upstream_status = _int(record.get("upstream_status"))
     if upstream_status is not None:
         # The gateway replaced the upstream's response. A 2xx it did not relay
@@ -66,7 +83,7 @@ def outcome(record: dict) -> str:
     error = record.get("gateway_error")
     status = _int(record.get("status"))
     if status is not None and error not in ("upstream_timeout", "upstream_unreachable"):
-        if 200 <= status < 300 and record.get("relay_complete") is False:
+        if 200 <= status < 300 and record.get("relay_complete") is False and not record.get("client_closed_after_terminal"):
             # A 2xx head arrived but the relay did not finish (client cancel,
             # upstream stall, cut): output may exist that was not all read.
             return "unknown"
@@ -98,7 +115,7 @@ def summarize(records: Iterable[dict], include_all: bool = False) -> list[dict]:
     for record in _forwarded(records):
         kind = _kind(record)
         result = outcome(record)
-        is_call = kind is not None and result in ("ok", "unknown")
+        is_call = kind is not None and result in ("ok", "unknown", "cancelled", "stopped")
         if not is_call and not include_all:
             continue
         tokens = _tokens(record, kind)
@@ -127,14 +144,22 @@ def aggregate(rows: list[dict]) -> dict:
     for field in TOKEN_FIELDS:
         values = [v for v in (_int(r.get(field)) for r in rows) if v is not None]
         out[field] = sum(values) if values else None
-    # Totals undercount by whatever these calls did not report.
-    out["calls_not_complete"] = sum(1 for r in rows if r.get("usage_status") != "complete")
+    # Totals undercount by whatever these calls did not report. A call the
+    # client cancelled is settled: final, its tokens not known (A-4).
+    settled = [r for r in rows if r.get("outcome") != "cancelled"]
+    out["calls_not_complete"] = sum(1 for r in settled if r.get("usage_status") != "complete")
     out["calls_outcome_unknown"] = sum(1 for r in rows if r.get("outcome") == "unknown")
+    # Present only when not zero, so a log with neither is summed as on `main`.
+    for key, kind in (("calls_client_cancelled", "cancelled"), ("calls_stopped", "stopped")):
+        n = sum(1 for r in rows if r.get("outcome") == kind)
+        if n:
+            out[key] = n
     durations = [r["duration_ms"] for r in rows if isinstance(r.get("duration_ms"), (int, float)) and not isinstance(r.get("duration_ms"), bool)]
     out["duration_ms"] = round(sum(durations), 1)
     out["server_tool_use"] = any(r.get("server_tool_use") is True for r in rows)
-    statuses = [r.get("usage_status", "unavailable") for r in rows]
-    out["usage_status"] = max(statuses, key=lambda s: STATUS_RANK.get(s, 2)) if statuses else "unavailable"
+    statuses = [r.get("usage_status", "unavailable") for r in settled]
+    out["usage_status"] = (max(statuses, key=lambda s: STATUS_RANK.get(s, 2)) if statuses
+                           else "complete" if rows else "unavailable")
     return out
 
 
@@ -148,7 +173,23 @@ def episode(records: Iterable[dict]) -> dict:
         if _kind(record) is not None and result in errors:
             errors[result] += 1
     out["errors"] = errors
+    # Round 5, 2.2: the export's check reads the flag on every row the gateway wrote, whatever its
+    # status: an error response that still says the provider ran a tool is server-side tool use.
+    out["server_tool_use"] = out["server_tool_use"] or any(isinstance(r, dict) and r.get("server_tool_use") is True for r in records)
     return out
+
+
+def calls(records: Iterable[dict]) -> dict:
+    """The episode totals and one row per call with its request id: the one
+    computation of usage from a log, read from the running gateway and,
+    after export, from the exported log (cohbench/driver/usage.py)."""
+    records = list(records)
+    rows = []
+    for record in records:
+        one = summarize([record])
+        if one:
+            rows.append({"id": record.get("id"), **one[0]})
+    return {"summary": episode(records), "calls": rows}
 
 
 def read_log(path: str | Path) -> list[dict]:

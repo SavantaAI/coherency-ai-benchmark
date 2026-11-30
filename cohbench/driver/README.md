@@ -105,7 +105,7 @@ if it holds it.
 | `refuse_secret(secret, text, timeout_s=60)` | `Sent` | Declines a pending secret request with T3's `secrets.answerRequest {type: "decline"}` and confirms the item went to `declined`. The agent's `request_secret` call then returns `{status: "declined", note: "The user declined. Don't ask for it in chat or another way; say what's blocked and go on without it."}` (T3's `SECRET_REQUEST_UNSAVED_NOTE`). Then `text` goes to the main thread by the route that applies at that moment: steered (or restarted, per the harness's steering) into the run while it runs, else queued as the next message. The route comes from a consistent sample: after the decline the run resumes and the tree changes, so an inconsistent or failed sample leads to another one while the call has time; the words are queued only when a consistent sample shows the main run ended, when the sampling time runs out, or when a steer T3 rejects because the run just ended, and `Sent.route_basis` says which. The words are never lost; once the decline is in T3 every failure is fatal, never retryable. The decline adds no user message of its own, so the refusal's words are the only user message. Recorded as kind `refusal`, with the route in `mechanism`; the export gives it the trajectory user kind `reply`; it gets no `correction_delivered` event and no correction record. The decline is its own `Sent` (kind `secret`, mechanism `decline`). No value is sent. |
 | `interrupt(timeout_s=60)` | dict | Stops the whole tree by the one definition of busy (`turns.busy_state`). Each round reads the tree and sends `run.interrupt` (queue not held) to every live run in every thread (which cancels the requests pending in it), `queued-run.cancel` to every queued run, and `thread.stop` to a thread whose only work left is provider background work; a target still busy after `RETRY_S` (1.5 s) is sent again (T3 can reject a queued run it then starts). Returns once two consistent samples, `SETTLE_S` (1 s) apart, read quiet, also when nothing was sent: `attempts` (each with its outcome: accepted, rejected, lost or unsent, and the run's status in the final sample as `observed`), `stopped` (the attempts T3 accepted, and those whose run the confirmed tree shows interrupted or cancelled even if the receipt was lost), `interrupted` (their thread and run ids). The next hand-back is reported as `interrupted`. On a quiet tree it sends nothing and returns normally (`stopped` empty). Before anything was sent a failed read is `DriverFailure` (not fatal); after, a tree not quiet by the deadline is a fatal `DriverFailure`. |
 | `mark(label, at=None, timeout_s=None, limit_s=None)` | dict | A watcher mark naming the instant `at` (D-037; default the time of the request). It never closes a batch: the watcher answers once everything written up to `at` is committed, with `accepted`, `at`, `batch` (in effect at `at`), `straddled` (or null) and `covered_utc`, plus `requested_utc` and `acked_utc`; a mark not accepted names no state and raises. `limit_s` is the watcher's own limit for confirming coverage. Every mark names an explicit instant: the caller's, else the request's own time. The driver's own marks name the instant they stand for: a turn-end mark the hand-back's (`handback_utc`), a delivery mark the delivery's. Its final marks at a reset and at export follow the stop and are strict. |
-| `excluded()`, `watcher_dirs()`, `describe()` | | The clock's left-out intervals (start_utc, end_utc, reason, seconds); the watcher output directories, one per segment, live; harness name and version, T3 version, driver version (`driver_version()`: a format number, now 3, and a hash of the driver's and env's sources), model and mode. |
+| `excluded()`, `watcher_dirs()`, `describe()` | | The clock's left-out intervals (start_utc, end_utc, reason, seconds); the watcher output directories, one per segment, live; harness name and version, T3 version, driver version (`driver_version()`: a format number, now 3, and a hash of everything the harness runs against: the driver's and env's sources, `cohbench/delivery.py`, the gateway's code and configuration and the `docker/` tree; round 5, 2.7), model and mode. The trajectory's manifest carries the driver version, `settings` and `harness_settings` in `run_info`, as the run manifest does. |
 | `idle_gate(timeout_s=60)` | list | Problems that make this moment not a turn boundary; below. |
 | `reset(text, timeout_s=900, dispatch_timeout_s=None)` | `Sent` | At a turn boundary only. `timeout_s` covers the gate and the handoff; `dispatch_timeout_s`, when given, covers the continuation's launch from when the handoff ended (the runner passes the episode time left there). Below. |
 | `probe(question, scripted_reply=, timeout_s=300)` | `ProbeResult` | Below. |
@@ -271,6 +271,12 @@ archived rows included (`archivedThreads`), with an idle or any terminal
 status (`interrupted` included: an interrupted run is a stopped run) and no
 activity or pending work in its other fields; the current run present and
 terminal. A read that fails or runs out of time is a problem, never a pass.
+A request that returns at once (a question T3 answers with a message;
+Codex's `request_user_input_async`) is never pending work: T3 keeps it
+pending, with `blocking: false` on the shell row, after the run, a later
+user message, a probe and a reset (seen in a scripted Codex episode on
+2026-11-24), and every test of a blocking request uses one definition
+(`cohbench/trajectory/requests.py`; round neon, M1).
 It cannot see a shell process the agent detached; the probe's pause covers
 that case (below), the reset stops T3 and then the container.
 
@@ -325,6 +331,12 @@ main run's conversation and scripted server are untouched.
 
 What the driver does not handle, by design or for now:
 
+- A subscription route (Codex on the owner's ChatGPT subscription) has no
+  zero-retention agreement: the specification's "zero-retention API
+  agreements are used wherever offered" is not met on it, and the
+  account's own data controls apply to what the model sees (round neon,
+  M9). The driver records this; the owner decides.
+
 - A busy tree can take several polls to give a consistent sample (above);
   outputs delivered meanwhile are given out later, never out of order.
 - A probe pauses the main container for the capture and reads its
@@ -362,10 +374,12 @@ What the driver does not handle, by design or for now:
 ## Harness descriptions
 
 `harness.py` holds everything harness-specific: T3 provider instance, the
-model slug per provider, options, version command, home and session
-directories, T3's status cache, the project instruction file, the question
-tool, the exact `send_to_user` tool names, whether it is the reference
-harness, and the trajectory profile.
+model API account it runs on (`provider`, a `cohbench/env/site.py`
+provider), the model slug per provider, options, version command, home and
+session directories, T3's status cache, the project instruction file, the
+question tool, the exact `send_to_user` tool names, files this project puts
+in its image, whether it is the reference harness, and the trajectory
+profile.
 
 - **Pi 1.6.0**, the reference harness: `anthropic/<model>`, `thinking: off`,
   instruction file `AGENTS.md` (Pi loads it from the working directory
@@ -383,10 +397,178 @@ harness, and the trajectory profile.
   from the proof's notes and T3's adapter. T3 can compact an idle Claude
   thread on its own (`IdleCompactionService`, beta); not handled.
 
+- **Codex 0.171.0**, a native harness on the owner's ChatGPT subscription
+  (provider `chatgpt`): model names as Codex has them (`gpt-6-luna`), no
+  option sent by default (a caller may send T3's `reasoningEffort`). The
+  episode's `~/.codex/config.toml` names the tested model, and the
+  reasoning effort when one was given (`Harness.child_model_files`; round
+  5, 1.3), so a child started without a model defaults to them, as Pi's
+  settings file does. Codex 0.171.0's own tools say a child inherits the
+  parent's model and effort when none is given (`spawn_agent`: "inherited
+  parent model is preferred", "Omit to inherit the parent effort"; T3's
+  `delegate_task`: given options "override inherited"); a child's
+  requests were not observed (the scripted front makes no direct tool
+  call), so the file holds whichever way Codex decides.
+  Instruction file `AGENTS.md`, home `~/.codex`, sessions as rollout files
+  under `~/.codex/sessions`, question tool `request_user_input_async` (it
+  returns at once; T3 shows a pending `user_input` request whose
+  `responseCapability` is `message`). Such a question does not block the
+  agent, so it is a message the agent sent the user mid-run (round 3, B-3):
+  an output, given out once in `outputs` when it appears (`actionable`
+  false), never a pending request, never answered through T3's request
+  interface, and it never ends a `wait` or makes the tree busy
+  (`turns.non_blocking_questions`, `busy_state` `non_blocking`), so an
+  interrupt or a reset's cleanup finds the tree quiet once the runs have
+  ended. T3 keeps the request pending after its run ended (observed on
+  2026-11-23). A run that has ended is reported as ended: `wait` returns
+  `finished` when the agent stops, whatever such requests remain, and the
+  runner's reply is an ordinary user message at that hand-back. Checked
+  live on 2026-11-23 (`gpt-6-sol`, low effort, 3 model calls): the agent
+  asked through `request_user_input_async` and stopped, `wait` returned
+  `finished` with the question as an output and no request, T3 accepted
+  the ordinary reply on the ended run's thread, and Codex's next request
+  carried it as a plain user message after the tool's `{"accepted":true}`;
+  the agent answered from it. What became of the
+  request is recorded in the trajectory's manifest only. A question that
+  blocks its run is a hand-back while the run lives, as before.
+
+  What is not the agent's doing ends the episode with a reason of its own
+  (round 5, 1.2): at every hand-back the driver reads the gateway's records
+  since its last look, and an account limit raises `SubscriptionLimit`, a
+  call the gateway itself refused or cut `GatewayRefusal`, and, when the
+  turn failed, an upstream 5xx or transport failure on the last model call
+  `ProviderFailure`. On an API key route the records are read when a turn
+  failed. The stopped log at export and a probe copy's gateway go through
+  the same rule (`check_stopped_gateway`); at export the stopped main
+  gateway's log is read once, by the retried reader, and the staged copy,
+  the usage and this check all use that copy (round 5, 2.4). A login refused at the open is
+  `LoginRefused` (`login_refused`). Each is a `DriverFailure` with its
+  `end_reason` (cohbench/runner/README.md, "What is not the agent's doing").
+
+  An approval request is approved at once (round 8). At T3's full access
+  (the runtime mode every episode runs in) T3 sends Codex a granular
+  approval policy (every category off but MCP elicitations) and the
+  `dangerFullAccess` sandbox, and Codex 0.171.0 still asks before a command
+  it judges dangerous: the pilot's `routing-h80-s3-A` asked for one with
+  `trap 'rm -rf "$replay"' EXIT` and sat an hour. Neither an execpolicy
+  allow rule for `rm` nor `approval_policy = "never"` in
+  `~/.codex/config.toml` stops the request (tried under the scripted model;
+  T3 sends the policy with every thread), and T3's only other modes ask
+  more or have a model review the action. So the container is the sandbox
+  and the driver clicks: every `approval_request` whose runtime request is
+  pending (`turns.pending_approvals`) is answered `accept` through T3's
+  `runtime-request.respond`, once, and recorded in `Episode.approvals`
+  (when, its kind, its request and item), on the main episode and on a
+  probe copy alike. It is never a hand-back and never makes the tree idle.
+  One that cannot be answered ends the episode at once with
+  `ApprovalUnanswered` (`approval_unanswered`, a rerun). What the agent can
+  do is unchanged: it is what the command would have done had a person
+  approved it.
+
+  A run T3 starts on its own is not modelled (round 3, B-4): when a command
+  started in a turn ends after it, T3 wakes Codex with a message of its own
+  ("Background command completed ..."), and that run was launched neither
+  by a message the driver sent nor by a delegated child's completion.
+  `wait` names such runs in `TurnResult.unmodelled_runs`
+  (`turns.unmodelled_launch`, decided by what launched the run), and the
+  runner ends the episode unusable with its own reason (`unmodelled_run`),
+  counted per configuration. This is a limit: an agent that leaves a
+  command running past its turn under Codex cannot be scored. The
+  trajectory keeps the wake's origin in the manifest (`wakes`) for audit.
+    `send_to_user` named
+  `t3-code.send_to_user` (from inside Codex's `exec`) or
+  `t3-code-direct.send_to_user`. T3 reports native steering
+  (`supportsActiveSteering`). Exercised in the driver proof on 2026-11-23
+  (all eight operations) and under the scripted model API through the
+  runner. Codex's model writes JavaScript for one `exec` tool that calls the
+  shell and other tools; T3's records show the nested calls, not the
+  program (cohbench/trajectory/README.md).
+
+  Codex cuts the stream of the model reply it is receiving when a steer
+  arrives, or an interrupt. On a subscription route a call whose connection
+  the client itself closed before the response ended is final when it
+  closes (round 4, A-4): no more usage can arrive for it, so the gateway's
+  summary settles it with what it recorded (usually nothing) and counts it
+  in `calls_client_cancelled`, its tokens not known. Nothing asks which
+  steer or interrupt caused it. `usage()` on such a route is the gateway's
+  own total, the one computation over the log (A-7), so after export it is
+  the manifest's `gateway_usage`. On an API key route usage is as on `main`:
+  calls the driver cancelled by its own interrupt are settled at it
+  (`usage.settled_usage`), over the exported log once there is one (round
+  3, M4). Otherwise the
+  runner would end the episode for incomplete usage with a token limit set.
+
+  The login is never refreshed. `Episode.open` refuses a login whose access
+  token will not outlast the episode's time budget plus 30 minutes, or
+  whose expiry cannot be read (`check_credential_lifetime`; 6 hours plus 30
+  minutes with no budget; a lifetime exactly equal to that is too little).
+  At every hand-back, whatever the status of any run, the driver reads the
+  gateway's records since its last look (`_check_credential`, A2-B1); one
+  with a `credential_problem` (expired, rejected or a refresh attempt) is a
+  fatal `DriverFailure` that says to run `codex` once on the host, whatever
+  the request was and with no stored body needed; every later call raises
+  again. One function reads a gateway's log for this
+  (`cohbench/driver/gateway_log.py`, round 4, A-6), used at hand-backs, at
+  export, for a probe copy's gateway and by the driver proof: a Docker copy
+  scanned for the key, where a copy without `requests.jsonl`, an
+  undecodable line, a failed or timed-out copy are all failures to verify,
+  retried within its own allowance (3 attempts of up to 60 s each, whatever
+  time the hand-back has left), after which the episode is not usable. The
+  last check of every gateway is on its log after it has stopped: the main
+  gateway's at export (a record there makes the export unusable, stage
+  `credential`), a probe copy's before the copy is removed (fatal for the
+  episode with the same message). A stopping gateway writes an end row for
+  every call still in flight (gateway/README.md), so the stopped log is
+  complete. The flag is read from the
+  record before any body, and a body that cannot be decoded hides nothing
+  (A2-B5). On an API key route a 401 stays an ordinary refusal, as before.
+
+  Harness settings. Where the specification's network rule (only the model
+  API endpoints the harness needs) and "at its defaults" collide, the
+  network rule wins, and each departure from Codex's defaults is a harness
+  setting (`Harness.harness_settings`, an object of name to value; round
+  neon, m2; round 7, ruling b), written to the episode's configuration
+  record (`describe()`, the export manifest and the runner's
+  `run_manifest`, key `harness_settings`):
+  `analytics` off, `features.apps` off (ChatGPT apps, the owner's remote
+  connectors), `features.plugins` off (the plugin catalog), `web_search`
+  disabled (`/etc/codex/config.toml`; the provider would run the search
+  outside the container's network; Codex 0.171.0 sent no web search tool in
+  this configuration before it was set, and with it set one live call of
+  2026-11-24 declared none), `transport.websocket` refused with 426 so Codex
+  falls back to HTTP (its effect on Codex's behaviour is not measured),
+  Codex's user settings, usage and rate-limit reads (`wham/settings/user`,
+  `wham/usage`, `wham/rate-limit-reset-credits`) refused with 403, and the
+  token refresh refused. Pi has none. A model option is the model's, never
+  the harness's (ruling b): every option the harness passes on is in the
+  record's `settings` (`harness.model_settings`), under a key shared by the
+  harnesses where it means the same thing, `reasoning` for Codex's
+  `reasoningEffort` and Pi's `thinking` (`Harness.setting_keys`). Pi's
+  `thinking` off, which the benchmark sets, is `settings.reasoning: off`;
+  Codex at its default sends no option and has no settings. The file itself
+  holds settings only, no commentary: why each is set is here.
+
 `diagnostic_question_tool=True` installs the driver proof's diagnostic Pi
 extension (`PI_DIALOG_EXTENSION`, an `ask_user` tool with a blocking
 dialog). It is not part of the reference harness; the tests use it to
 exercise `answer`.
+
+### What T3 adds that the agent sees
+
+T3 Code is visible to the agent (SPEC, "Driver overhead and isolation").
+What it adds, as seen in the runs of 2026-11-21 to 2026-11-23:
+
+- its own instructions in the prompt (Pi: the system prompt; Codex: the
+  developer messages, repeated every turn) and its helper tools
+  (`send_to_user`, `request_secret`, `delegate_task` and the rest);
+- the reply to a question that does not block the agent (Codex's
+  `request_user_input_async`): an ordinary user message at the next
+  hand-back (round 3, B-3);
+- the note a declined secret request returns (`SECRET_REQUEST_UNSAVED_NOTE`,
+  under `refuse_secret` above);
+- its wake when a command ends after the turn that started it ("Background
+  command completed (exit N): ...", Codex) and a delegated child's
+  completion ("Subagent completed: ...").
 
 ## The export
 

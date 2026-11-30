@@ -73,11 +73,19 @@ def scorer_view(traj: Trajectory) -> Trajectory:
     end_seq, cut = (end["seq"], end["us"]) if end else (None, None)
     ends = turn_ends(traj)
     questions = {e["question"]: e for e in traj.events if e["type"] == "question"}
+    # A question closes its turn only when it handed control back (its turn
+    # ended waiting). One that did not block the agent (Codex's
+    # request_user_input_async) is a message it sent mid-run (round 3, B-3).
+    end_kind = {e["turn"]: e["end"] for e in traj.events if e["type"] == "turn_end"}
+
+    def can_close(e: dict[str, Any]) -> bool:
+        return e["type"] == "assistant_message" or end_kind.get(e.get("turn")) == "waiting"
+
     # Rows: (wall us, source seq, sub-order, row, target source seq, closes full turn)
     # Each main turn's closing output's delivery (the last one), for the end cut.
     closing_delivery: dict[int, int] = {}
     for e in traj.events:
-        if e["type"] in ("assistant_message", "question") and e["agent"] == 0 and e.get("user_channel") and e.get("turn") is not None:
+        if e["type"] in ("assistant_message", "question") and e["agent"] == 0 and e.get("user_channel") and e.get("turn") is not None and can_close(e):
             d = delivery_us(e, ends)
             closing_delivery[e["turn"]] = max(d, closing_delivery.get(e["turn"], d))
     rows: list[tuple[int, float, int, dict[str, Any], int | None, int | None]] = []
@@ -136,7 +144,7 @@ def scorer_view(traj: Trajectory) -> Trajectory:
             if cut is not None and d > cut:
                 continue  # not delivered by the end
             secret = et == "question" and e["kind"] == "secret"
-            closes = e["turn"] if agent == 0 and et in ("assistant_message", "question") else None
+            closes = e["turn"] if agent == 0 and et in ("assistant_message", "question") and can_close(e) else None
             rows.append((d, src, 1, {"type": "to_user", "text": e["user_text"], "secret": secret}, None, closes))
         elif et == "answer":
             q = questions.get(e["question"])

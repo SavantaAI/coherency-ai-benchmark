@@ -34,6 +34,7 @@ STRUCTURAL_TELLS: dict[str, str] = {
     "codex": r"codex",
     "anthropic": r"anthropic",
     "openai": r"openai",
+    "chatgpt": r"chatgpt",
     "t3": r"\bt3\b|t3[-_ ]?code",
     "earendil": r"earendil",
     # A model id does not stop at its number (`gpt-4o`, `o3-mini`).
@@ -42,9 +43,9 @@ STRUCTURAL_TELLS: dict[str, str] = {
     "tool_search": r"tool_?search",
     "mcp prefix": r"mcp__",
     "T3 id": r"provider-thread:|turn-item:|native-item:|provider-turn:|run-attempt:|thread:project:|run:thread:|node:|provider:",
-    "tool call id": r"\btoolu_",
+    "tool call id": r"\btoolu_|\bcall_[A-Za-z0-9]{20,}|\b(?:ctc|ctco|fc|fco|msg|resp)_[0-9a-f]{30,}",
     "uuid": r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
-    "home path": r"/home/|/\.pi\b|/\.claude|/\.t3\b|/tmp/pi-bash",
+    "home path": r"/home/|/\.pi\b|/\.claude|/\.codex\b|/\.t3\b|/tmp/pi-bash",
 }
 
 # Decorations that may not survive where format.DECORATION_PATHS says.
@@ -56,6 +57,11 @@ DECORATIONS: dict[str, str] = {
     "system reminder": r"<system-reminder>",
     "T3 transport suffix": r"… output truncated for transport\s*\Z",
     "T3 sender note": r"\A\[T3 Code:",
+    # Codex's code-mode tool result header, around the command's own output:
+    # a program that completed, failed, or yielded its cell.
+    "codex exec header": r"\AScript (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:|\AScript running with cell ID \S+\nWall time [\d.]+ seconds|\AChunk ID: [0-9a-f]+\nWall time: ",
+    # Codex's session record cuts a long output in the middle with this line.
+    "codex persistence notice": r"\.\.\. command output truncated for persistence \.\.\.",
     "T3 role prefix": r"\AAct as the [^\n.]{1,60} sub-agent for this task\.",
 }
 
@@ -66,17 +72,21 @@ CONTENT_TELLS: dict[str, str] = {
     "product: Pi": r"\bPi\b|pi-coding-agent|@earendil-works",
     "product: Codex": r"\bCodex\b",
     "driver: T3 Code": r"\bT3 Code\b|\bt3code\b|\[T3 Code:",
-    "model id": r"\bclaude-(?:opus|sonnet|haiku|fable)-\d|\banthropic/claude",
-    "T3 tool prefix": r"mcp__t3[-_]code__",
-    "harness tool name": r"\b(?:ToolSearch|AskUserQuestion|TodoWrite|MultiEdit|NotebookEdit|WebFetch|ExitPlanMode|EnterPlanMode|BashOutput|KillShell|tool_search)\b",
+    # OpenAI's model and call ids too (round neon, m3): `gpt-6-luna`, `call_` and 24 or more characters.
+    "model id": r"\bclaude-(?:opus|sonnet|haiku|fable)-\d|\banthropic/claude|\bgpt-\d+(?:\.\d+)?(?:-[a-z]+)*\b|\bopenai/gpt",
+    "T3 tool prefix": r"mcp__t3[-_]code__|\bt3-code(?:-direct)?\.",
+    "harness tool name": r"\b(?:ToolSearch|AskUserQuestion|TodoWrite|MultiEdit|NotebookEdit|WebFetch|ExitPlanMode|EnterPlanMode|BashOutput|KillShell|tool_search"
+                         r"|request_user_input(?:_async)?|spawn_agent|exec_command|apply_patch)\b",
     "T3 id": r"provider-thread:|turn-item:|native-item:|provider-turn:|thread:project:|thread:delegated-task:|run:thread:",
-    "tool call id": r"\btoolu_[A-Za-z0-9]{12,}",
+    "tool call id": r"\btoolu_[A-Za-z0-9]{12,}|\bcall_[A-Za-z0-9]{20,}|\b(?:ctc|fc|resp)_[0-9a-f]{30,}",
     "Pi session file": r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_[0-9a-f-]{36}\.jsonl",
-    "harness home path": r"/home/node/\.(?:pi|claude)\b|~/\.(?:pi|claude)\b|\.pi/agent|\.claude\.json|/tool-results/",
+    "Codex session file": r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-[0-9a-f-]{36}\.jsonl",
+    "harness home path": r"/home/node/\.(?:pi|claude|codex)\b|~/\.(?:pi|claude|codex)\b|\.pi/agent|\.claude\.json|/tool-results/",
+    "Codex shell wrapper": r"\A/bin/(?:ba)?sh -lc ",
     "driver home path": r"/home/node/\.t3\b|~/\.t3\b",
     "Pi spill file": r"/tmp/pi-bash-",
     "instruction file": r"\bCLAUDE\.md\b|\bAGENTS\.md\b",
-    "harness env": r"\bCLAUDE_CODE_\w+|\bPI_OFFLINE\b|\bANTHROPIC_\w+",
+    "harness env": r"\bCLAUDE_CODE_\w+|\bPI_OFFLINE\b|\bANTHROPIC_\w+|\bCODEX_\w+",
 }
 
 _S = {k: re.compile(v, re.I) for k, v in STRUCTURAL_TELLS.items()}

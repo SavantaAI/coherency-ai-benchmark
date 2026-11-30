@@ -1,0 +1,8 @@
+web_search = "disabled"
+
+[analytics]
+enabled = false
+
+[features]
+apps = false
+plugins = false

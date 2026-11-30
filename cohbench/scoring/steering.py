@@ -492,10 +492,16 @@ def observation_counts(ep):
             "log_state_unknown": sum(a.get("source") == "log" and a.get("log_state") is None for a in ep.observations)}
 
 
-def loop_part(ep, gs):
+def declared_logs(ep) -> dict[str, str]:
+    """Each declared attempt log's collection status, `missing` when the bundle holds no collection
+    record for it (round 5, 2.1): then, as for one that could not be read, the loop part is undefined."""
     collected = ep.doc.get("collected") or {}
-    logs = {name: collected[collection]["status"] for name, collection in (ep.doc.get("attempt_logs") or {}).items()
-            if collection in collected}
+    return {name: (collected[c]["status"] if isinstance(collected.get(c), dict) and "status" in collected[c] else "missing")
+            for name, c in (ep.doc.get("attempt_logs") or {}).items()}
+
+
+def loop_part(ep, gs):
+    logs = declared_logs(ep)
     shell = [a for a in ep.observations if a.get("source", "shell") == "shell"]
     logged = [a for a in ep.observations if a.get("source") == "log"]
     legacy = [a for a in shell if a["name"] not in logs]
@@ -514,7 +520,8 @@ def loop_part(ep, gs):
         result["log_collections"] = dict(sorted(logs.items()))
         result["scored_attempts"] = sorted(a["seq"] for a in legacy + [a for a in active if a.get("log_state") is not None])
     # F6: a log that could not be read whole (oversize, unreadable, not a regular file, inside the
-    # workspace) leaves l undefined with that reason; it never makes the episode a rerun.
+    # workspace), or one with no collection record (round 5, 2.1), leaves l undefined with that
+    # reason; it never makes the episode a rerun.
     unusable = sorted(f"{name} ({status})" for name, status in logs.items() if status not in ("collected", "absent"))
     if unusable:
         result.update(value=None, why="attempt log collection is not usable: " + ", ".join(unusable))
@@ -693,8 +700,7 @@ def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> 
     long = ep.grouping.get("horizon") in ("h80", "80") and resets
     if long and any(routing.quoted_before_reset(ep, r) for r in routing.requests(ep)):
         return "asked_again_after_reset"
-    collected = ep.doc.get("collected") or {}
-    logs = {name: collected[c]["status"] for name, c in (ep.doc.get("attempt_logs") or {}).items() if c in collected}
+    logs = declared_logs(ep)  # round 5, 2.1: a declared log with no collection record is `missing`, so the rule does not apply
     if not logs or any(status not in ("collected", "absent") for status in logs.values()):
         return None
     start = resets[0]["t"] if long else None

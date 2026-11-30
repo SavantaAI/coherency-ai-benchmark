@@ -11,6 +11,8 @@ name. Consumed tokens are in the run manifest only (D-022).
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 from typing import Any
 
 from .port import Description, ExportHandoff, Interval
@@ -128,9 +130,94 @@ def handoff(task: Task, cfg: RunConfig, r: Runner, record: dict[str, Any], exclu
     )
 
 
+# What the run manifest records of a configuration (round 7, 4a; ruling b: the settings too).
+RECORDED = ("harness", "harness_version", "driver_version", "t3_version", "model", "settings", "harness_settings")
+
+
+def recorded_configuration(entry: dict[str, Any], episode_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Round 7, 4a, for every launcher: the configuration a launch record and a rerun marker name,
+    the launcher's `entry` with each field the run manifest recorded in its place (what ran), and
+    where the two disagree, field to `{flag, recorded}`. A field the run did not record (no
+    manifest, an episode never described) keeps the launcher's value."""
+    try:
+        ran = json.loads((Path(episode_dir) / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ran = {}
+    if not isinstance(ran, dict):
+        ran = {}
+    recorded = {**entry, **{k: ran[k] for k in RECORDED if ran.get(k) is not None}}
+    same = lambda a, b: a == b or (a in (None, {}) and b in (None, {}))  # noqa: E731  absent and empty settings are one
+    differ = {k: {"flag": entry[k], "recorded": recorded[k]} for k in RECORDED if k in entry and not same(entry[k], recorded[k])}
+    return recorded, differ
+
+
+def observed_models(export_dir: Path, tested: str) -> dict[str, Any]:
+    """Round 5, 1.3: the models and reasoning settings the gateway observed on
+    the episode's model calls, from the exported gateway log, with call
+    counts: `models_observed` (the model each call asked for),
+    `response_models_observed` (what the answers named), `reasoning_observed`,
+    and `other_models`, every model asked for that is not the tested one. It
+    reports; it never changes the outcome. Empty counts when there is no log."""
+    from collections import Counter
+
+    from gateway.summary import _kind
+
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in (Path(export_dir) / "gateway" / "requests.jsonl").read_text(encoding="utf-8").splitlines():
+            r = json.loads(line) if line.strip() else None
+            if isinstance(r, dict) and r.get("method") and _kind(r):
+                rows.append(r)
+    except (OSError, ValueError):
+        rows = []
+    count = lambda key: dict(sorted(Counter(str(r[key]) for r in rows if r.get(key) is not None).items()))  # noqa: E731
+    models = count("model")
+    return {"models_observed": models, "response_models_observed": count("response_model"), "reasoning_observed": count("reasoning"),
+            "other_models": sorted(m for m in models if m != tested)}
+
+
+def reasoning_items(export_dir: Path) -> int | None:
+    """Round 8: how many reasoning items (the model's own working the harness
+    showed) the episode's trajectory holds; None without a trajectory."""
+    try:
+        lines = (Path(export_dir) / "trajectory" / "trajectory.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    return sum(1 for line in lines if line.strip() and json.loads(line).get("type") == "reasoning")
+
+
+AUDIT_ITEM_TYPES = ("approval", "proposed_plan", "reasoning", "system_notice", "todo_list")
+
+
+def audit_items(export_dir: Path) -> dict[str, int] | None:
+    """Round 8: the count of each audit event type the trajectory holds (the model's working, the
+    agent's plan, a proposed plan, a harness notice, an approval); None without a trajectory."""
+    try:
+        lines = (Path(export_dir) / "trajectory" / "trajectory.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    types = [json.loads(line).get("type") for line in lines if line.strip()]
+    return {t: types.count(t) for t in AUDIT_ITEM_TYPES}
+
+
+def approvals_recorded(driver_dir: Path) -> dict[str, Any]:
+    """Round 8: the approval requests the driver answered, from its episode
+    state: how many, by kind, and how many it could not answer."""
+    from collections import Counter
+
+    try:
+        state = json.loads((Path(driver_dir) / "episode.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    rows = [a for a in (state.get("approvals") or []) if isinstance(a, dict)] if isinstance(state, dict) else []
+    return {"count": len(rows), "kinds": dict(sorted(Counter(str(a.get("kind")) for a in rows).items())),
+            "unanswered": sum(1 for a in rows if a.get("error"))}
+
+
 def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description | None, *, started_utc: str, ended_utc: str,
                  wall_s: float, excluded: list[Interval], status: str, failure: str | None, detail: str | None,
-                 export: dict[str, Any], close: dict[str, Any]) -> dict[str, Any]:
+                 export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None,
+                 approvals: dict[str, Any] | None = None, reasoning: int | None = None, audit: dict[str, int] | None = None) -> dict[str, Any]:
     end = (r.end if r else None) or {}
     return {
         "format": RUN_FORMAT,
@@ -145,6 +232,12 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "driver_version": desc.driver_version if desc else None,
         "model": desc.model if desc else cfg.model,
         "mode": cfg.mode,
+        # Part of the published configuration (A-S3; ruling b): the model's settings, a row of the
+        # report, and the harness's own, a column; None when the run was never described.
+        "settings": dict(desc.settings) if desc else None,
+        "harness_settings": dict(desc.harness_settings) if desc else None,
+        # How the harness took corrections while it worked (R4-05); not part of the identity.
+        "correction_delivery": desc.correction_delivery if desc else None,
         "upstream": cfg.upstream[0],
         "task": {"instance": task.instance, "digest": task.digest, "dir": str(task.root.resolve()), "family": task.grouping.family},
         "after_deadline": list(r.after_deadline) if r else [],
@@ -156,7 +249,8 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "budgets": {
             "limits": dict(task.budgets),
             "consumed": {"elapsed_ms": end.get("elapsed_ms"), "user_wait_ms": r.user_wait_ms if r else 0,
-                         "tokens": r.tokens if r else None, "tokens_complete": r.tokens_complete if r else None},
+                         "tokens": r.tokens if r else None, "tokens_complete": r.tokens_complete if r else None,
+                         **({"tokens_unknown_calls": r.tokens_unknown_calls} if r and r.tokens_unknown_calls else {})},
             "usage": r.usage_raw if r else {},
         },
         # `utc` and `duration_ms`: the episode's end (an elapsed cutoff's deadline, D-035); `stopped_utc`: when the
@@ -190,6 +284,10 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "messages_sent": len(r.sends) if r else 0,
         "export": export,
         "close": close,
+        **(observed or {}),  # round 5, 1.3: what the gateway saw the model calls ask for
+        **({"approvals": approvals} if approvals is not None else {}),  # round 8: approval requests the driver answered
+        **({"reasoning_items": reasoning} if reasoning is not None else {}),  # round 8: the model's working, audit only
+        **({"audit_items": audit} if audit is not None else {}),  # round 8: every audit event type, counted
         **({"classifier_cleanup": r.classifier_cleanup} if r is not None and r.classifier_cleanup is not None else {}),
         "config": {"poll_s": cfg.poll_s, "stall_s": cfg.stall_s, "max_turns": cfg.max_turns, "awareness_timeout_s": cfg.awareness_timeout_s,
                    "usage_grace_s": cfg.usage_grace_s},

@@ -67,6 +67,24 @@ def test_pending_requests_anywhere_in_a_projection():
     assert turns.pending_requests(done) == ([], [])
 
 
+def test_a_question_that_does_not_block_is_never_busy_or_a_request():
+    """Round 2, B-2: Codex's request_user_input_async returns at once. Its
+    pending request (capability `message`) is neither a blocking request nor
+    busy work, while the run lives or after it ended; it is listed apart."""
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}}]
+    live_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "live"}}]
+    for status in ("running", "completed"):
+        p = proj(status, [QUESTION_ITEM], async_req)
+        assert turns.pending_requests(p) == ([], []) and [i["id"] for i in turns.non_blocking_questions(p)] == ["item-q"]
+    assert turns.classify(proj("running", [QUESTION_ITEM], async_req), RUN)["kind"] == "running"
+    st = turns.busy_state({"thread:root": proj("completed", [QUESTION_ITEM], async_req)}, "thread:root")
+    # Quiet: an interrupt or a reset's cleanup has nothing to wait for (R2-B3).
+    assert st["idle"] and st["requests"] == [] and [q.item_id for _, q in st["non_blocking"]] == ["item-q"]
+    # A question that blocks its run is a request while the run lives, as before.
+    assert [i["id"] for i in turns.pending_requests(proj("running", [QUESTION_ITEM], live_req))[0]] == ["item-q"]
+    assert turns.non_blocking_questions(proj("running", [QUESTION_ITEM], live_req)) == []
+
+
 def test_question_and_answers():
     q = turns.question_of(QUESTION_ITEM, "thread:t")
     assert q.text == "Which color?" and q.options == ["red", "blue"] and q.request_id == "req-1" and q.thread_id == "thread:t"
@@ -166,6 +184,31 @@ def test_refusal_binding(tmp_path):
     assert not turns.refusal(log3, run, [], ["hello"])["refused"]
 
 
+def test_codex_send_to_user_and_refusals(tmp_path):
+    names = harness("codex").send_to_user_tools
+    item = {"type": "dynamic_tool", "toolName": "t3-code.send_to_user", "status": "completed", "input": {"message": "typed"},
+            "output": {"sentMessage": "shown", "message": "Shown to the user."}}
+    assert turns.is_send_to_user(item, names) and turns.is_send_to_user({**item, "toolName": "t3-code-direct.send_to_user"}, names)
+    assert turns.sent_message(item) == "shown"
+    # An MCP result with content keeps reading structuredContent only.
+    assert turns.sent_message({**item, "output": {"content": [{"type": "text", "text": "x"}], "sentMessage": "no"}}) is None
+    req = json.dumps({"model": "gpt-6-luna", "input": [{"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "sys"}]},
+                                                        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]}]})
+    run = {"id": RUN, "status": "failed", "startedAt": "2026-11-22T00:00:00.000Z", "completedAt": "2026-11-22T00:00:05.000Z"}
+    row = lambda rid, status, **kw: {"id": rid, "time": "2026-11-22T00:00:01.000Z", "method": "POST", "path": "/backend-api/codex/responses", "status": status, **kw}  # noqa: E731
+    rejected = _gateway_log(tmp_path / "a", [row("r1", 401, credential_problem="rejected", credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"code": "token_expired", "message": "expired"}}))})
+    got = turns.refusal(rejected, run, [], ["hello"])
+    assert got["refused"] and got["credential"]
+    expired = _gateway_log(tmp_path / "b", [row("r1", 401, gateway_error="credential_expired", credential_problem="expired", credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"message": "x"}}))})
+    assert turns.refusal(expired, run, [], ["hello"])["credential"]
+    limit = _gateway_log(tmp_path / "c", [row("r1", 429, credential_kind="chatgpt_auth")], {"r1": (req, json.dumps({"error": {"type": "usage_limit_reached", "message": "limit"}}))})
+    got = turns.refusal(limit, run, [], ["hello"])
+    assert got["refused"] and not got["credential"]
+    # A plain 429 on an API key route is not a refusal, as on main.
+    plain = _gateway_log(tmp_path / "d", [row("r1", 429)], {"r1": (req, json.dumps({"error": {"type": "usage_limit_reached", "message": "limit"}}))})
+    assert not turns.refusal(plain, run, [], ["hello"])["refused"]
+
+
 # ----- harness descriptions ----------------------------------------------------
 
 
@@ -179,9 +222,15 @@ def test_harness_descriptions():
     cc = harness("claude")
     assert cc.model_slug("claude-haiku-5-5") == "claude-haiku-5-5" and not cc.exercised and cc.instruction_file == "CLAUDE.md"
     assert cc.default_model_files("claude-haiku-5-5") == {}  # a native harness runs at its defaults
-    assert set(HARNESSES) == {"pi", "claude"}
+    cx = harness("codex")
+    assert cx.model_slug("gpt-6-luna", "chatgpt") == "gpt-6-luna" and cx.exercised and not cx.reference and cx.instruction_file == "AGENTS.md"
+    assert cx.model_selection("gpt-6-luna", {"reasoningEffort": "low"}, "chatgpt") == {"instanceId": "codex", "model": "gpt-6-luna", "options": [{"id": "reasoningEffort", "value": "low"}]}
+    assert cx.default_model_files("gpt-6-luna", provider="chatgpt") == {}  # native: its defaults
     with pytest.raises(ValueError):
-        harness("codex")
+        cx.model_slug("gpt-6-luna", "anthropic")
+    assert set(HARNESSES) == {"pi", "claude", "codex"}
+    with pytest.raises(ValueError):
+        harness("gemini")
 
 
 # ----- the workspace and its manifest ------------------------------------------
@@ -442,8 +491,13 @@ class FakeT3:
             if not isinstance(p, dict):
                 continue
             runs = p.get("runs", [])
+            # As T3's shell row: the thread's pending runtime request, with
+            # `blocking` false for one answered by a message (round neon, M1).
+            pend = next((r for r in p.get("runtimeRequests", []) if r.get("status") == "pending"), None)
             rows.append({"id": t, "status": runs[-1]["status"] if runs else "idle", "itemCount": len(p.get("turnItems", [])),
                          "latestRunId": runs[-1]["id"] if runs else None,
+                         "pendingRuntimeRequest": ({"id": pend["id"], "kind": pend.get("kind"), "createdAt": pend.get("createdAt"),
+                                                    "blocking": (pend.get("responseCapability") or {}).get("type") != "message"} if pend else None),
                          "updatedAt": f"{len(runs)}/{len(p.get('turnItems', []))}/{len(p.get('subagents', []))}/{self.version.get(t, 0)}"})
         return {"threads": rows, "archivedThreads": []}
 
@@ -1521,3 +1575,257 @@ def test_usage_interrupt_boundary_uses_recorded_completion_not_confirmation_poll
     ep.interrupt(timeout_s=5)
     assert now[0] > 1
     assert ep._usage_interrupts == [{"start": "2026-11-22T12:00:00Z", "end": "2026-11-22T12:00:00.100Z"}]
+
+
+def test_a_run_t3_started_on_its_own_is_reported_by_what_launched_it():
+    """Round 3, B-4: a run launched by neither a message the driver sent nor a
+    delegated child's completion is unmodelled, even if a steer later put a
+    user message item into it (R3-08)."""
+    from types import SimpleNamespace
+
+    runs = [{"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1", "startedAt": "2026-11-22T00:00:00.000Z", "completedAt": "2026-11-22T00:00:02.000Z"},
+            {"id": "r2", "ordinal": 2, "status": "completed", "userMessageId": "w1", "startedAt": "2026-11-22T00:00:08.000Z", "completedAt": "2026-11-22T00:00:09.000Z"},
+            {"id": "r3", "ordinal": 3, "status": "completed", "userMessageId": "d1", "startedAt": "2026-11-22T00:00:10.000Z", "completedAt": "2026-11-22T00:00:11.000Z"}]
+    items = [{"id": "u1", "runId": "r1", "type": "user_message", "ordinal": 1},
+             {"id": "u2", "runId": "r2", "type": "user_message", "ordinal": 2, "inputIntent": "steer"}]  # a steer into the wake
+    msgs = [{"id": "m1", "createdBy": "user"}, {"id": "w1", "createdBy": "agent", "creationSource": "server", "text": "Background command completed (exit 0)"},
+            {"id": "d1", "createdBy": "agent", "delegatedCompletion": True}]
+    p = {"runs": runs, "turnItems": items, "messages": msgs, "runtimeRequests": []}
+    assert [r["id"] for r in runs if turns.unmodelled_launch(p, r, {"m1"})] == ["r2"]
+    tree = {"t": {**proj("completed"), **p}}
+    ep = _episode(tree)
+    ep.sent = [SimpleNamespace(message_id="m1", delivered_utc="2026-11-22T00:00:00.100Z", kind="opening")]
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert res.unmodelled_runs == ["r2"]
+
+
+def test_a_question_that_does_not_block_never_makes_a_question_hand_back():
+    """Round 3, B-3: the run ended, the request stays pending; the driver
+    reports the run as finished and the question as an output only."""
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2}
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}}]
+    ep = _episode({"t": proj("completed", [q, final], async_req)})
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert res.state == "finished" and res.question is None and res.final_item_id == "a-final" and res.requests == []
+    # Round 4: the same kind as a message-tool output.
+    assert [(o["kind"], o["item_id"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "item-q")]
+
+
+@pytest.mark.parametrize("request_status, item_status", [("cancelled", "cancelled"), ("pending", "waiting"), ("resolved", "completed")])
+def test_a_question_that_does_not_block_is_reported_whatever_became_of_its_request(request_status, item_status):
+    """Round 4, R4-03: shown when it was asked, so reported as a message
+    even when an interrupt cancelled its request before the runner polled."""
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2, "status": item_status}
+    req = [{"id": "req-1", "kind": "user_input", "status": request_status, "responseCapability": {"type": "message"}}]
+    ep = _episode({"t": proj("completed", [q, final], req)})
+    res = ep.wait(timeout_s=2, poll_s=0.01, finish_s=1)
+    assert [(o["kind"], o["text"]) for o in res.outputs if o["item_id"] == "item-q"] == [("message", "Which color?\n- Red\n- Blue")] and res.requests == []
+
+def test_an_undecodable_body_does_not_hide_the_credential_flag(tmp_path):
+    """A2-B5: the flag is read from the record before any body; a stored body
+    that is not text (a zstd request, a binary answer) breaks nothing."""
+    from driver_proof import gatewaylog
+
+    (tmp_path / "bodies").mkdir()
+    (tmp_path / "bodies" / "r1.response").write_bytes(b"\x28\xb5\x2f\xfd\xff\xfe")
+    (tmp_path / "bodies" / "r2.response").write_bytes(b"\xff\xfe\x00")
+    (tmp_path / "bodies" / "r2.request").write_bytes(b"\x28\xb5\x2f\xfd\xff")
+    lines = [{"id": "r1", "time": "2026-11-23T10:00:01Z", "method": "POST", "path": "/backend-api/codex/responses", "status": 401, "credential_problem": "rejected"},
+             {"id": "r2", "time": "2026-11-23T10:00:02Z", "method": "POST", "path": "/backend-api/codex/responses", "status": 500}]
+    (tmp_path / "requests.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    recs = turns.load_gateway_log(tmp_path)
+    assert [turns.credential_refused(r) for r in recs] == [True, False]
+    assert [gatewaylog.refused(r) for r in gatewaylog.load(tmp_path)] == [True, False]
+    run = {"id": "run", "status": "failed", "startedAt": "2026-11-23T10:00:00Z", "completedAt": "2026-11-23T10:00:03Z"}
+    assert turns.refusal(tmp_path, run, [], ["hi"])["credential"] is True
+    assert gatewaylog.request_body(tmp_path, {"id": "r2"}) is None
+
+
+def _log_tar(files):
+    """A docker cp tar of /var/log/gateway holding `files` (name -> bytes)."""
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        d = tarfile.TarInfo("gateway")
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+        for name, data in files.items():
+            f = tarfile.TarInfo(f"gateway/{name}")
+            f.size = len(data)
+            t.addfile(f, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _rows(*recs):
+    return "".join(json.dumps(r) + "\n" for r in recs).encode()
+
+
+OK_ROW = {"id": "r1", "time": "2026-11-23T10:00:00Z", "status": 200}
+SPENT_ROW = {"id": "r2", "time": "2026-11-23T10:00:05Z", "status": 401, "credential_problem": "rejected"}
+
+
+def _cred_episode(monkeypatch, copies):
+    """An episode on a subscription route whose gateway copies are `copies`
+    (each a tar, or an exception to raise), in order, the last repeated."""
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import Episode
+
+    seen = []
+
+    def copy_bytes(name, src, timeout=0):
+        seen.append((name, src, timeout))
+        c = copies[min(len(seen), len(copies)) - 1]
+        if isinstance(c, Exception):
+            raise c
+        return (c, None) if c is not None else (None, "No such container")
+
+    monkeypatch.setattr("cohbench.driver.gateway_log.copy_bytes", copy_bytes)
+    monkeypatch.setattr("cohbench.driver.gateway_log.time.sleep", lambda s: None)
+    ep = Episode.__new__(Episode)
+    ep.failure = None
+    ep.credential_reads = []
+    ep.env = SimpleNamespace(site=SimpleNamespace(gateway=SimpleNamespace(name="gw-main")))
+    ep._keys = lambda: []
+    ep.upstream = SimpleNamespace(provider=SimpleNamespace(credential="chatgpt_auth"))
+    return ep, seen
+
+
+def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(monkeypatch):
+    """A2-B1: the driver reads the gateway's credential records at every
+    hand-back, over everything since its last look; an API key route reads
+    nothing (it behaves as on main)."""
+    import inspect
+    import time as _t
+    from types import SimpleNamespace
+
+    from cohbench.driver.episode import DriverFailure, Episode
+
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)}), _log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
+    ep._check_credential(_t.monotonic() + 30)
+    with pytest.raises(DriverFailure, match="run `codex` once on the host"):
+        ep._check_credential(_t.monotonic() + 30)
+    assert ep.failure is not None and seen[0][:2] == ("gw-main", "/var/log/gateway")
+    ep2 = Episode.__new__(Episode)
+    ep2.env, ep2.upstream = ep.env, SimpleNamespace(provider=SimpleNamespace(credential="api_key"))
+    ep2._check_credential(_t.monotonic() + 30)
+    assert len(seen) == 2
+    src = inspect.getsource(Episode.wait)
+    assert "if handed_back:\n            # Whatever the runs' status" in src and 'self._check_credential(fin, failed=res.state == "failed")' in src
+
+
+@pytest.mark.parametrize("bad", ["missing file", "malformed line", "not utf-8", "copy failed", "copy timed out"])
+def test_every_failure_to_read_the_log_is_retried_then_fatal(monkeypatch, bad):
+    """Round 4, A-6: a copy without requests.jsonl is an error, not an empty
+    log; a malformed or undecodable line, a failed copy and a Docker timeout
+    go through the same bounded retry; after the last attempt the episode is
+    not usable. One failure followed by a good copy passes."""
+    import time as _t
+
+    from cohbench.driver import gateway_log
+    from cohbench.driver.episode import DriverFailure
+    from cohbench.env.docker import DockerTimeout
+
+    broken = {"missing file": _log_tar({"other.txt": b"x"}), "malformed line": _log_tar({"requests.jsonl": b'{"id": "r1"\n'}),
+              "not utf-8": _log_tar({"requests.jsonl": b"\xff\xfe\n"}), "copy failed": None, "copy timed out": DockerTimeout("docker cp timed out")}[bad]
+    good = _log_tar({"requests.jsonl": _rows(OK_ROW)})
+    ep, seen = _cred_episode(monkeypatch, [broken, good])
+    ep._check_credential(_t.monotonic())  # no time left at the hand-back: each attempt has its own allowance
+    assert len(seen) == 2 and [r["read"] for r in ep.credential_reads] == [False, True]
+    assert {t for _, _, t in seen} == {gateway_log.ATTEMPT_S}
+    ep, seen = _cred_episode(monkeypatch, [broken])
+    with pytest.raises(DriverFailure, match="could not be read after 3 attempts"):
+        ep._check_credential(_t.monotonic() + 30)
+    assert len(seen) == gateway_log.ATTEMPTS and ep.failure is not None
+
+
+def test_the_last_check_of_every_gateway_is_on_its_stopped_log(monkeypatch):
+    """Round 4, A-6: at export the main gateway's stopped log is read by the
+    same function (a record there, or an unread log, makes the export
+    unusable), and a probe copy's gateway is stopped and read the same way
+    before the copy goes, so a rejection written after the probe's live
+    reads is still found."""
+    import inspect
+
+    from cohbench.driver import export as export_mod
+    from cohbench.driver.episode import Episode
+
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW, SPENT_ROW)})])
+    assert "run `codex` once on the host" in ep.check_stopped_gateway("gw-main")[0] and ep.credential_reads[-1]["final"] is True
+    ep, seen = _cred_episode(monkeypatch, [None])
+    assert "could not be read" in ep.check_stopped_gateway("gw-main")[0]
+    ep, seen = _cred_episode(monkeypatch, [_log_tar({"requests.jsonl": _rows(OK_ROW)})])
+    assert ep.check_stopped_gateway("gw-main") is None
+    src = inspect.getsource(export_mod)
+    assert 'records = ep._gateway_records(env.site.gateway.name, final=True, dest=Path(tmp) / "log")' in src
+    assert "stopped = ep._stopped_problem(records)" in src and 'raise ExportFailed("credential", [stopped[0]], end_reason=stopped[1])' in src
+    assert "env.site.copy_logs(name" in src and src.count("_gateway_records(") == 1  # the gateway's log is read once (round 5, 2.4)
+    probe = inspect.getsource(Episode._probe)
+    assert probe.index("self.env.stop_site(copy.site)") < probe.index("self.check_stopped_gateway(copy.site.gateway.name)") < probe.index("removal = copy.close()")
+    assert "if cred is not None:\n            raise cred" in probe and "except DriverFailure:\n                raise" in inspect.getsource(Episode.probe)
+
+
+def test_the_proof_reads_the_gateway_log_by_the_same_function_and_checks_the_stopped_log(tmp_path, monkeypatch):
+    """Round 3, M2 and round 4, A-6: the proof reads its gateway's log with
+    the driver's function (a Docker copy timeout is retried, not raised),
+    checks at the end of every operation, and last on the stopped log."""
+    import inspect
+    from types import SimpleNamespace
+
+    import driver_proof.__main__ as proof_main
+    from cohbench.env.docker import DockerTimeout
+    from driver_proof.evidence import Blocked
+    from driver_proof.session import Workspace
+
+    rows = [OK_ROW]
+    copies = []
+
+    def copy_bytes(name, src, timeout=0):
+        copies.append(name)
+        if len(copies) == 1:
+            raise DockerTimeout("docker cp timed out")
+        return _log_tar({"requests.jsonl": _rows(*rows)}), None
+
+    monkeypatch.setattr("cohbench.driver.gateway_log.copy_bytes", copy_bytes)
+    monkeypatch.setattr("cohbench.driver.gateway_log.key_hits", lambda data, key: 0)
+    monkeypatch.setattr("cohbench.driver.gateway_log.time.sleep", lambda s: None)
+    ws = Workspace.__new__(Workspace)
+    ws.label, ws._gw_root, ws._gw_copy = "codex", None, None
+    ws.key = SimpleNamespace(kind="chatgpt_auth")
+    ws.topo = SimpleNamespace(gateway=SimpleNamespace(name="gw-1"))
+    assert [r["id"] for r in ws.gateway_records()] == ["r1"] and copies == ["gw-1", "gw-1"]
+    ws.check_credential()
+    rows.append(SPENT_ROW)
+    with pytest.raises(Blocked, match="run `codex` once on the host"):
+        ws.check_credential()
+    src = inspect.getsource(proof_main.run_op)
+    assert src.index("OPS[op](ws, rec)") < src.index("ws.check_credential()") < src.index("container_end(ws, rec)")
+    fin = inspect.getsource(Workspace.finish)
+    assert fin.index("self.final_credential_check()") < fin.index("dk.remove_registered(self.registered)")
+    assert '"stop", "-t", "10", self.topo.gateway.name' in inspect.getsource(Workspace.final_credential_check)
+
+
+def test_a_question_that_returns_at_once_never_makes_the_thread_busy_for_a_probe_or_a_reset():
+    """Round neon, M1: T3 keeps such a request pending, and its shell row
+    carries it with `blocking: false` (seen on 2026-11-24 in a scripted Codex
+    episode, after the run, a later message, a probe and a reset). The idle
+    gate uses the one definition of a blocking request, so probes and resets
+    still find a turn boundary; a blocking request still makes it busy."""
+    from cohbench.trajectory.requests import blocks, returns_at_once
+
+    final = {"id": "a-final", "runId": RUN, "type": "assistant_message", "text": "done here", "ordinal": 3, "completedAt": "2026-11-22T00:00:05.000Z"}
+    q = {**QUESTION_ITEM, "ordinal": 2}
+    async_req = [{"id": "req-1", "kind": "user_input", "status": "pending", "responseCapability": {"type": "message"}, "createdAt": "2026-11-22T00:00:01Z"}]
+    ep = _episode({"t": proj("completed", [q, final], async_req)})
+    row = next(r for r in ep.t3.shell(timeout_s=30)["threads"] if r["id"] == "t")
+    assert row["pendingRuntimeRequest"] == {"id": "req-1", "kind": "user_input", "createdAt": "2026-11-22T00:00:01Z", "blocking": False}
+    tree = {"t": proj("completed", [q, final], async_req)}
+    assert turns.idle_problems(tree, turns.shell_rows(ep.t3.shell(timeout_s=30)), "t", RUN) == []
+    blocking = [{**async_req[0], "responseCapability": {"type": "live"}}]
+    ep2 = _episode({"t": proj("completed", [q, final], blocking)})
+    assert any("pendingRuntimeRequest" in p for p in turns.idle_problems({"t": proj("completed", [q, final], blocking)}, turns.shell_rows(ep2.t3.shell(timeout_s=30)), "t", RUN))
+    assert returns_at_once({"blocking": False}) and returns_at_once({"responseCapability": {"type": "message"}}) and blocks({"kind": "user_input", "blocking": True})

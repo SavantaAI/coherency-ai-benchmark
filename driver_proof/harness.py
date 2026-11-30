@@ -27,6 +27,14 @@ class Harness:
     native_question_tool: str | None = None
     # Where a diagnostic Pi extension is installed (Pi only).
     extension_dir: str | None = None
+    # The model API account (cohbench/env/site.py PROVIDERS): which gateway
+    # route, which credential file and which placeholder the container gets.
+    provider: str = "anthropic"
+    # Files this project puts in the harness image besides the shared ones,
+    # checked for telling words like them.
+    image_files: tuple[str, ...] = ()
+    # The harness's own home, searched by the history audit after a reset.
+    home_dir: str = ""
 
     def default_model_files(self) -> dict[str, str]:
         """Harness settings that make the harness's own default model the run's
@@ -36,6 +44,10 @@ class Harness:
             provider, model = self.model.split("/", 1)
             body = {"defaultProvider": provider, "defaultModel": model, "defaultThinkingLevel": self.options.get("thinking", "off")}
             return {"/home/node/.pi/agent/settings.json": json.dumps(body, indent=2) + "\n"}
+        if self.name == "codex":
+            # The user layer; the image's system layer (/etc/codex) stays.
+            effort = self.options.get("reasoningEffort", "low")
+            return {"/home/node/.codex/config.toml": f'model = "{self.model}"\nmodel_reasoning_effort = "{effort}"\n'}
         body = {"model": self.model, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": self.model}}
         return {"/home/node/.claude/settings.json": json.dumps(body, indent=2) + "\n"}
 
@@ -57,6 +69,7 @@ HARNESSES = {
         status_cache="/home/node/.t3/caches/pi.json",
         native_question_tool=None,
         extension_dir="/home/node/.pi/agent/extensions",
+        home_dir="/home/node/.pi",
     ),
     "claude": Harness(
         name="claude",
@@ -67,6 +80,25 @@ HARNESSES = {
         native_session_dir="/home/node/.claude/projects",
         status_cache="/home/node/.t3/caches/claudeAgent.json",
         native_question_tool="AskUserQuestion",
+        home_dir="/home/node/.claude",
+    ),
+    # Codex CLI on the owner's ChatGPT subscription. The smallest current
+    # model the subscription lists ("Fast and affordable model for easier
+    # tasks"), at the lowest reasoning effort it offers.
+    "codex": Harness(
+        name="codex",
+        provider_instance="codex",
+        model="gpt-6-luna",
+        options={"reasoningEffort": "low"},
+        version_cmd=("codex", "--version"),
+        native_session_dir="/home/node/.codex/sessions",
+        status_cache="/home/node/.t3/caches/codex-local-probe.json",
+        # Codex's async question tool: it returns at once and the answer comes
+        # back as a user message in the same turn.
+        native_question_tool="request_user_input_async",
+        provider="chatgpt",
+        image_files=("/etc/codex/config.toml",),
+        home_dir="/home/node/.codex",
     ),
 }
 

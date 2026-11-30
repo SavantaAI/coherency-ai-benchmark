@@ -49,6 +49,13 @@ HOP_BY_HOP = {
 }
 # Credentials a client might send. They are dropped and replaced by the route's.
 CLIENT_CREDENTIALS = {"x-api-key", "authorization"}
+# Response headers a subscription route never relays (A-S4).
+SUBSCRIPTION_DROPPED = {"set-cookie", "set-cookie2", "location", "content-location"}
+# Headers that vouch for the upstream's body; a projected body is another one (A-B4).
+# Request headers that describe a body: dropped with a dropped body (A2-B6).
+BODY_HEADERS = {"content-type", "content-encoding", "content-md5", "digest", "content-digest", "repr-digest", "content-language", "content-location",
+                "content-range"}
+INTEGRITY_HEADERS = {"content-md5", "digest", "content-digest", "repr-digest", "etag"}
 READ_CHUNK = 64 * 1024
 MAX_LINE = 8192
 MAX_HEADER_BYTES = 65536
@@ -81,6 +88,7 @@ ERRORS = {
     414: ("invalid_request_error", "invalid_request_error", "URI too long"),
     417: ("invalid_request_error", "invalid_request_error", "Expectation failed"),
     421: ("invalid_request_error", "invalid_request_error", "Misdirected request"),
+    426: ("invalid_request_error", "invalid_request_error", "Upgrade required"),
     431: ("invalid_request_error", "invalid_request_error", "Request header fields too large"),
     500: ("api_error", "server_error", "Internal server error"),
     501: ("invalid_request_error", "invalid_request_error", "Not implemented"),
@@ -238,7 +246,8 @@ class SharedState:
 
     def __init__(self, config: Config, ssl_context: ssl.SSLContext | None = None):
         self.redactor = Redactor(config.secrets())
-        self.screen = Screen(config.secrets())
+        labelled = config.labelled_secrets()
+        self.screen = Screen([v for _, v in labelled], [lab for lab, _ in labelled])
         self.request_log = RequestLog(config.log_dir, self.redactor)
         self.body_store = (
             BodyStore(config.log_dir, self.redactor, config.max_stored_body_bytes) if config.store_bodies else None
@@ -253,6 +262,46 @@ class SharedState:
         self.budget = Budget(config.max_buffered_bytes)
         self.reaper = Reaper()
         self.users = 0
+        # Forwarded calls whose end row is not written yet, by request id, and
+        # those whose end row the stop wrote (round 4, A-5).
+        self.open_calls: dict[str, tuple["GatewayHandler", dict, "Relay | None"]] = {}
+        self.stopped_ids: set[str] = set()
+
+    def end_open_calls(self, grace_s: float) -> int:
+        """At shutdown, once no listener accepts: give handlers `grace_s` to
+        finish, then write for every call still in flight its end row with
+        `gateway_error` `gateway_stopped` and what it holds so far (the
+        credential flag included, if the handler had seen a rejection). A call
+        is then never missing from the log (round 4, A-5). Returns how many."""
+        deadline = time.monotonic() + grace_s
+        while time.monotonic() < deadline:
+            with self.lock:
+                if not self.open_calls:
+                    return 0
+            time.sleep(0.05)
+        with self.lock:
+            left = list(self.open_calls.values())
+            self.open_calls.clear()
+            self.stopped_ids.update(h._request_id for h, _, _ in left)
+        for handler, record, relay in left:
+            for _ in range(5):
+                try:
+                    row = dict(record)  # the handler may still be writing to it
+                    break
+                except RuntimeError:
+                    time.sleep(0.01)
+            else:
+                row = {}
+            if relay is not None:
+                # Round 5, 2.3: what the stream had already yielded (tokens, the answering model, a
+                # server-side tool) stays on the row.
+                try:
+                    relay.finish_into(row, transport_complete=False)
+                except Exception:  # noqa: BLE001 - the handler may be mid-update; the row keeps what it has
+                    pass
+            row.update(gateway_error="gateway_stopped", relay_complete=False, stopped_at=utc_now())
+            handler._log(row, stopping=True)
+        return len(left)
 
     def acquire(self) -> None:
         with self.lock:
@@ -527,6 +576,7 @@ class DisconnectWatch:
         self._upstream = upstream
         self._done = threading.Event()
         self.client_gone = False
+        self.gone_at: str | None = None  # when the client's side closed (UTC)
         self._thread = threading.Thread(target=self._run, name="gateway-watch", daemon=True)
 
     def start(self) -> "DisconnectWatch":
@@ -538,6 +588,8 @@ class DisconnectWatch:
         self._done.set()
 
     def _gone(self) -> None:
+        if self.gone_at is None:
+            self.gone_at = utc_now()
         self.client_gone = True
         self._upstream.abort()
 
@@ -796,6 +848,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def _refuse(self, status: int, kind: str, extra: dict | None = None) -> None:
         self.close_connection = True
+        if kind == "token_refresh_blocked":
+            # A client that tries to refresh thinks its login is spent (A-B1).
+            extra = {**(extra or {}), "credential_problem": "refresh_attempted"}
         try:
             sent = self._send_json(status, error_body(self._shape(), status), close=True)
         except OSError:
@@ -839,12 +894,23 @@ class GatewayHandler(BaseHTTPRequestHandler):
         """Kept for anything in the base class that still calls it."""
         self._refuse(code, "malformed_request")
 
-    def _log(self, fields: dict) -> None:
-        if self._deferred is not None:
+    def _log(self, fields: dict, *, stopping: bool = False) -> None:
+        if self._deferred is not None and not stopping:
             # Inside _forward: written after the meta file, so a reader that
             # sees the log line also finds the stored files complete.
             self._deferred.append(fields)
             return
+        state = self.server.state
+        with state.lock:
+            if not stopping and self._request_id in state.stopped_ids:
+                state.open_calls.pop(self._request_id, None)
+                return  # the stop already wrote this call's end row (A-5)
+            # Round 5, 2.3: the end row is written before the call leaves the registry, under the
+            # same lock, so a stop in between neither misses the call nor writes it twice.
+            self._write_row(fields)
+            state.open_calls.pop(self._request_id, None)
+
+    def _write_row(self, fields: dict) -> None:
         route = self._route
         end = self._done_at if self._done_at is not None else time.monotonic()
         record = {
@@ -859,6 +925,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "route_path": self._route_path,
             "status": None,
         }
+        if route is not None and route.credential_kind != "api_key":
+            # Subscription routes say so on every line; API key lines are as before.
+            record["credential_kind"] = route.credential_kind
         record.update(fields)
         # From the first byte of the request to the last byte sent back.
         record["duration_ms"] = round((end - self._arrival) * 1000, 1)
@@ -993,6 +1062,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if route is None or host != sni or effective != bound:
                 raise BadRequest(421, "misdirected_request")
             self._route_path = path
+            if self._wants_upgrade() and route.credential_kind != "api_key":
+                # WebSockets are not relayed (screening works on HTTP units).
+                # 426 is the answer Codex takes as "use HTTP" at once. A
+                # subscription route only (A2-B7): an API key route drops the
+                # hop-by-hop Upgrade header and goes on, as on main.
+                raise BadRequest(426, "websocket_not_relayed")
+            blocked = route.blocked_hosts.get(sni or "")
+            if blocked is not None:
+                # A host the route answers only to refuse: a token refresh
+                # endpoint, whose use would rotate the owner's login.
+                print(f"gateway: refused a request to {sni} ({blocked}); nothing was forwarded", file=sys.stderr)
+                raise BadRequest(403, blocked)
             if not route.allows(self.command, path):
                 raise BadRequest(403, "path_not_allowed")
             self._run_forward(route, path, query, framing, length)
@@ -1012,9 +1093,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._route = route
         rest = path[len(route.prefix):] or "/"
         self._route_path = rest
+        if self._wants_upgrade() and route.credential_kind != "api_key":
+            raise BadRequest(426, "websocket_not_relayed")
         if not route.allows(self.command, rest):
             raise BadRequest(403, "path_not_allowed")
         self._run_forward(route, rest, query, framing, length)
+
+    def _wants_upgrade(self) -> bool:
+        return any(t.strip(OWS).lower() == "websocket" for v in self.headers.get_all("Upgrade", []) for t in v.split(","))
 
     def _health(self) -> None:
         routes = {r.name: "active" for r in self.server.config.active_routes()}
@@ -1045,12 +1131,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     # -- forwarding ----------------------------------------------------------
 
-    def _upstream_headers(self, route: Route, body: bytes, framing: str) -> tuple[list[tuple[str, str]], str]:
-        """Headers for the upstream, and the client's Accept-Encoding as sent (or "(none)")."""
+    def _upstream_headers(self, route: Route, body: bytes, framing: str, *, body_dropped: bool = False) -> tuple[list[tuple[str, str]], str]:
+        """Headers for the upstream, and the client's Accept-Encoding as sent
+        (or "(none)"). A dropped body takes the headers describing it along."""
         connection_tokens = {
             token.strip(OWS).lower() for value in self.headers.get_all("Connection", []) for token in value.split(",")
         }
-        drop = HOP_BY_HOP | CLIENT_CREDENTIALS | connection_tokens | {"host", "content-length", route.credential_header}
+        drop = HOP_BY_HOP | CLIENT_CREDENTIALS | connection_tokens | {"host", "content-length"} | route.replaced_headers()
+        if body_dropped:
+            drop = drop | BODY_HEADERS
         headers: list[tuple[str, str]] = [("Host", route.upstream_host_header)]
         ae_values = self.headers.get_all("Accept-Encoding")
         client_ae = ", ".join(ae_values) if ae_values else "(none)"
@@ -1072,7 +1161,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             headers.append(("Accept-Encoding", "identity"))
         if framing != "none":
             headers.append(("Content-Length", str(len(body))))
-        headers.append((route.credential_header, route.credential_value()))
+        headers.extend(route.credential_headers())
         return headers, client_ae
 
     def _forward(self, route: Route, rest: str, query: str, framing: str, length: int, held: Held) -> None:
@@ -1106,7 +1195,54 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._log({"gateway_error": "client_read_timeout", "client_disconnected": True, "usage_status": "unavailable"})
             return
-        model, req_stream = _request_model(body, self.headers.get("Content-Type", ""))
+        if route.expired(time.time()):
+            # Never forwarded and never refreshed (credentials.py): the owner
+            # renews the login on the host.
+            from .credentials import RENEW_HINT
+
+            print(f"gateway: the {route.name} credential has expired; {RENEW_HINT}", file=sys.stderr)
+            self.close_connection = True
+            self._refuse(401, "credential_expired", {"request_bytes": len(body), "credential_problem": "expired"})
+            return
+        narrowed = route.query_keys.get((self.command, rest))
+        narrowing: dict = {}
+        if narrowed is not None:
+            # An allowed GET with a known query: only the keys Codex was seen
+            # to send go on, and no body (A-S6). Nothing is read from a dropped
+            # body, and the headers that describe it go with it (A2-B6).
+            query, dropped = _filter_query(query, narrowed)
+            if dropped:
+                narrowing["query_dropped"] = dropped
+            if body or framing != "none":
+                narrowing["body_dropped"] = len(body)
+                body, framing = b"", "none"
+        if narrowing.get("body_dropped") is not None:
+            model, req_stream = None, None
+        else:
+            model, req_stream = _request_model(_scan_prefix(body, self.headers.get_all("Content-Encoding")), self.headers.get("Content-Type", ""))
+        if body and inference_kind(route.usage_format, self.command, rest) is not None:
+            # A tool the provider runs itself is network access by another
+            # door: refused unless the route allows it (round neon, M4).
+            from .usage import declared_server_tools
+
+            parsed = _whole_json(body, self.headers.get_all("Content-Encoding"))
+            if parsed is _UNREADABLE:
+                # Round 5, 2.2: a model call whose body the gateway cannot decode (a coding it cannot
+                # undo) cannot be checked
+                # for a provider-run tool, so it is refused with an explicit record, never forwarded.
+                self.close_connection = True
+                self._refuse(400, "request_not_inspectable", {"request_bytes": len(body), "server_tools_unchecked": True})
+                return
+            else:
+                from .usage import declared_reasoning
+
+                # Round 5, 1.3: the reasoning setting the call asked for, so the export can say what ran.
+                narrowing["reasoning"] = declared_reasoning(parsed)
+                refused = [t for t in declared_server_tools(parsed) if t not in route.server_tools]
+                if refused:
+                    self.close_connection = True
+                    self._refuse(403, "server_tool_refused", {"request_bytes": len(body), "server_tools": refused})
+                    return
         upstream_target = route.upstream_base_path + rest + query
         record: dict = {
             "upstream_path": upstream_target,
@@ -1118,14 +1254,21 @@ class GatewayHandler(BaseHTTPRequestHandler):
             # relayed, which a 2xx status alone does not say.
             "upstream_sent": False,
             "relay_complete": False,
+            **narrowing,
         }
-        headers, client_ae = self._upstream_headers(route, body, framing)
+        conv = _conversation(self.headers)
+        if conv is not None:
+            record["conversation"] = conv
+        headers, client_ae = self._upstream_headers(route, body, framing, body_dropped=narrowing.get("body_dropped") is not None)
         if client_ae != "identity":
             record["client_accept_encoding"] = client_ae
 
         if store is not None:
             try:
-                encoding = ", ".join(self.headers.get_all("Content-Encoding") or []) or None
+                # A dropped body is stored as the empty body it now is: the
+                # headers that described it (its encoding, its range) are not
+                # passed on to the store (round 3).
+                encoding = None if narrowing.get("body_dropped") is not None else (", ".join(self.headers.get_all("Content-Encoding") or []) or None)
                 name, withheld = store.write_request(self._request_id, body, encoding)
                 record["request_body_file"] = name
                 if withheld:
@@ -1138,6 +1281,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         relay = Relay(self, route, record, held)
         resp = None
         self._deferred = []
+        with self.server.state.lock:
+            self.server.state.open_calls[self._request_id] = (self, record, relay)
         try:
             try:
                 upstream.connect()
@@ -1156,6 +1301,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 if watch.client_gone or upstream.aborted:
                     self.close_connection = True
                     record["client_disconnected"] = True
+                    _mark_client_close(record, watch)
                     relay.finish_into(record, transport_complete=False)
                     self._log(record)
                     return
@@ -1171,6 +1317,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         except ClientGone:
             self.close_connection = True
             record["client_disconnected"] = True
+            _mark_client_close(record, watch)
             relay.finish_into(record, transport_complete=False)
             self._log(record)
         except UpstreamBroken as exc:
@@ -1221,7 +1368,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self._log(record)
 
     def _store_meta(self, record: dict, route: Route, sent_headers, resp, relay: "Relay") -> None:
-        masked = CLIENT_CREDENTIALS | {route.credential_header}
+        masked = CLIENT_CREDENTIALS | route.replaced_headers()
         meta = {
             "id": self._request_id,
             "time": self._start_wall,
@@ -1234,7 +1381,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "upstream_path": record.get("upstream_path"),
             "request_headers_sent": [[n, "[credential]" if n.lower() in masked else v] for n, v in sent_headers],
             "status": record.get("status"),
-            "response_headers": [[n, v] for n, v in resp.getheaders()] if resp is not None and relay.head_clean else None,
+            # The header list the client was sent, as sent (Relay._send_head):
+            # a projected answer's own type and length included (round 4).
+            "response_headers": (relay.client_headers if resp is not None and relay.head_clean else None),
             "request_body": _note(record.get("request_body_withheld")),
             "response_body": _note(record.get("response_body_withheld")),
             "outcome": {
@@ -1270,6 +1419,8 @@ class Relay:
         self.reader: BodyReader | None = None
         self.sent = 0
         self.head_clean = False
+        self.client_headers: list[list[str]] | None = None  # as sent to the client (_send_head)
+        self._claims: list[tuple[bytes, bytes, str]] | None = None  # round 5, 1.1: owner claim -> the placeholder's
         self.refused = False
         self._finished = False
 
@@ -1279,6 +1430,14 @@ class Relay:
         """Validate the response head. Returns (framing, streaming)."""
         h, record = self.h, self.record
         record["status"] = resp.status
+        if resp.status == 401 and self.route.credential_kind != "api_key":
+            # The upstream rejected the subscription credential the gateway
+            # sent. Recorded on the request whatever it was, and kept when
+            # screening replaces the response (A-B1).
+            from .credentials import RENEW_HINT
+
+            record["credential_problem"] = "rejected"
+            print(f"gateway: the upstream rejected the {self.route.name} credential (401); {RENEW_HINT}", file=sys.stderr)
         record["ttfb_ms"] = round((time.monotonic() - h._arrival) * 1000, 1)
         if resp.interim:
             record["interim_statuses"] = resp.interim
@@ -1299,30 +1458,54 @@ class Relay:
             # Asked for identity; a coded body could not be screened.
             raise Refuse(502, "upstream_encoding_not_screenable")
         content_type = (resp.getheader("Content-Type", "") or "").split(";", 1)[0].strip(OWS).lower()
-        streaming = content_type == "text/event-stream"
+        # An event stream, or a response with no type to a client that asked
+        # for one (the ChatGPT backend sends Codex its events untyped).
+        asked = any("text/event-stream" in v.lower() for v in h.headers.get_all("Accept", []))
+        streaming = content_type == "text/event-stream" or (not content_type and asked)
         record["stream"] = streaming
         return framing, streaming
+
+    def client_drop(self) -> set[str]:
+        """Response headers the client never gets on this route: on a
+        subscription route cookies and redirects (A-S4), on a projected
+        answer the upstream body's type and integrity headers (A-B4). The
+        stored metadata holds the same filtered list (A2-S2)."""
+        drop = set(SUBSCRIPTION_DROPPED) if self.route.credential_kind != "api_key" else set()
+        if getattr(self, "projection", None) is not None:
+            drop |= INTEGRITY_HEADERS | {"content-type"}
+        return drop
 
     def _send_head(self, resp, framing: str) -> None:
         """framing for the client: "none", "length:N", "chunked" or "close"."""
         h = self.h
         h.send_response_only(resp.status, resp.reason)
         resp_connection = {t.strip(OWS).lower() for v in (resp.msg.get_all("Connection") or []) for t in v.split(",")}
+        # A subscription route sets no cookie and redirects nowhere in the
+        # agent's client (A-S4); a projected body has its own type and no
+        # integrity header of the upstream's body (A-B4).
+        drop = self.client_drop()
+        sent: list[list[str]] = []
+        if getattr(self, "projection", None) is not None:
+            sent.append(["Content-Type", "application/json"])
         for name, value in resp.getheaders():
             lname = name.lower()
-            if lname in HOP_BY_HOP or lname in resp_connection:
+            if lname in HOP_BY_HOP or lname in resp_connection or lname in drop:
                 continue
             if lname == "content-length" and framing != "none":
                 continue
-            h.send_header(name, value)
+            sent.append([name, value])
         if framing.startswith("length:"):
-            h.send_header("Content-Length", framing.split(":", 1)[1])
+            sent.append(["Content-Length", framing.split(":", 1)[1]])
         elif framing == "chunked":
-            h.send_header("Transfer-Encoding", "chunked")
+            sent.append(["Transfer-Encoding", "chunked"])
         elif framing == "close":
             h.close_connection = True
         if h.close_connection:
-            h.send_header("Connection", "close")
+            sent.append(["Connection", "close"])
+        for name, value in sent:
+            h.send_header(name, value)
+        # What the stored metadata says the client got (round 4).
+        self.client_headers = [[n, v] for n, v in sent if n.lower() not in HOP_BY_HOP]
         try:
             h.end_headers()
         except OSError:
@@ -1373,10 +1556,13 @@ class Relay:
         kind = inference_kind(self.route.usage_format, h.command, h._route_path) if ok_2xx else None
         self.parser = UsageParser(self.route.usage_format, kind, streaming)
         self.reader = BodyReader(resp.fp, framing, upstream_length(resp.msg) if framing == "length" else None)
+        # A bodyless answer (a 304, a 204, HEAD) has nothing to project: it
+        # passes with its own headers (round 4).
+        self.projection = self.route.projections.get((h.command, h._route_path or "")) if framing != "none" else None
         if framing == "none":
             self._send_head(resp, "none")
             self._open_store()  # an empty, complete body (204, 304, HEAD)
-        elif streaming:
+        elif streaming and self.projection is None:
             self._relay_events(resp, watch, upstream, framing)
         else:
             self._relay_body(resp, watch, upstream, framing)
@@ -1426,7 +1612,34 @@ class Relay:
             raise Refuse(504, "upstream_timeout") from None
         data = bytes(body)
         del body
+        if self.route.credential_kind != "api_key":
+            # The account's own limit, recorded on the request as a credential
+            # problem is, whatever the client is sent (round neon, M3).
+            from .credentials import account_problem
+
+            problem = account_problem(resp.status, data)
+            if problem is not None:
+                self.record["account_problem"] = problem
+        projection = getattr(self, "projection", None)
+        if projection is not None and not 200 <= resp.status < 300:
+            # Whatever the upstream said, the client gets a generic body of
+            # the same status (A-S4).
+            data = error_body(self.route.error_shape, resp.status)
+            self.record["projected"] = "generic_error"
+        elif projection is not None:
+            from .credentials import PROJECTIONS, ProjectionError
+
+            client_account = self.h.headers.get(self.route.account_header) if self.route.account_header else None
+            try:
+                data = PROJECTIONS[projection](data, self.route.account_id or "", client_account)
+            except ProjectionError as exc:
+                print(f"gateway: cannot project {self.h._route_path}: {exc}", file=sys.stderr)
+                raise Refuse(502, "projection_failed") from None
+            self.record["projected"] = projection
+        if projection is None:
+            data = self._project_claims(data)
         if self.screen.body(data):
+            self.record["screen_match"] = self.screen.which(data)
             self._alert("body")
             raise Refuse(502, "credential_in_response")
         if framing == "length":
@@ -1498,15 +1711,47 @@ class Relay:
         if chunked:
             self._write_end()
 
+    def _project_claims(self, data: bytes) -> bytes:
+        """Round 5, 1.1: the owner's identifying claim values in a response
+        unit, replaced by the placeholder login's values for the same claims
+        (`credentials.claim_projection`), before screening; the claim names
+        replaced are recorded (`claims_projected`), never a value."""
+        if self.route.credential_kind != "chatgpt_auth":
+            return data
+        if self._claims is None:
+            from .credentials import claim_projection
+
+            auth = self.h.headers.get("Authorization") or ""
+            token = auth[7:].strip() if auth[:7].lower() == "bearer " else None
+            self._claims = claim_projection(self.route.owner_claims(), token)
+        for owner, client, name in self._claims:
+            if owner in data:
+                data = data.replace(owner, client)
+                names = self.record.setdefault("claims_projected", [])
+                if name not in names:
+                    names.append(name)
+                    names.sort()
+        return data
+
     def _event(self, event: bytes, chunked: bool, dispatched: bool) -> None:
         """Screen, send and record one event. Its bytes are already charged."""
         if len(event) > self.cfg.max_sse_event_bytes:
             self._withhold()
             raise Cut("sse_event_too_large")
+        event = self._project_claims(event)
         if self.screen.event(event):
+            self.record["screen_match"] = self.screen.which(event)
             self._alert("event")
             self._withhold()
             raise Cut("credential_in_response")
+        if self.route.credential_kind != "api_key" and "account_problem" not in self.record:
+            # The account's own limit, in an event-stream 429 or a `response.failed` event (round 5, 1.2).
+            from .credentials import account_problem_event
+            from .screen import sse_data
+
+            problem = account_problem_event(self.record.get("status") or 0, sse_data(event))
+            if problem is not None:
+                self.record["account_problem"] = problem
         self._write(event, chunked)
         if dispatched:
             self.parser.event(event)
@@ -1524,7 +1769,15 @@ class Relay:
         if self.parser is None:
             record.setdefault("usage_status", "unavailable")
             return
-        status, error, tokens = self.parser.status(transport_complete)
+        # A client that closed once the provider's terminal event reached it
+        # (Codex does, without reading the end of the HTTP stream) had the
+        # whole response. Subscription routes only: on an API key route the
+        # outcome is decided as before Codex came (round 3, M6).
+        closed_after_terminal = (self.route.credential_kind != "api_key" and not transport_complete and self.parser.streaming and self.parser.terminal and bool(record.get("client_disconnected"))
+                                 and not record.get("upstream_error") and not record.get("gateway_error"))
+        if closed_after_terminal:
+            record["client_closed_after_terminal"] = True
+        status, error, tokens = self.parser.status(transport_complete or closed_after_terminal)
         record["response_model"] = self.parser.response_model
         record["usage"] = self.parser.usage
         record["usage_status"] = status
@@ -1686,6 +1939,74 @@ _SPACE = re.compile(rb"[ \t\r\n]*")
 _LITERAL = re.compile(rb"true|false|null|-?[0-9][0-9eE.+-]*")
 
 
+def _filter_query(query: str, keys: list[str]) -> tuple[str, list[str]]:
+    """(the query with only `keys`, in their order of arrival; the names of
+    the parameters dropped). `query` includes its "?"; empty stays empty."""
+    if not query:
+        return query, []
+    kept, dropped = [], []
+    for part in query[1:].split("&"):
+        name = part.split("=", 1)[0]
+        (kept if name in keys else dropped).append(part if name in keys else name)
+    return ("?" + "&".join(kept)) if kept else "", dropped
+
+
+def _mark_client_close(record: dict, watch: "DisconnectWatch") -> None:
+    """The client closed its connection before the response ended: who and
+    when, per call (A-B3). The watcher's instant when it saw the close, else
+    the instant the handler found the client gone."""
+    record["closed_by"] = "client"
+    record["closed_at"] = watch.gone_at or utc_now()
+
+
+def _scan_prefix(body: bytes, encodings: list[str] | None) -> bytes:
+    """The start of the request body as JSON text: decoded when it came
+    compressed in one coding the gateway can undo, at most SCAN_LIMIT bytes.
+    Empty when it cannot be decoded. The body forwarded is never this."""
+    coding = ", ".join(encodings or []).strip(OWS).lower()
+    if coding in ("", "identity"):
+        return body
+    from .usage import DecodeError, Decoder
+
+    decoder = Decoder(coding)
+    if not decoder.supported or "," in coding:
+        return b""
+    out = bytearray()
+    try:
+        for piece in decoder.feed(body):
+            out.extend(piece)
+            if len(out) >= SCAN_LIMIT:
+                break
+    except DecodeError:
+        return b""
+    return bytes(out[:SCAN_LIMIT])
+
+
+_UNREADABLE = object()
+
+
+def _whole_json(body: bytes, encodings: list[str] | None) -> object:
+    """The whole request body as parsed JSON (decoded when it came in one
+    coding the gateway can undo), None when it is not JSON, `_UNREADABLE`
+    when its coding cannot be undone here (zstd before Python 3.14)."""
+    coding = ", ".join(encodings or []).strip(OWS).lower()
+    data = body
+    if coding not in ("", "identity"):
+        from .usage import DecodeError, Decoder
+
+        decoder = Decoder(coding)
+        if not decoder.supported or "," in coding:
+            return _UNREADABLE
+        try:
+            data = b"".join([*decoder.feed(body), *decoder.finish()])
+        except DecodeError:
+            return _UNREADABLE
+    try:
+        return json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
 def _request_model(body: bytes, content_type: str) -> tuple[str | None, bool | None]:
     """The top-level `model` and `stream` fields of a JSON request body.
 
@@ -1760,3 +2081,20 @@ def _request_model(body: bytes, content_type: str) -> tuple[str | None, bool | N
     except (ValueError, IndexError):
         pass
     return model, stream
+
+
+# Headers a harness names its conversation with (Codex 0.171.0 sends its
+# thread id as `thread-id` and `session-id`, seen on 2026-11-23). Recorded as
+# is: a thread id is not a credential or an account detail. Only a plain id
+# shape is kept.
+CONVERSATION_HEADERS = ("thread-id", "session-id")
+_CONVERSATION_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def _conversation(headers) -> str | None:
+    """The conversation a request belongs to, when the harness names one (A2-B2)."""
+    for name in CONVERSATION_HEADERS:
+        v = headers.get(name)
+        if isinstance(v, str) and _CONVERSATION_RE.fullmatch(v.strip()):
+            return v.strip()
+    return None

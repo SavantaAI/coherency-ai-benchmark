@@ -17,7 +17,7 @@ ALLOW = [{"method": "POST", "path": "/v1/messages"}]
 def test_shipped_config():
     cfg = load_config(DEFAULT_CONFIG_PATH, env={})
     routes = {r.prefix: r for r in cfg.routes}
-    assert set(routes) == {"/anthropic", "/openai"}
+    assert set(routes) == {"/anthropic", "/anthropic-oauth", "/chatgpt", "/openai"}
     a, o = routes["/anthropic"], routes["/openai"]
     assert (a.upstream, a.credential_header, a.hosts) == ("https://api.anthropic.com", "x-api-key", ["api.anthropic.com"])
     assert (o.upstream, o.credential_header, o.credential_format) == ("https://api.openai.com", "authorization", "Bearer {key}")

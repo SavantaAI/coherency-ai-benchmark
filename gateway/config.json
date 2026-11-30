@@ -18,7 +18,7 @@
     "host": "0.0.0.0",
     "port": 443,
     "tls_dir": "/run/gateway-tls",
-    "cert_days": 7,
+    "cert_days": 397,
     "ca_name": "Local Root CA",
     "ca_cert_file": "local-ca.crt"
   },
@@ -29,6 +29,37 @@
       "upstream": "https://api.anthropic.com",
       "hosts": ["api.anthropic.com"],
       "credential": {"header": "x-api-key", "format": "{key}", "key_file": "/run/secrets/anthropic_key"},
+      "usage": "anthropic",
+      "allow": [
+        {"method": "POST", "path": "/v1/messages", "match": "exact"},
+        {"method": "POST", "path": "/v1/messages/count_tokens", "match": "exact"},
+        {"method": "GET", "path": "/api/claude_code/settings", "match": "exact"},
+        {"method": "GET", "path": "/api/claude_code/policy_limits", "match": "exact"}
+      ]
+    },
+    {
+      "name": "chatgpt",
+      "prefix": "/chatgpt",
+      "upstream": "https://chatgpt.com",
+      "hosts": ["chatgpt.com"],
+      "blocked_hosts": {"auth.openai.com": "token_refresh_blocked"},
+      "credential": {"kind": "chatgpt_auth", "auth_file": "/run/secrets/chatgpt_auth", "account_header": "chatgpt-account-id"},
+      "usage": "openai",
+      "projections": {"GET /backend-api/wham/accounts/check": "chatgpt_accounts_check"},
+      "query_keys": {"GET /backend-api/codex/models": ["client_version"], "GET /backend-api/wham/accounts/check": []},
+      "allow": [
+        {"method": "POST", "path": "/backend-api/codex/responses", "match": "exact"},
+        {"method": "GET", "path": "/backend-api/codex/models", "match": "exact"},
+        {"method": "GET", "path": "/backend-api/wham/accounts/check", "match": "exact"}
+      ]
+    },
+    {
+      "name": "anthropic_oauth",
+      "prefix": "/anthropic-oauth",
+      "upstream": "https://api.anthropic.com",
+      "hosts": ["api.anthropic.com"],
+      "blocked_hosts": {"console.anthropic.com": "token_refresh_blocked", "platform.claude.com": "token_refresh_blocked"},
+      "credential": {"header": "authorization", "format": "Bearer {key}", "kind": "oauth_token", "key_file": "/run/secrets/anthropic_oauth_token"},
       "usage": "anthropic",
       "allow": [
         {"method": "POST", "path": "/v1/messages", "match": "exact"},

@@ -58,13 +58,26 @@ SHUTDOWN_MARK = "export"
 
 class ExportFailed(RuntimeError):
     """The export is unusable. `stage` is where it failed (quiesce, capture,
-    artifacts, watcher, trajectory, bundle, blindness) and `reasons` lists why."""
+    artifacts, credential, server_tools, watcher, trajectory, bundle,
+    blindness) and `reasons` lists why."""
 
-    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None):
+    def __init__(self, stage: str, reasons: list[str], report: dict[str, Any] | None = None, end_reason: str | None = None):
         super().__init__(f"export unusable ({stage}): " + "; ".join(reasons[:10]))
         self.stage = stage
         self.reasons = reasons
         self.report = report or {}
+        # An end reason of its own (round 5, 1.2): the account's limit or the gateway's refusal, first
+        # found on the stopped log, is that rerun reason rather than `export_rejected`.
+        self.end_reason = end_reason
+
+
+def server_tool_problem(usage: dict[str, Any]) -> str | None:
+    """An episode whose gateway log shows a tool the provider ran itself (a
+    web search, a fetch, code run on its side) is not usable, on every
+    route: the agent reached the network by another door (round neon, M4)."""
+    if usage.get("server_tool_use"):
+        return "the gateway's log shows server-side tool use: the provider ran a tool for the agent outside its network"
+    return None
 
 
 def _one_file(tar_bytes: bytes) -> bytes:
@@ -325,7 +338,7 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
             "clock": {"episode_s": round(ep.clock.elapsed_at(end_utc), 3), "wall_s": round(ep.wall_elapsed(), 3),
                       "excluded": ep.clock.excluded + [{"reason": "export", "start_utc": interval_start, "end_utc": None}]},
             "harness": ep.h.name, "harness_exercised": ep.h.exercised, "model": ep.model, "provider": ep.provider, "options": ep.options,
-            "harness_default_model": ep.harness_default_model, "settings_written": ep.settings_written, "diagnostic_question_tool": ep.diagnostic_question_tool,
+            "harness_default_model": ep.harness_default_model, "settings_written": ep.settings_written, **ep.configured(), "diagnostic_question_tool": ep.diagnostic_question_tool,
             "mode": ep.mode, "coached": env.instruction_record, "workspace": env.workspace_record, "upstream": ep.upstream.kind,
             "images": env.record()["images"], "image_ids": {}, "docker_names": dict(env.names), "segments": [],
             "sent": ep.state()["sent"], "turns": ep.turn_results, "corrections": ep.corrections, "probes": ep.probes, "handoffs": ep.handoffs,
@@ -384,11 +397,28 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
         # scanned in memory, unpacked into a private directory, then staged.
         import tempfile
 
+        from . import gateway_log
+
+        stopped: tuple[str, str | None] | None = None
         for name in ("gateway", "scripted"):
             if (env.site.gateway if name == "gateway" else env.site.scripted) is None:
                 continue
             with tempfile.TemporaryDirectory() as tmp:
-                got = env.site.copy_logs(name, Path(tmp) / "log", keys)
+                if name == "gateway":
+                    # Round 5, 2.4: the stopped main gateway's log is read once, by the retried reader
+                    # (round 4, A-6); the staged copy, the usage and the credential check all use it.
+                    try:
+                        records = ep._gateway_records(env.site.gateway.name, final=True, dest=Path(tmp) / "log")
+                    except gateway_log.LogUnread as exc:
+                        reasons.append(f"gateway: {exc}")
+                        if ep._subscription():
+                            stopped = (str(exc), None)
+                        continue
+                    if ep._subscription():
+                        stopped = ep._stopped_problem(records)
+                    got = {"dir": Path(tmp) / "log"}
+                else:
+                    got = env.site.copy_logs(name, Path(tmp) / "log", keys)
                 if not (got["dir"] / "requests.jsonl").exists():
                     reasons.append(f"{name}: no requests.jsonl")
                     continue
@@ -396,10 +426,20 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                 if held:
                     reasons.append(f"{name} files held the key: {held[:5]}")
         if (stage / "gateway" / "requests.jsonl").exists():
-            from cohbench.env.environment import gateway_episode_usage
+            from .usage import exported_calls
 
-            env.final_usage = gateway_episode_usage(stage / "gateway")
+            # One usage computation over the exported log: the manifest's
+            # totals and `usage()` after export are its output (round 4, A-7).
+            env.final_calls = exported_calls(stage / "gateway")
+            env.final_usage = env.final_calls["summary"]
             manifest["gateway_usage"] = env.final_usage
+            problem = server_tool_problem(env.final_usage)
+            if problem is not None:
+                raise ExportFailed("server_tools", [problem])
+        # The last credential check, on the stopped main gateway's log as read above (round 4, A-6;
+        # round 5, 2.4: the same copy, not a second read).
+        if stopped is not None:
+            raise ExportFailed("credential", [stopped[0]], end_reason=stopped[1])
         if reasons:
             raise ExportFailed("artifacts", reasons)
 
@@ -417,11 +457,15 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                 files = sorted(glob.glob(str(sdir / "sessions" / "**" / "*.jsonl"), recursive=True))
                 segments.append(Segment(threads, captured[n]["thread_id"], [prof.read_session(f) for f in files]))
             first = manifest["segments"][0]
+            from . import driver_version
+
             kinds = {s.message_id: KINDS[s.kind] for s in ep.sent if s.kind in KINDS and s.message_id and s.status == "accepted"} if "user_kinds" in ep.driver_events else {}
             kinds.update(user_kinds or {})
             hints = Hints(
                 workspace=ep.workspace_path, user_kinds=kinds, answers={**ep.answers, **(answers or {})}, runner=_runner_events(ep, end_reason, end_utc),
-                run_info={"harness": ep.h.name, "harness_version": first.get("harness_version"), "t3_version": first.get("t3_version"), "model": ep.model, "options": ep.options, "mode": ep.mode},
+                run_info={"harness": ep.h.name, "harness_version": first.get("harness_version"), "t3_version": first.get("t3_version"), "model": ep.model, "options": ep.options, "mode": ep.mode,
+                          # Round 5, 2.7: as the run manifest carries them.
+                          "driver_version": driver_version(), **ep.configured()},
                 # D-026: every harness's instruction file and the driver's ref
                 # namespaces, from the harness descriptions (the same lists the
                 # watcher was given).

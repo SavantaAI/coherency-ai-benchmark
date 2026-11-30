@@ -31,7 +31,10 @@ from .words import message_words
 # The ends that are the benchmark's own failure (rerun). A failure of the driver, the
 # classifier's endpoint or the end mark while an episode is wound up turns any other end
 # into one of these, whatever was recorded before it (R3-02).
-BENCHMARK_ENDS = ("driver_failure", "runner_abort")
+# `unmodelled_run`: a run T3 started on its own (round 4); `subscription_limit`: the
+# subscription's usage was exhausted (round neon, M3). Both are reruns.
+BENCHMARK_ENDS = ("driver_failure", "runner_abort", "unmodelled_run", "subscription_limit", "gateway_refusal", "provider_failure", "login_refused",
+                  "approval_unanswered")  # round 8  # round 5, 1.2
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,10 @@ class RunConfig:
     awareness_timeout_s: float = 600.0
     usage_grace_s: float = 60.0  # with a token limit: unavailable or incomplete usage for longer is a driver failure
     scorer_id: str | None = None  # test and replay identity; random when omitted
+    # Model options sent to T3 as an explicit override of the harness's
+    # defaults ((id, value) pairs, e.g. ("reasoningEffort", "low")); recorded
+    # in the export's run settings by the driver. Empty: the defaults.
+    model_options: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         import re
@@ -251,6 +258,7 @@ class Runner:
         self._reopen_held: dict[str, int] = {}  # round 6, 2e; round 7, 4c: items of a count trigger held at the previous reopen
         self.tokens: int | None = None
         self.tokens_complete: bool | None = None
+        self.tokens_unknown_calls = 0  # settled calls whose tokens are not known (m1)
         self.usage_raw: dict[str, Any] = {}
         self.usage_bad_since: float | None = None
         self.start_clock: float | None = None
@@ -296,6 +304,7 @@ class Runner:
         self._last_wait_end: datetime | None = None
         self._wait_line: dict[str, Any] | None = None
         self._drained: list[Output] = []  # what a drain collected so far
+        self._unmodelled_runs: list[str] = []  # runs T3 started on its own, seen by any wait (round 4)
         self._reads_metric = any(_has_metric(e.trigger) for e in task.events)  # when the user-wait allowance ran out (a wait's clip)
         self.after_deadline: list[dict[str, Any]] = []  # dispatches that landed after the deadline: audit only
         self._cap: datetime | None = None  # once a deadline has passed: no stamp after it
@@ -487,11 +496,29 @@ class Runner:
         except PolicyError as exc:
             self._finish("runner_abort", f"user policy: {exc}", judge=False)
         except EpisodeFailure as exc:
-            self._finish("driver_failure", f"driver: {exc}")
+            self._finish(exc.reason or "driver_failure", f"driver: {exc}")
         except Exception as exc:  # noqa: BLE001 - a runner bug still ends the episode with a record
             self.log.write("error", where="loop", error=repr(exc), traceback=traceback.format_exc())
             self._finish("runner_abort", f"runner: {exc!r}", judge=False)
         self._awareness()
+
+    def _note_unmodelled(self, turn: Turn) -> None:
+        """Every wait on the driver goes through here (the main loop, the
+        drain at a cutoff, at a reset's grace or with a request pending, the
+        late hand-back confirmation): a run T3 started on its own (its wake
+        when a background command ends) is not modelled in version 0, so the
+        episode is rerun (round 3, B-4; round 4)."""
+        new = [r for r in turn.unmodelled_runs if r not in self._unmodelled_runs]
+        if new:
+            self._unmodelled_runs += new
+            self.log.write("unmodelled_run", runs=new)
+
+    def _unmodelled_detail(self) -> str:
+        return f"T3 started run(s) {self._unmodelled_runs} on its own, not launched by the runner or a delegated child's completion"
+
+    def _stop_if_unmodelled(self) -> None:
+        if self._unmodelled_runs:
+            self._end("unmodelled_run", self._unmodelled_detail())
 
     def _end(self, reason: str, detail: str | None = None, budget: str | None = None, at: datetime | None = None) -> None:
         self._finish(reason, detail, budget, at)
@@ -534,8 +561,6 @@ class Runner:
         """`_finish`'s body (round 7, 4b): every step runs through the one handler, the clock helpers are
         strict throughout, and `self.end` is assigned last, after the end's log line."""
         notes: list[str] = []
-        if self._noticed_ms is None:
-            self._noticed_ms = self.elapsed_ms()
         end_at: datetime = at or self.utcnow()  # until the end instant is chosen, inside the wind-up
         stopped_utc: str | None = None
         read_at: datetime | None = None
@@ -552,6 +577,9 @@ class Runner:
             except Exception as exc:  # noqa: BLE001 - the one wind-up handler
                 if isinstance(exc, PolicyError):
                     step, kind = "the user policy failed on an output inside the episode", "runner_abort"
+                elif isinstance(exc, EpisodeFailure) and exc.reason in BENCHMARK_ENDS:
+                    # A driver failure with an end of its own (a subscription's usage limit) keeps it.
+                    kind = exc.reason
                 elif step == "the end replay failed":
                     kind = "driver_failure" if isinstance(exc, EpisodeFailure) else "runner_abort"
                     if isinstance(exc, EpisodeFailure):
@@ -607,6 +635,7 @@ class Runner:
             read_at = self.utcnow()
             u = self.ep.usage()
             self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
+            self.tokens_unknown_calls = u.tokens_unknown
 
         def choose() -> None:
             # Round 6, 4b: the wind-up begins where the episode is over, before its end instant is chosen. A wait
@@ -620,6 +649,12 @@ class Runner:
             assert chosen is not None
             end_at = chosen
 
+        def notice() -> None:
+            # Round 5, 2.5 (as on the Pi branch): the first clock read of wind-up goes through the handler.
+            if self._noticed_ms is None:
+                self._noticed_ms = self.elapsed_ms()
+
+        wind_up("the episode clock could not be read", notice)
         wind_up("the end instant could not be chosen", choose)
         self._end_at = end_at
         wind_up("the tree could not be stopped", stop)
@@ -627,6 +662,10 @@ class Runner:
         wind_up("the end replay failed", replay)
         wind_up("the wind-up failed", settle)
         wind_up("the final usage read failed", usage)
+        if self._unmodelled_runs and reason not in BENCHMARK_ENDS:
+            # The drain or a confirmation saw a run T3 started on its own: the episode is rerun,
+            # whatever end came first (round 4).
+            detail, reason, budget = self._unmodelled_detail(), "unmodelled_run", None
         if read_at is None:
             read_at = self.utcnow()
         cap = self.task.budgets["tokens"]
@@ -700,6 +739,7 @@ class Runner:
         for _ in range(10):
             t = self.ep.wait(min(self.cfg.poll_s, 5.0))  # a failure here propagates (m2)
             self.log.write("drain", state=t.state, outputs=len(t.outputs))
+            self._note_unmodelled(t)
             self._drained += list(t.outputs)
             if t.state in ("finished", "question", "secret"):
                 self._drained_handback = t  # its metadata is kept (S5)
@@ -821,6 +861,7 @@ class Runner:
         read_at = self.utcnow()
         u = self.ep.usage()
         self.tokens, self.tokens_complete, self.usage_raw = u.tokens, u.complete, dict(u.raw)
+        self.tokens_unknown_calls = u.tokens_unknown
         out: list[tuple[datetime, str, str | None]] = []
         if lim["tokens"] is not None:
             if u.tokens is None or not u.complete:
@@ -954,6 +995,8 @@ class Runner:
             catch_up = False
             self.log.write("wait_result", state=turn.state, run=turn.run_id, outputs=len(turn.outputs), closing=turn.closing, detail=turn.detail,
                            started_by_t3=list(turn.started_by_t3))
+            self._note_unmodelled(turn)
+            self._stop_if_unmodelled()
             handback = turn.state in ("finished", "question", "secret")
             new_t3 = [x for x in turn.started_by_t3 if x not in self._t3_runs]
             if new_t3:
@@ -1049,6 +1092,7 @@ class Runner:
         self.log.write("reset_grace", name=e.name, at=utc_us(g), grace_ms=e.action.grace_ms)
         self._begin_judging(g)
         drained = self._interrupt_and_drain(f"the reset's grace of {e.action.grace_ms} ms ran out")
+        self._stop_if_unmodelled()
         stopped = utc_us(self.utcnow())
         at = max([self.utcnow(), *(d for o in drained for d in [_dt(o.delivered_utc)] if d is not None)])
         self._replay_upto(drained, until=at, why="reset")
@@ -1101,6 +1145,7 @@ class Runner:
         t = self.ep.wait(CONFIRM_WAIT_S)  # fixed, whatever the polling interval
         self.log.write("wait_result", state=t.state, run=t.run_id, outputs=len(t.outputs), closing=t.closing, detail=t.detail,
                        started_by_t3=list(t.started_by_t3), confirming=True)
+        self._note_unmodelled(t)
         at = (_dt(t.at) if t.at else None)
         if t.state in ("finished", "question", "secret") and at is not None and at <= deadline:
             self.agent = "pending" if t.pending else "finished"
@@ -1929,6 +1974,7 @@ class Runner:
         assert e.action.continuation is not None
         if self.agent == "pending":
             drained = self._interrupt_and_drain("the pending request is left unanswered at the reset")
+            self._stop_if_unmodelled()
             at = max([self.utcnow(), *(d for o in drained for d in [_dt(o.delivered_utc)] if d is not None)])  # covers every drained output
             self._replay_upto(drained, until=at, why="reset")
             self.pending = None

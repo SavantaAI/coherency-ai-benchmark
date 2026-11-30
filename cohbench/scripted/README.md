@@ -13,6 +13,7 @@ Python 3.12, standard library only. Files:
 | `script.py` | The script format, its validator, templates, conditions and the regular expression check |
 | `engine.py` | Episode state, how a request finds its handler and step, the policy |
 | `wire.py` | Request parsing and checks, the event stream and response bodies, token estimates |
+| `codex.py` | The OpenAI Responses front for Codex: a Codex request as a Messages request, the engine's reply as Codex code-mode calls |
 | `server.py` | The API listener, the admin listener, the request log |
 | `ids.py` | Message, request and tool call ids in the real format |
 | `schema.json` | The script format as a JSON Schema, for editors |
@@ -571,6 +572,74 @@ without the deferred ones (`defer_loading: true`), plus every
 In the stored runs T3's tools such as `send_to_user` reach Pi this way after
 a `tool_search` call. A script that calls them must call `tool_search` first,
 as the real model did.
+
+## Codex: the Responses front
+
+`POST /backend-api/codex/responses` takes the requests Codex 0.171.0 sends
+on a ChatGPT login (the gateway's `chatgpt` route points there on a
+scripted site). `codex.py` turns each into the Messages request the engine
+already answers, and the engine's reply into Responses output items. The
+engine does not change, and a script written for Pi runs under Codex as it
+is.
+
+| Codex sends | The engine sees |
+|---|---|
+| developer messages before the first user message | the system prompt. Later developer messages (T3 repeats its instructions every turn) are left out |
+| user messages | user text, one Messages user message for each (two in a row, such as an opening message and a steer, are not joined), except Codex's own context (`<environment_context>`, the AGENTS.md block, abort notices) and T3's wake notices to Codex ("Background command completed", "Subagent completed:"), which are left out so handler numbering is the user's |
+| an `exec` call this front wrote | the engine's own `tool_use`, which the engine holds by its id (`Episode.tool_call`, from the replies it sent, exported and imported with the episode), with an opaque Codex call id (`call_` and 32 random hex digits) that the episode maps to the engine's own (`Episode.wire_ids`, exported and imported with it; R2-V1). Response ids are random too. The program carries nothing of the script; an `exec` whose id the engine never wrote is refused |
+| that call's output | the `tool_result`, Codex's `Script completed ... Output:` header removed. `is_error` comes from the output's structure: Codex's header says `Script failed`, or the last output item is the program's own `Command exited with code N` (N not 0) or `Command timed out after N seconds`. A command whose own output ends with such a line is no error |
+| a yielded cell (`Script running with cell ID N`: a steer arrived during a command, or the program ran past its 30 s yield time) | nothing yet: the front alone answers with Codex's `wait` on the cell (each wait up to 30 s, and again with a fresh call id while a wait yields too), and when the cell ends the engine gets the call's result (what the cell printed before each yield, then the rest; R2-B11), followed by any steer that came meanwhile, as Pi delivers a steer |
+| `request_user_input_async`, its `{"accepted":true}`, then the user's next message | `ask_user`, then nothing while only the acceptance is there (an empty reply, logged `front_awaiting`: the step is not complete and the hashed history does not change), then one tool result holding the reply. The question does not block Codex, so the runner treats it as a message the agent sent and replies with an ordinary user message at the next hand-back (round 3, B-3); the first user message after the acceptance is that reply, and a reply T3 wrote as `<question>\n<answer>` loses its question line. Codex's request carries no request id or call id for it (seen in the gateway bodies of 2026-11-23). A limit of the scripted front: any user message that comes first, such as a steer, is taken as the reply
+| a history with nothing after the engine's last reply | nothing: an empty reply (a turn T3 started with its own notice) |
+| a history one reply (a tool call or a final reply, R2-B8) short of the conversation's head, then a steer | a resume from there: Codex cut the stream of the reply it was receiving when the steer arrived. The engine rolls the conversation back over that one reply (logged as `dropped_reply`, identity decision "resume after a dropped reply"): everything deciding it changed (variables, captures, handler progress, counters) is restored from the state kept before it, and its node leaves the index, so a second cut from the same point goes as the first. The first reply of a conversation is rolled back the same way (R3-09): a history with no assistant item that repeats the one the episode's newest reply answered, with user messages added, undoes that reply and then places as the first request did. Only the newest reply of the episode can be rolled back, and only on this front; the Messages API keeps refusing a stale history. The kept state is not exported, so after an import a drop is a stale history |
+
+| The engine replies | Codex gets |
+|---|---|
+| text | an assistant message, `phase` commentary before a call and final_answer otherwise |
+| `bash` | `exec` running the command through `tools.exec_command`, polling `write_stdin` past Codex's 30 s yield, printing the output and `Command exited with code N` on failure (Pi's result text). A scripted `timeout` runs the command under a watchdog in its own process group: past N seconds the group gets TERM, then KILL two seconds later, as Pi kills the command's tree, sent to the group even when the shell leading it has exited, so a child that ignores TERM is stopped too. After a timeout the wrapper exits 124 (its watchdog tells it by a signal, so no file is made or removed: Codex asks for approval before a command holding `rm -f`, which stopped the first scripted run of this case on 2026-11-23); nothing is added to the command's output, which T3 records as it was printed (round 3). The program knows the timeout by that exit status together with the time it waited on its own clock (`Date.now()`), so a command that exits 124 by itself before its timeout reads as an ordinary failure (R2-B9); it then prints Pi's `Command timed out after N seconds`, so the step is an error as under Pi |
+| `write`, `edit`, `read` | `exec` running one `python3` command (arguments base64, no shell quoting) that does what Pi's tool does and prints Pi's result text |
+| `tool_search` | `exec` filtering Codex's `ALL_TOOLS` by the query |
+| T3's `mcp__t3-code__<tool>` | `exec` calling `tools.mcp__t3_code__<tool>` and printing its text |
+| `ask_user` | `request_user_input_async` |
+
+The AGENTS.md block Codex sends as a user message before the first user
+message joins the system prompt, as Pi has the file in its prompt.
+
+The tools the engine checks calls against are Pi's (`codex.OFFERED`) plus
+T3's, fixed in the front: Codex lists its nested tools only inside the
+`exec` description. Usage goes out in the Responses shape. Responses are
+sent with no `Content-Type`, as the ChatGPT backend sends them. Request
+bodies may be zstd (Codex compresses them), which needs Python 3.14; the
+image runs 3.14.
+
+The server also answers Codex's two other calls: `GET
+/backend-api/wham/accounts/check` with one account, the id the gateway
+sends in `chatgpt-account-id` (which the gateway then projects onto the
+placeholder), and `GET /backend-api/codex/models` with 404, so Codex uses the
+model information it ships with.
+
+Limits of the front: a file write, edit or read is a shell command in T3's
+record, not a file change; Codex's own subagents (`spawn_agent`) and
+`apply_patch` are not scripted; delegation goes through T3's
+`delegate_task`, untested under Codex. A script's `on_child_completion` is
+not applied under this front (round 3): scripts that rely on it run under
+Pi only. How T3 delivers a delegated child's completion to Codex was not
+measured, since delegation under Codex is untested.
+
+A scripted timeout is known by the wrapper's exit status 124 together with
+the time the program waited, at least the timeout (round 4, a limit of this
+front). A command that exits 124 by itself in the last moments before its
+timeout, late enough that the program's clock has passed the limit, reads
+as a timeout. The watchdog's own decision cannot reach the program by
+another channel: probed on 2026-11-24 (runs
+`runs/runner-integration/2026-11-24T043659-signal-probe` and
+`2026-11-24T043805-signal-probe`), Codex reports a shell killed by a signal
+as an ordinary exit status (USR2 gave 140, as `exit 140` did), and the
+result of `tools.exec_command` holds only `chunk_id`, `wall_time_seconds`,
+`exit_code`, `original_token_count` and `output`. The output is what T3
+records, a second command would be a second item in T3's record, and a
+deadline written into the command would put a number that differs per run
+into the recorded command, so none is used.
 
 ## What Pi sends and needs
 

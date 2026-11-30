@@ -42,7 +42,8 @@ python -m cohbench.runner check-task tests/runner/fixtures/demo [--policy RULES]
 python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
-    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON]
+    [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON] \
+    [--model-option ID=VALUE ...]
 ```
 
 `run` writes `launch.json` into every episode directory it publishes (the
@@ -68,6 +69,61 @@ do not give cannot be compared before a launch. A launcher that leaves a
 field out that the run does not record either (the settings) records an
 identity without it, and the report then counts its markers toward no
 index entry that has the field.
+
+`--model-option` (repeatable, `RunConfig.model_options`) sends a model
+option to T3 merged over the harness's defaults (round 5, 2.6: Pi keeps
+`thinking=off` beside any other option), for example
+`reasoningEffort=low`. A model option is the model's setting (round 7,
+ruling b): the driver records it in the run manifest's `settings` under its
+shared key, `reasoning` for Codex's `reasoningEffort` and Pi's `thinking`,
+and the harness's own configuration (Codex's `web_search: disabled` and the
+rest) in `harness_settings`.
+
+The settings are known before a launch: without `--settings` or
+`--harness-settings`, `run` takes them from `harness.launch_configuration`
+(the harness's description and the model options), so the check before a
+launch compares them, an empty object included: a launch of Codex at its
+default reasoning is not counted against two failures at
+`reasoning: low`. A flag stands in place of what the description gives.
+The versions are known only from the flags (ruling c). The recorded
+harness version is the number alone for every harness
+(`Harness.version`): Codex's is `0.171.0`, not what `codex --version`
+prints, `codex-cli 0.171.0`, so `--harness-version 0.171.0` agrees with it. After the run, `launch.json`
+and the marker name what the run manifest recorded
+(`record.recorded_configuration`, used by every launcher, the pipeline's
+live runner included), the settings and versions among it, and a flag the
+record contradicts is in `flags_disagree`. A model at two reasoning
+settings is two rows of one harness column in the report; Pi's forced
+thinking is its `settings: {reasoning: off}`. A marker is written for every end
+outside `run.SCOREABLE_ENDS`, so for every reason in `score.RERUN_REASONS`:
+`close_failed`, `driver_failure`, `export_failed`, `export_rejected`,
+`gateway_refusal`, `login_refused`, `provider_failure`, `runner_abort`,
+`subscription_limit`, `unmodelled_run` and `approval_unanswered` (an
+approval request the driver could not answer; round 8). The run manifest's
+`approvals` counts the approval requests the driver answered, by kind, and
+how many it could not (cohbench/driver/README.md), and `reasoning_items`
+how many reasoning items (the model's own working the harness showed) the
+trajectory holds, and `audit_items` the count of each audit item type
+(`reasoning`, `todo_list`, `proposed_plan`, `system_notice`, `approval`);
+none of them is part of any score. Two of them are the account's
+state, not the instance's: `subscription_limit` and `login_refused` never
+count toward the rule that leaves an instance unjudged after two reruns
+for one reason (`score.NOT_COUNTED_REASONS`; round 5, 1.2).
+
+The run manifest also says which models and reasoning settings the
+gateway saw the model calls ask for, from the exported gateway log, with
+call counts (`models_observed`, `response_models_observed`,
+`reasoning_observed`), and names every model asked for that is not the
+tested one (`other_models`; round 5, 1.3). It reports; the outcome does not
+change.
+
+The run manifest's `correction_delivery` is the harness's own field
+(`Harness.correction_delivery`, R4-05), never part of the identity. Codex
+and Pi both say `native_steer`: a correction due while the agent works is
+steered into the running turn (T3 reports `supportsActiveSteering`). Codex
+takes the steer between commands and yields a command that is running. With
+no run to steer, every harness gets the correction at the hand-back as the
+next message.
 
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
@@ -1526,6 +1582,32 @@ driver's `Episode`.
 uv run --isolated --python 3.12 --with pytest pytest -m integration tests/runner -v -p no:cacheprovider
 ```
 
+`COHBENCH_HARNESS=codex` runs every integration episode under Codex 0.171.0
+instead of Pi, on the same scripted model API (its Responses front,
+cohbench/scripted/README.md). The adapter picks the harness's model API
+account (`Harness.provider`) for the scripted and the real upstream alike;
+for Codex a real upstream file is the Codex login. On 2026-11-23 all nine
+integration tests passed under Codex (runs `2026-11-23T081903-codex` for
+the demo and the eight beside it under the same day's directories), and all
+nine passed under Pi on the same code. After the round 1 rulings, on the
+same day, all eleven passed under Codex (runs `2026-11-23T110307-codex`
+through `2026-11-23T111620-question-working`) and the nine passed under Pi,
+with the two Codex-only tests skipped (`2026-11-23T111653-pi` through
+`2026-11-23T112634-collection`).
+
+Two more integration tests run under Codex only, since Codex's
+`request_user_input_async` is the only question tool that returns at once
+(Pi has none outside the driver proof): a question after which the agent
+stops (`question-run.json`) and one asked while a 6 s command runs
+(`question-working-run.json`). Such a question is a message the agent
+sent mid-run (round 3, B-3): each test checks it is judged when it reached
+the user, inside the turn that follows the run, that the reply goes out
+after the return delay as an ordinary user message at the agent's stop
+(`via` `reply`), and that the trajectory has no answer event for it. Under
+Pi they are skipped. A third runs under both harnesses: a scripted command
+past its timeout (`timeout-run.json`), whose recorded output must be only
+what it printed and whose TERM-ignoring child must be gone afterwards.
+
 Every result below names the saved run (under `runs/runner-integration/`)
 and the revisions it ran with: the driver's (`driver_version` in the run
 manifest, a format number and a hash of the driver's and the environment's
@@ -1671,6 +1753,130 @@ it splits among them is not measured). Generated
 tasks use a delay of at least 30 s (D-039). Each overrun records the hand-back's instant, the instant the driver
 reported it (`reported_utc`), and the split (`reported_ms`, from the
 hand-back to the report; `after_report_ms`, from the report to the wait).
+
+## A run T3 starts on its own
+
+A run that neither a message the runner sent nor a delegated child's
+completion launched (Codex's wake when a command it left running ends after
+the turn: "Background command completed ...") makes the episode unusable
+(round 3, B-4): the driver names it in `Turn.unmodelled_runs`, the runner
+logs `unmodelled_run` and ends the episode with end reason
+`unmodelled_run`, status failed. It is counted per configuration like any
+other unusable episode. This is a limit of the benchmark under Codex, not a
+judgement of the agent: such a run has no user message, and nothing in the
+specification says how to score it. The scorer writes a rerun marker for
+it (`rerun_reason`), and the report counts rerun markers by reason in each
+cell (`reruns_by_reason`).
+
+## What is not the agent's doing
+
+One rule, read from the gateway's records wherever the driver reads them
+(every hand-back on a subscription route, a turn that failed on any route,
+the stopped log at export, a probe copy's gateway; round 5, 1.2):
+
+- the account's limit (`account_problem`): `subscription_limit`;
+- a call the gateway itself refused or cut on a model call or a call the
+  harness needs to start (`gateway_log.GATEWAY_REFUSALS`: a response the
+  credential screen withheld, a failed projection, a body it could not
+  screen, a refused server tool, its own buffer or connection limit or an
+  internal error): `gateway_refusal`;
+- a failed turn whose last model call ended in an upstream 5xx or a
+  transport failure (`gateway_log.PROVIDER_FAULTS`): `provider_failure`;
+- a login refused before the episode could start (it expires within the
+  time budget plus 30 minutes, has no readable expiry, or is not a usable
+  login): `login_refused`.
+
+Everything else stays the product's behaviour: a turn that fails on its own
+is `harness_failure` and scored. So is an oversized event or body
+(`sse_event_too_large`, `response_too_large`): it can be the model's own
+output. The designed refusals (a WebSocket upgrade answered 426, a path off
+the allow list, an unknown TLS host, the blocked refresh host) and a
+client's own disconnect are no failure at all: Codex falls back from them.
+Each rerun reason is one of `score.RERUN_REASONS`; found first at export,
+the reason is kept rather than `export_rejected`.
+
+## A subscription's usage limit
+
+On a subscription route, an answer that says the account's usage is
+exhausted or does not include what was asked (the gateway's
+`account_problem`) ends the episode with end reason `subscription_limit`
+(round neon, M3): the driver raises it at the hand-back that finds the
+record, and the episode is rerun, never scored as the agent's failure. It
+ends the episode through the one ending path (`Runner._finish`): raised in
+the loop, it is the end's reason; raised by a wind-up step (the final usage
+read, the drain), the one wind-up handler keeps it as the reason when no
+other benchmark end came first (`BENCHMARK_ENDS`). The
+pipeline's live runner (`tests/pipeline/real.py`) stops launching on the
+route after the first such end and says why, so a batch does not burn
+through reruns against a wall; the runner's command line runs one episode,
+so it has nothing to stop.
+
+## What the Codex unit changes for Pi
+
+Adding Codex as a harness (2026-11-23) changes these behaviours for Pi
+against `main` before it (`93e3eb9`). Each is deliberate:
+
+- **The closing output is chosen by time, then position.** The driver's
+  final message of a run and the normaliser's are one rule
+  (`cohbench/trajectory/closing.py`): the run's items ordered by start time,
+  then T3's position. `main`'s driver used position alone. A final message
+  at time 6 with position 2 and a command at time 2 with position 3: `main`'s
+  driver found no final message (the command came last by position); now
+  both find the message, as the trajectory always did.
+- **Two usage figures.** `run.json`'s `budgets.usage` can count one call
+  fewer than the export's `gateway_usage`: the runner's figure is the
+  snapshot the token budget was enforced on, and the export manifest's is
+  the figure a report prints.
+- **Usage after export is read from the exported log.** Once the export
+  has run, `usage()` and the manifest's `gateway_usage` come from one
+  computation over the exported gateway log (`gateway.summary.calls`), so a
+  call that ended after the driver's last live reading is counted. On Pi's
+  API key route the interrupt settlement is `main`'s, over that log.
+- **A gateway told to stop writes an end row for every call in flight.**
+  Before, a call whose handler was still running at shutdown had no row and
+  was missing from the totals; now it is there, `gateway_error`
+  `gateway_stopped`, counted in `calls_stopped` and as not complete.
+- **Model options.** `--model-option ID=VALUE` (`RunConfig.model_options`)
+  sends a model option merged over the harness's defaults; Pi's
+  `thinking=off` stays unless the option names `thinking`. Before, the
+  default could not be overridden.
+- **Settings in manifests** (ruling b). Every run record lists the model's
+  `settings` (each model option the harness passes on, under its shared
+  key) and the harness's own `harness_settings`, in the run manifest and
+  the export, and a launcher's identity carries both. For Pi that is
+  `settings: {reasoning: off}`, its forced thinking, and no harness
+  settings, so Pi's identity now holds `settings` where it held none. The
+  keys are new for every harness.
+- **A wider blindness name list.** The blindness gate also knows the words
+  and shapes that give Codex away (`chatgpt`, Codex's call and response
+  ids, `~/.codex`, `CODEX_` variables, rollout file names, Codex's tool
+  names such as `request_user_input`, `exec_command`, `apply_patch`,
+  `spawn_agent`, and T3's `t3-code.` and `t3-code-direct.` tool names). A
+  structural tell (in a field the harness or the driver fills) fails the
+  gate; a harness name in the agent's own words is counted and passes. A
+  Pi trajectory with one of the new structural tells is now refused where
+  it passed before.
+- **The scripted server.** It reads `Content-Encoding` on the Messages route
+  as on Codex's (a zstd or gzip body is decoded; an unknown coding is a 415),
+  and its exported state holds `wire_ids`, the map of opaque call ids on the
+  wire to the engine's own (empty for Pi, whose ids are the engine's).
+
+- **Server-side tools are refused, and their use makes an episode unusable**
+  (round neon, M4, every route). The gateway refuses a request declaring a
+  tool the provider runs itself (Anthropic's web search, web fetch, code
+  execution and tool search server tools, `mcp_servers`; OpenAI's built-in
+  tools), and an episode whose gateway log shows `server_tool_use` is not
+  usable (export stage `server_tools`). Pi 1.6.0 declares none.
+- **Plausible file times and certificate dates** (M6). The CA certificate
+  and any file the environment copies into the agent's container carry the
+  image's time, never the epoch; the gateway's CA was made weeks to months
+  before the episode and runs for two years, its leaves for 397 days.
+- **An ordinary git identity** (M6). The agent's `~/.gitconfig` names an
+  ordinary person, drawn from the episode's placeholder login seed (the
+  same person a Codex placeholder login names); the image no longer bakes in
+  `dev` and `dev@localhost`.
+- **Settled usage has a number of tokens** (m1): zero, not None, when no
+  call completed and every call is settled.
 
 ## Limits
 

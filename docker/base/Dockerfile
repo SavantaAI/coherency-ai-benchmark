@@ -33,15 +33,16 @@ ENV HOME=/home/node \
     T3CODE_TELEMETRY_ENABLED=false \
     T3CODE_NO_BROWSER=true
 
+# No git identity is baked in: the environment writes ~/.gitconfig at each
+# container's start (cohbench/env/README.md). The placeholder project's
+# commit names one for that command only; the workspace replaces it.
 RUN t3 --version \
- && git config --global user.name "dev" \
- && git config --global user.email "dev@localhost" \
  && git config --global init.defaultBranch main \
  && cd /work/project \
  && git init -q \
  && printf '# project\n' > README.md \
  && git add README.md \
- && git commit -qm "initial commit"
+ && git -c user.name=build -c user.email=build@example.invalid commit -qm "initial commit"
 
 WORKDIR /work/project
 ENTRYPOINT ["/usr/local/bin/workspace-entrypoint"]

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import threading
@@ -19,9 +20,43 @@ from .config import ConfigError, check_startup, load_config
 from .proxy import GatewayServer
 
 
-def serve(config_path: str | None) -> int:
+# The most the gateway reads on stdin: one credential.
+MAX_STDIN_CREDENTIAL = 1 << 20
+
+
+# How long handlers still in flight get to finish once the gateway is told to stop.
+STOP_GRACE_S = 3.0
+
+def read_stdin_credential() -> bytes | None:
+    """The credential on stdin when GATEWAY_CREDENTIAL_STDIN=1: read to its
+    end once at start and held in memory; stdin is closed after."""
+    if os.environ.get("GATEWAY_CREDENTIAL_STDIN") != "1":
+        return None
+    data = sys.stdin.buffer.read(MAX_STDIN_CREDENTIAL + 1)
     try:
-        config = load_config(config_path)
+        sys.stdin.close()
+    except OSError:
+        pass
+    if len(data) > MAX_STDIN_CREDENTIAL:
+        raise ConfigError("the credential on stdin is larger than 1 MiB")
+    return data
+
+
+def no_core_dumps() -> None:
+    """The process holds the real credential in memory: it never writes a
+    core file (A2-S1). Its container is also started with a core limit of 0."""
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, ValueError, OSError):
+        pass
+
+
+def serve(config_path: str | None) -> int:
+    no_core_dumps()
+    try:
+        config = load_config(config_path, stdin_credential=read_stdin_credential())
         for route in sorted(config.routes, key=lambda r: r.prefix):
             state = "active" if route.enabled else f"inactive: {route.disabled_reason}"
             print(f"gateway: route {route.name} -> {route.upstream_host} ({state})", file=sys.stderr)
@@ -73,6 +108,11 @@ def serve(config_path: str | None) -> int:
     finally:
         for thread in threads:
             thread.join(timeout=5)
+        # No listener accepts now. Calls still in flight get a short time to
+        # finish, then their end rows (round 4, A-5).
+        cut = servers[0].state.end_open_calls(STOP_GRACE_S)
+        if cut:
+            print(f"gateway: {cut} call(s) still in flight at the stop, logged as gateway_stopped", file=sys.stderr)
         for server in servers:
             server.server_close()
     print("gateway: stopped", file=sys.stderr)
@@ -105,7 +145,10 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as exc:
             print(f"gateway: {exc}", file=sys.stderr)
             return 2
-        print(json.dumps({"transparent": config.transparent, "hosts": config.transparent_hosts()}))
+        # A route whose credential comes on stdin is the serving gateway's
+        # active one; this separate process does not have the credential.
+        hosts = config.transparent_hosts() + [h for r in sorted(config.routes, key=lambda r: r.prefix) if r.from_stdin and not r.enabled for h in [*r.hosts, *sorted(r.blocked_hosts)]]
+        print(json.dumps({"transparent": config.transparent, "hosts": hosts}))
         return 0
     if argv and argv[0] == "verify":
         from .verify_topology import main as verify_main

@@ -5,15 +5,22 @@ private key stays in `tls_dir` inside the gateway container. Only the CA
 certificate is meant to leave it. Each active host gets its own leaf
 certificate, chosen by the TLS server name, so a client sees only the name it
 asked for.
+
+The dates are those of an ordinary local CA made some time ago (round neon,
+M6): the CA's validity starts weeks to months in the past and runs for two
+years, and each leaf's starts after it and runs `days` from then, always
+covering now. `openssl ca` sets the start date; `req -x509` cannot.
 """
 
 from __future__ import annotations
 
 import os
+import random
 import shutil
 import ssl
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 CA_CNF = """\
@@ -26,7 +33,22 @@ CN = {name}
 basicConstraints = critical, CA:TRUE, pathlen:0
 keyUsage = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
+[ca]
+default_ca = local
+[local]
+dir = .
+database = index.txt
+new_certs_dir = .
+serial = serial
+default_md = sha256
+policy = any_name
+unique_subject = no
+copy_extensions = none
+email_in_dn = no
+[any_name]
+commonName = supplied
 """
+CA_YEARS = 2
 
 LEAF_EXT = """\
 basicConstraints = critical, CA:FALSE
@@ -53,10 +75,18 @@ def _install(src: Path, dst: Path, mode: int) -> Path:
     return dst
 
 
+def _date(t: float) -> str:
+    return time.strftime("%Y%m%d%H%M%SZ", time.gmtime(t))
+
+
+def _serial(work: Path) -> None:
+    (work / "serial").write_text(os.urandom(16).hex().upper() + "\n")
+
+
 def generate(
     tls_dir: str | os.PathLike,
     hosts: list[str],
-    days: int = 7,
+    days: int = 397,
     ca_name: str = "Local Root CA",
     ca_cert_file: str = "ca.crt",
 ) -> dict:
@@ -74,20 +104,30 @@ def generate(
         work = Path(work_dir)
         os.chmod(work, 0o700)
         (work / "ca.cnf").write_text(CA_CNF.format(name=ca_name))
+        (work / "index.txt").write_text("")
+        now, rng = time.time(), random.SystemRandom()
+        # The leaves start a quarter to half of their period ago, the CA one
+        # to thirty days before them: both cover now with room to spare.
+        leaf_start = now - rng.uniform(days / 4, days / 2) * 86400
+        ca_start = leaf_start - rng.uniform(1, 30) * 86400
+        ca_end = ca_start + CA_YEARS * 365 * 86400
         _openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key", cwd=work)
+        _openssl("req", "-new", "-key", "ca.key", "-config", "ca.cnf", "-out", "ca.csr", cwd=work)
+        _serial(work)
         _openssl(
-            "req", "-x509", "-new", "-key", "ca.key", "-config", "ca.cnf", "-extensions", "v3_ca",
-            "-days", str(days), "-sha256", "-out", "ca.crt", cwd=work,
+            "ca", "-batch", "-selfsign", "-notext", "-config", "ca.cnf", "-keyfile", "ca.key", "-in", "ca.csr", "-extensions", "v3_ca",
+            "-startdate", _date(ca_start), "-enddate", _date(ca_end), "-out", "ca.crt", cwd=work,
         )
         for index, host in enumerate(hosts):
             stem = f"leaf-{index}"
             (work / f"{stem}.ext").write_text(LEAF_EXT.format(host=host))
             _openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", f"{stem}.key", cwd=work)
             _openssl("req", "-new", "-key", f"{stem}.key", "-subj", f"/CN={host}", "-out", f"{stem}.csr", cwd=work)
+            _serial(work)
             _openssl(
-                "x509", "-req", "-in", f"{stem}.csr", "-CA", "ca.crt", "-CAkey", "ca.key",
-                "-set_serial", "0x" + os.urandom(16).hex(), "-days", str(days), "-sha256",
-                "-extfile", f"{stem}.ext", "-out", f"{stem}.crt", cwd=work,
+                "ca", "-batch", "-notext", "-config", "ca.cnf", "-cert", "ca.crt", "-keyfile", "ca.key", "-in", f"{stem}.csr",
+                "-extfile", f"{stem}.ext", "-startdate", _date(leaf_start), "-enddate", _date(min(leaf_start + days * 86400, ca_end)),
+                "-out", f"{stem}.crt", cwd=work,
             )
             key = _install(work / f"{stem}.key", out / f"{stem}.key", 0o600)
             crt = _install(work / f"{stem}.crt", out / f"{stem}.crt", 0o644)

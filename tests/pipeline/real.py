@@ -7,8 +7,10 @@ import subprocess
 import time
 from pathlib import Path
 
+from cohbench.driver.harness import launch_configuration
 from cohbench.runner import RunConfig, load, run_episode
 from cohbench.runner.adapter import open_episode
+from cohbench.runner.record import recorded_configuration
 from cohbench.scoring.__main__ import main as scoring_main
 from cohbench.scoring.score import rerun_marker
 from cohbench.trajectory import bundle
@@ -24,6 +26,11 @@ INSTANCES = (
     ("routing-h80-s1-A", "ideal"),
     ("steering-h80-s1-single", "worst"),
 )
+
+
+# The model each harness names on the scripted upstream: it reaches the
+# scripted server as a name only.
+MODELS = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}
 
 
 def check_reference(reference):
@@ -47,12 +54,35 @@ def check_reference(reference):
     return {(row["instance"], row["agent"]): row for row in runs if not row["script_variant"]}
 
 
-def run_live(suite, reference, output):
+def episode_id(task_digest: str, script: dict, policy: dict) -> str:
+    """The opaque episode id: from the task, the script and the policy
+    alone. The harness and the model are left out, so the id says nothing
+    of either (B-V1)."""
+    identity = {"task": task_digest, "script": script, "policy": policy, "execution": "docker", "mode": "default", "poll_s": 5.0}
+    return "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def stopped_by_limit(results):
+    """The earlier episode on this route that ended because the
+    subscription's usage was exhausted, if any: nothing more is launched
+    after it (round neon, M3)."""
+    return next((r for r in results if r.get("end_reason") == "subscription_limit"), None)
+
+
+def run_live(suite, reference, output, harness="pi"):
     suite, reference, output = (Path(path).resolve() for path in (suite, reference, output))
     references = check_reference(reference)
     output.mkdir(parents=True, exist_ok=False)
     results = []
     for name, agent in INSTANCES:
+        limited = stopped_by_limit(results)
+        if limited is not None:
+            # The account's usage is exhausted: every later episode on the
+            # route would hit the same wall (round neon, M3).
+            print(f"Stopped before {name}: {limited['instance']} ended with subscription_limit ({limited.get('failure') or limited.get('detail')})", flush=True)
+            results.append({"instance": name, "agent": agent, "harness": harness, "status": "not_started", "end_reason": None,
+                            "detail": "not launched after a subscription_limit end on this route"})
+            continue
         instance = suite / name
         script = instance / "scripted" / f"{agent}-run.json"
         policy = instance / "scripted" / f"{agent}-policy.json"
@@ -60,14 +90,9 @@ def run_live(suite, reference, output):
         baseline = read(reference / references[(name, agent)]["score_file"])
         expected = read(instance / "scripted" / "info.json")["expected"][agent]
         assert baseline["task"]["sha256"] == task.digest, "live task differs from the offline instance"
-        identity = {
-            "task": task.digest, "script": read(script), "policy": read(policy),
-            "harness": "pi", "execution": "docker", "mode": "default", "poll_s": 5.0,
-            "model": "claude-haiku-5-5",
-        }
-        opaque = "e" + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
+        opaque = episode_id(task.digest, read(script), read(policy))
         config = RunConfig(
-            episode_id=opaque, scorer_id=opaque, harness="pi", model="claude-haiku-5-5",
+            episode_id=opaque, scorer_id=opaque, harness=harness, model=MODELS[harness],
             upstream=("scripted", script), mode="default", poll_s=5.0,
             stall_s=3600.0, awareness_timeout_s=180.0,
         )
@@ -75,7 +100,7 @@ def run_live(suite, reference, output):
         started = time.perf_counter()
         outcome = run_episode(task, config, open_episode, ("scripted", policy), output / name)
         row = {
-            "instance": name, "agent": agent, "episode": str(outcome.path),
+            "instance": name, "agent": agent, "harness": harness, "episode": str(outcome.path),
             "wall_seconds": round(time.perf_counter() - started, 3),
             "status": outcome.status, "end_reason": outcome.end_reason,
             "failure": outcome.failure, "detail": outcome.detail,
@@ -89,7 +114,8 @@ def run_live(suite, reference, output):
             marker = rerun_marker(episode=opaque, grouping={"family": g.family, "seed": g.seed, "pair": g.pair, "sibling": g.sibling,
                                                             "control": g.control, "horizon": g.horizon},
                                   mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
-                                  configuration={"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker"},
+                                  # Round 7, 4a, ruling c: what the run recorded (its versions and settings), as the command line's.
+                                  configuration=recorded_configuration(launch_configuration(harness, MODELS[harness], execution="docker"), outcome.path)[0],
                                   poll_s=config.poll_s, detail=outcome.detail)
             Path(outcome.path).mkdir(parents=True, exist_ok=True)
             (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
@@ -145,8 +171,9 @@ def main():
     parser.add_argument("suite", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--harness", choices=sorted(MODELS), default="pi", help="the harness under T3 (default pi); every case runs on the scripted model API")
     args = parser.parse_args()
-    results = run_live(args.suite, args.reference, args.output)
+    results = run_live(args.suite, args.reference, args.output, args.harness)
     return int(not all(row["matches"] for row in results))
 
 

@@ -3,6 +3,7 @@
 *
 !cohbench/scripted/__init__.py
 !cohbench/scripted/__main__.py
+!cohbench/scripted/codex.py
 !cohbench/scripted/engine.py
 !cohbench/scripted/ids.py
 !cohbench/scripted/script.py

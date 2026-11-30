@@ -16,7 +16,15 @@ from typing import Iterator
 
 from .screen import sse_data
 
-DECODABLE = ("gzip", "x-gzip", "deflate", "identity")
+try:  # the standard library has zstd from Python 3.14
+    from compression import zstd as _zstd
+except ImportError:  # pragma: no cover - depends on the interpreter
+    _zstd = None
+
+# Codex sends its request bodies zstd-compressed; the gateway decodes them
+# for the log and the body store only where the interpreter can.
+ZSTD_AVAILABLE = _zstd is not None
+DECODABLE = ("gzip", "x-gzip", "deflate", "identity", *(("zstd",) if ZSTD_AVAILABLE else ()))
 PIECE = 1024 * 1024
 
 # (usage format, method, route-relative path) -> inference kind.
@@ -24,7 +32,63 @@ INFERENCE = {
     ("anthropic", "POST", "/v1/messages"): "anthropic_messages",
     ("openai", "POST", "/v1/chat/completions"): "openai_chat",
     ("openai", "POST", "/v1/responses"): "openai_responses",
+    # Codex CLI on a ChatGPT subscription: the Responses API under the
+    # ChatGPT backend, same request and event shapes.
+    ("openai", "POST", "/backend-api/codex/responses"): "openai_responses",
 }
+
+# Tools a request can declare that the provider runs itself, on the agent's
+# behalf, outside the container's network (round neon, M4): OpenAI's
+# built-in tool types and Anthropic's server tools (by type prefix, since
+# their types carry a date).
+OPENAI_SERVER_TOOL_TYPES = frozenset({"web_search", "web_search_preview", "file_search", "code_interpreter", "image_generation", "mcp"})
+ANTHROPIC_SERVER_TOOL_PREFIXES = ("web_search_", "web_fetch_", "code_execution_", "tool_search_tool_")
+# Request fields that switch a provider-side tool on without a tools entry.
+SERVER_TOOL_FIELDS = ("mcp_servers", "web_search_options")
+
+
+def declared_reasoning(body: object) -> str | None:
+    """The reasoning setting a model call asks for (round 5, 1.3): OpenAI's
+    `reasoning.effort`, or Anthropic's `thinking.type` (`off` when the call
+    asks for none); None when the body says nothing either way."""
+    if not isinstance(body, dict):
+        return None
+    reasoning = body.get("reasoning")
+    if isinstance(reasoning, dict) and isinstance(reasoning.get("effort"), str):
+        return reasoning["effort"]
+    thinking = body.get("thinking")
+    if isinstance(thinking, dict) and isinstance(thinking.get("type"), str):
+        return "off" if thinking["type"] == "disabled" else thinking["type"]
+    if "messages" in body and "thinking" not in body:
+        return "off"
+    return None
+
+
+def declared_server_tools(body: object) -> list[str]:
+    """Every server-side tool a parsed request body declares: in `tools`,
+    in Codex's `additional_tools` input items and their namespaces, and the
+    fields that turn one on. Sorted, each once."""
+    found: set[str] = set()
+
+    def walk(tools: object) -> None:
+        for t in tools if isinstance(tools, list) else []:
+            if not isinstance(t, dict):
+                continue
+            typ = t.get("type")
+            if isinstance(typ, str) and (typ in OPENAI_SERVER_TOOL_TYPES or typ.startswith("web_search")
+                                         or typ.startswith(ANTHROPIC_SERVER_TOOL_PREFIXES)):
+                found.add(typ)
+            if isinstance(t.get("tools"), list):  # a namespace of tools
+                walk(t["tools"])
+
+    if isinstance(body, dict):
+        walk(body.get("tools"))
+        for item in body.get("input") if isinstance(body.get("input"), list) else []:
+            if isinstance(item, dict) and isinstance(item.get("tools"), list):
+                walk(item["tools"])
+        found.update(f for f in SERVER_TOOL_FIELDS if body.get(f))
+    return sorted(found)
+
 
 # OpenAI Responses output items that the provider executes itself.
 OPENAI_SERVER_TOOL_ITEMS = {
@@ -46,7 +110,8 @@ class DecodeError(Exception):
 
 
 class Decoder:
-    """Undoes gzip (all members) or deflate (zlib or raw) incrementally.
+    """Undoes gzip (all members), deflate (zlib or raw) or zstd (all frames,
+    Python 3.14 or later) incrementally.
 
     Used for request bodies kept in the body store. Responses are always
     requested uncompressed.
@@ -56,8 +121,8 @@ class Decoder:
         enc = (content_encoding or "").strip(" \t").lower()
         self.encoding = enc or "identity"
         self.supported = self.encoding in DECODABLE
-        self._kind = {"gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate"}.get(self.encoding)
-        self._z = zlib.decompressobj(47) if self._kind == "gzip" else None
+        self._kind = {"gzip": "gzip", "x-gzip": "gzip", "deflate": "deflate", "zstd": "zstd"}.get(self.encoding) if self.supported else None
+        self._z = zlib.decompressobj(47) if self._kind == "gzip" else (_zstd.ZstdDecompressor() if self._kind == "zstd" else None)
         self._head = b""
         self.complete = self._kind is None
 
@@ -82,11 +147,39 @@ class Decoder:
             if not data and not out:
                 return
 
+    def _zstd_pieces(self, data: bytes) -> Iterator[bytes]:
+        z = self._z
+        while True:
+            try:
+                out = z.decompress(data, PIECE)
+            except _zstd.ZstdError as exc:
+                raise DecodeError(str(exc)) from None
+            if out:
+                yield out
+            data = b""
+            if z.eof:
+                rest = z.unused_data
+                if not rest:
+                    return
+                # The next frame.
+                self._z = z = _zstd.ZstdDecompressor()
+                data = rest
+                continue
+            if z.needs_input:
+                return
+
     def feed(self, data: bytes) -> Iterator[bytes]:
         if not data:
             return
         if self._kind is None:
             yield data
+            return
+        if self._kind == "zstd":
+            if self._z.eof:
+                # The last feed ended exactly at a frame's end: this is the next frame (A-B5).
+                self._z = _zstd.ZstdDecompressor()
+            yield from self._zstd_pieces(data)
+            self.complete = self._z.eof
             return
         if self._kind == "deflate" and self._z is None:
             self._head += data
@@ -108,6 +201,9 @@ class Decoder:
 
     def finish(self) -> Iterator[bytes]:
         if self._kind is None:
+            return
+        if self._kind == "zstd":
+            self.complete = self._z.eof
             return
         if self._z is None:
             if self._head:

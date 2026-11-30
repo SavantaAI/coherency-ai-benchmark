@@ -5,7 +5,8 @@ container and is the only place the real API key exists. The agent's
 container joins an internal Docker network where the gateway is its only
 peer. It holds a placeholder key and has no other route out.
 
-The code is Python 3.12 with the standard library, plus the `openssl` command
+The code runs on Python 3.12 or later with the standard library (the image
+uses 3.14, for `compression.zstd`), plus the `openssl` command
 for certificates.
 
 ## Modes
@@ -83,13 +84,18 @@ another provider through the gateway.
    allowlist, or the request gets 403. Unknown paths in path-prefix mode get
    404. Every refusal is logged.
 6. **Request headers.** The gateway drops any `x-api-key` and `authorization`
-   the client sent and adds the route's credential. It sets `Host` to the
+   the client sent, and the route's account header if it has one, and adds
+   the route's credential (see [Subscription credentials](#subscription-credentials)). It sets `Host` to the
    upstream host. Hop-by-hop headers (RFC 9110 section 7.6.1, plus `expect`)
    are not forwarded. **`Accept-Encoding` is the one request header besides
    the credential that the gateway changes: the upstream is always asked for
    `identity`**, whatever the client offered. The client's value is logged as
    `client_accept_encoding` (`(none)` if it sent none). Every other header and
    the body pass unchanged.
+   On a subscription route a request that asks for a WebSocket (`Upgrade:
+   websocket`) gets 426 (`websocket_not_relayed`) and is not forwarded, in
+   both modes. An API key route drops `Upgrade` as a hop-by-hop header and
+   goes on, as on `main`.
 7. **Response head.** Interim 1xx responses other than 100 (for example 103
    Early Hints) are skipped and logged as `interim_statuses`. The gateway
    answers 502 itself, relaying nothing of the upstream response, when:
@@ -137,6 +143,164 @@ shape: `{"type":"error","error":{"type":"not_found_error","message":"Not found"}
 for Anthropic, `{"error":{"message":"Not found","type":"invalid_request_error","param":null,"code":null}}`
 for OpenAI. Responses the gateway writes itself carry no `Server` header.
 
+## Subscription credentials
+
+A route's `credential` has a `kind`:
+
+- `api_key` (the default): `header`, `format` with `{key}`, and `key_file`
+  holding the key alone.
+- `oauth_token`: read like an API key, for a subscription's bearer token (a
+  Claude subscription's OAuth token, route `anthropic_oauth`, with `header:
+  authorization` and `format: "Bearer {key}"`). Being a subscription
+  credential, it has every protection a route of a kind other than `api_key`
+  has: cookies and redirects dropped, the credential record on a 401, the
+  426 answer to a WebSocket upgrade, the client-closed rule, and the
+  driver's fatal checks (round neon, M8). Built and tested with made-up
+  tokens only; no live run has used it.
+- `chatgpt_auth`: `auth_file` is a Codex CLI `auth.json` in ChatGPT mode
+  (`gateway/credentials.py`). The access token goes upstream as
+  `authorization: Bearer <token>` and the account id as `chatgpt-account-id`
+  (`account_header`). The client's own values of both headers are dropped.
+  The refresh token and the id token are loaded only so that redaction and
+  screening know them; the account id is screened too, so a response that
+  names it is refused. So is everything in the login that identifies the
+  owner (round neon, M7; `credentials.identifying_strings`): each token's
+  payload and signature segments, and every identifying claim decoded from
+  them (mail address, user, account and organisation ids, organisation
+  titles, session ids, subject, token and group ids, the full name and the
+  user name), with a floor of 8 characters (12 for an organisation title,
+  a full name or a user name, any of which can be an ordinary word such as
+  "Personal"; round 5, 1.5) so that short common strings do not become
+  needles. Given and family names alone are not needles: they are ordinary
+  words. A JWT's header segment is the issuer's, the same for every user,
+  and is no needle. Each needle has a class, never a value
+  (`ChatGPTAuth.needle_labels`): `access_token`, `account_id`,
+  `refresh_token`, `id_token`, `segment:<token>.payload|signature` or
+  `claim:<name>`. A screened unit that matched records the classes in
+  `screen_match` (round 5, 1.1).
+- **The owner's claims in a response** (round 5, 1.1). ChatGPT's response
+  stream names the owner's user id (`chatgpt_user_id`, observed live on
+  2026-11-30: every `/backend-api/codex/responses` call was cut at its
+  first event). Before screening, each identifying claim value of the
+  owner in a response unit is replaced by the same claim's value in the
+  placeholder login the client holds, read from the client's own bearer
+  token, as the accounts check's projection puts the placeholder's account
+  id where the owner's was. The claim names replaced are logged in
+  `claims_projected`. A whole token or a token segment is never projected,
+  nor a claim the placeholder lacks: the screen then cuts the call as
+  before, so no value that identifies the owner reaches the container or a
+  stored file.
+  The same list goes to the gateway's screening and redaction and to the
+  host-side scans of run directories and exports (`KeySource`), and is held
+  only where the login is: the gateway process and the host-side scan.
+
+**The gateway never refreshes a login.** A refresh rotates the refresh
+token, which would sign the owner's own Codex out. So:
+
+- `blocked_hosts` lists hosts the TLS listener answers for only to refuse:
+  every request gets 403 with `gateway_error` set to the reason
+  (`token_refresh_blocked`), is never forwarded, and is announced on stderr.
+  The `chatgpt` route blocks `auth.openai.com`; `anthropic_oauth` blocks
+  `console.anthropic.com` and `platform.claude.com`. The harness container
+  resolves these hosts to the gateway too, so the refusal is logged instead of
+  failing name resolution.
+- When the access token's `exp` claim is less than 60 seconds away, the
+  gateway answers 401 itself (`credential_expired`) and prints "run `codex`
+  once on the host to renew the ChatGPT login". Nothing is forwarded, and
+  no body is stored. A login whose `exp` cannot be read starts its route
+  disabled ("the login's access token has no readable expiry").
+- An upstream 401 on a subscription route prints the same hint, on any
+  request of the route (the account lookup included), and even when
+  screening then replaces the answer (a 502, say).
+
+On a subscription route the gateway also records the account's own limit:
+a 429 whose error type or code is `usage_limit_reached` or
+`usage_not_included` gets `account_problem` with that type in its log line
+(round neon, M3; `credentials.account_problem`), and so does an event that
+names that limit: an `error` event of an event-stream 429, or a
+`response.failed` event of a 200 stream (round 5, 1.2;
+`credentials.account_problem_event`). Every model call's log line also
+records the reasoning setting it asked for (`reasoning`: OpenAI's
+`reasoning.effort`, or Anthropic's `thinking` type, `off` when none; round
+5, 1.3). The driver ends such an
+episode with end reason `subscription_limit`, one to rerun: the benchmark's
+failure, not the agent's. An ordinary rate limit that the harness retries
+and survives is not this.
+
+Each of these writes `credential_problem` in the request's log line:
+`expired`, `rejected` or `refresh_attempted`. Every log line of a
+subscription route also carries `credential_kind`. The episode driver
+treats one such line during a turn as the fatal renewal failure, with the
+hint, whatever the request was (cohbench/driver/README.md). An API key
+route writes neither field and behaves as before: a 401 is an ordinary
+refusal.
+
+**Server-side tools.** A tool the provider runs itself on the agent's behalf
+(OpenAI's `web_search`, `file_search`, `code_interpreter`,
+`image_generation`, `mcp`; Anthropic's web search, web fetch, code execution
+and tool search server tools; the `mcp_servers` and `web_search_options`
+fields) is network access by another door. On an inference path the gateway
+reads the whole request body, Codex's tool namespaces included, and refuses
+with 403 (`gateway_error` `server_tool_refused`, the tools in
+`server_tools`) a request that declares one the route's `server_tools`
+allowlist does not name; every shipped route's is empty (round neon, M4, on
+every route). A model call whose body the gateway cannot decode (a coding
+it cannot undo, such as zstd before Python 3.14, or a stacked coding) is
+refused with 400 (`gateway_error` `request_not_inspectable`, with
+`server_tools_unchecked` true), never forwarded (round 5, 2.2); the gateway
+image runs 3.14. The driver treats it as the gateway's refusal. The
+episode's `server_tool_use` is read on every row the gateway wrote,
+whatever its status, so an error response that says the provider ran a
+tool still counts. Separately, an episode whose log shows server-side tool use
+(`server_tool_use`) is not usable (the driver's export, stage
+`server_tools`).
+
+**Responses that name the account.** A route's `projections` maps
+`"METHOD /path"` to a projection (`credentials.PROJECTIONS`). The gateway
+forwards the request, then rewrites the buffered 2xx body before screening
+it. `chatgpt_accounts_check` reduces `GET /backend-api/wham/accounts/check`
+(Codex's workspace routing discovery; every turn fails without it) to the one
+signed-in account, renamed to the placeholder account id the client sent,
+with its routing, plan and structure fields kept and names and pictures
+dropped. An answer without the signed-in account, or whose workspace
+backend is not `chatgpt.com` or `NO_CONSTRAINT`, gets 502
+(`projection_failed`). The log line says `projected`. The projection builds
+its answer from an allowlist of fields, whatever the upstream's content type
+or transfer coding (an event stream or a chunked body is buffered whole
+first), and sends it as `application/json`. The gateway asks every upstream
+for an uncoded body and refuses a compressed one, as on every route. The
+projected fields take only the shapes their values are known to take:
+`plan_type`, `structure` and `account_routing_override` are words of letters
+and underscores (`plus`, `personal`), never an id, else null or empty. Which
+answers get a generic body: every buffered non-2xx answer to `GET
+/backend-api/wham/accounts/check` (the one projected path), whatever its
+content, becomes `error_body` of the same status (`projected:
+generic_error`); a 2xx answer that cannot be projected gets 502
+(`projection_failed`). Only an answer with a body is buffered: a bodyless
+one (a 304, a 204) passes as it is, with no body and no `projected` field,
+its head filtered as above.
+
+**Headers a subscription route drops.** On every response of a subscription
+route the gateway drops `Set-Cookie`, `Set-Cookie2`, `Location` and
+`Content-Location`, so no cookie or redirect from the owner's session
+reaches the harness. On a projected answer it also drops `Content-MD5`,
+`Digest`, `Content-Digest`, `Repr-Digest` and `ETag`, which describe the
+upstream body, not the projected one. API key routes relay these headers as
+before.
+
+**Query keys.** A route's `query_keys` maps `"METHOD /path"` to the query
+parameter names the gateway forwards; any other key is dropped (logged as
+`query_dropped`), and such a request's body is never forwarded
+(`body_dropped`): nothing is read from it (no `model` or `request_stream`
+in the log line), and the headers that describe it (`Content-Type`,
+`Content-Encoding`, `Content-MD5`, digests) are not sent either. The `chatgpt` route forwards `client_version` on `GET
+/backend-api/codex/models` and nothing on `GET
+/backend-api/wham/accounts/check`, which is what Codex 0.171.0 was seen to
+send.
+
+**Two routes may name one host** (`anthropic` and `anthropic_oauth` both
+answer `api.anthropic.com`) as long as at most one of them is active.
+
 ## Screening
 
 The gateway relays a response only in units it has screened, so a loaded key
@@ -173,6 +337,18 @@ never reaches the client in the forms below.
   it passed and was sent. Usage counts only events a client dispatches: a
   final unit without its closing empty line is relayed but not counted.
 
+A response with no `Content-Type` to a request whose `Accept` names
+`text/event-stream` is relayed and parsed as an event stream: the ChatGPT
+backend sends Codex its events that way.
+
+On a subscription route, a client that closes its connection after the
+provider's terminal event reached it (Codex does, without reading the end of
+the HTTP stream) had the whole response: the log line has `client_closed_after_terminal: true`, usage
+is `complete`, and the summary counts the call as `ok`. Its stored response
+body is still the `[not stored]` marker, because the transfer did not end.
+On an API key route such a call is decided as any client that left before
+the end: outcome unknown and usage not complete (round 3, M6).
+
 A stream whose events end in a bare CR waits for the next byte before the
 event is sent, because the CR may be the first half of a CRLF; at the end of
 the stream a held CR counts as a line break. Anthropic and OpenAI end events
@@ -193,11 +369,30 @@ The shipped [config.json](config.json) allows only these:
 | openai | GET, DELETE | `/v1/responses/{id}` (retrieve, delete) |
 | openai | POST | `/v1/responses/{id}/cancel` |
 | openai | GET | `/v1/responses/{id}/input_items` |
+| chatgpt | POST | `/backend-api/codex/responses` |
+| chatgpt | GET | `/backend-api/codex/models` (any query) |
+| chatgpt | GET | `/backend-api/wham/accounts/check` (projected) |
+| anthropic_oauth | the four anthropic paths | |
 
 `{id}` matches one path segment of letters, digits, `_` or `-`, up to 128
 characters. Every entry is an exact match otherwise. A `prefix` match also
 exists in the config format for tests and local experiments; the shipped
 config does not use it.
+
+Codex 0.171.0 on a ChatGPT login (2026-11-23, under T3 Code, with
+`/etc/codex/config.toml` turning analytics, apps and plugins off) called
+these on `chatgpt.com`, and nothing on any other host:
+
+| Call | Allowed | Why |
+|---|---|---|
+| `POST /backend-api/codex/responses` | yes | Model calls. Request bodies zstd-compressed, events sent with no `Content-Type` |
+| `GET /backend-api/codex/responses` with `Upgrade: websocket` | no, 426 | Codex's default transport. The gateway relays no WebSocket; 426 is the answer Codex takes as "use HTTP", at once and without an error (a 403 cost 7 retries over about 6 s and a "Provider recovered" error in T3) |
+| `GET /backend-api/codex/models?client_version=...` | yes | The model catalog, which carries the model's instructions and limits |
+| `GET /backend-api/wham/accounts/check` | yes, projected | Workspace routing; without it every turn fails with "workspace routing discovery failed" |
+| `GET /backend-api/wham/settings/user` | no, 403 | Commit attribution policy; Codex goes on without it |
+| `GET /backend-api/wham/usage`, `GET /backend-api/wham/rate-limit-reset-credits` | no, 403 | T3's rate-limit display |
+| `POST /backend-api/codex/analytics-events/events`, `/backend-api/ps/plugins/*`, `POST /backend-api/ps/mcp` | no, 403 | Analytics, plugin catalog and ChatGPT apps (the owner's connectors). Seen only before the config turned them off |
+| anything on `auth.openai.com` | no, 403 | Token refresh, blocked by design |
 
 Claude Code 2.1.330 calls the two `/api/claude_code/*` paths before each turn
 in transparent mode. Pi 1.6.0 calls only `/v1/messages`. One-shot turns and
@@ -210,11 +405,15 @@ has not been checked against a real client.
 At every start the gateway runs `openssl` to create, in `/run/gateway-tls`
 (mode 0700, owned by the gateway user):
 
-- a P-256 CA named `ca_name` (default "Local Root CA"), valid for `cert_days`
-  (7). The certificate is written as `ca_cert_file` (default `local-ca.crt`)
-  and the key as `ca.key` (0600);
+- a P-256 CA named `ca_name` (default "Local Root CA"). Its validity starts
+  weeks to months in the past and runs for two years, as an ordinary local
+  CA made some time ago would (round neon, M6; `openssl ca` sets the start
+  date). The certificate is written as `ca_cert_file` (default
+  `local-ca.crt`) and the key as `ca.key` (0600);
 - one leaf certificate per active host, signed by that CA, naming only that
-  host. The gateway picks the leaf by SNI.
+  host, valid for `cert_days` (397: one value in the shipped configuration,
+  the code's default and here; round 5, 2.8) from a start a quarter to half of that
+  period ago, so it always covers now. The gateway picks the leaf by SNI.
 
 Nothing goes to the log volume or the image. Only the CA certificate should
 leave the container. A restarted gateway has a new CA, so copy the
@@ -272,8 +471,23 @@ thread while a request is in flight).
 
 Route fields are `name`, `prefix`, `upstream` (https, no user information,
 query or fragment), `hosts`, `credential` (`header`, `format` containing
-`{key}`, `key_file`), `usage` (`anthropic`, `openai` or `none`) and `allow` (a
-non-empty list of `{method, path, match}`).
+`{key}`, `key_file`), `usage` (`anthropic`, `openai` or `none`), `allow` (a
+non-empty list of `{method, path, match}`), and the optional `blocked_hosts`,
+`projections` and `query_keys` (below).
+
+**No core file.** The gateway process holds the real credential in memory,
+so it sets its own core limit to 0 at start, and the benchmark starts its
+container with `--ulimit core=0`. Stored response metadata on a subscription
+route holds the filtered header list, what the client got.
+
+**The credential on stdin.** A `key_file` or `auth_file` of `-` means the
+credential comes on the gateway's standard input, read once at start (at
+most 1 MiB, with `GATEWAY_CREDENTIAL_STDIN=1`) and held in memory only. The
+benchmark starts every episode's gateway this way, for both kinds
+(cohbench/env/README.md): the credential is never in an image, in the
+container's writable layer or on a mount. A route set to `-` with nothing on
+stdin starts disabled, with the reason "credential expected on stdin, none
+given".
 
 Values are type-checked: a boolean must be a JSON boolean, numbers are
 range-checked, and hostnames, header names and paths are validated. Errors
@@ -323,6 +537,30 @@ token field (null if no call reported it), `calls_not_complete`,
 server-side tool use, the worst `usage_status`, and `errors` (`4xx`, `5xx`,
 `other`). Totals undercount by whatever incomplete calls did not report.
 
+Two outcomes are final without a complete usage report (round 4). On a
+subscription route, a call whose connection the client itself closed before
+the response ended (`closed_by: client`) is `cancelled`: no more usage can
+arrive for it, so it is settled with what the gateway recorded (usually
+nothing, since this API reports usage at the end), counted in
+`calls_client_cancelled`, and leaves `calls_not_complete` and
+`usage_status` as they are; its tokens are not known. An API key route has
+no such outcome: there the call is `unknown`, as before. A call the
+gateway's own stop cut is `stopped` (below), counted in `calls_stopped` and
+as not complete. Both counts appear only when not zero, so a log with
+neither is summed as before.
+
+When the gateway is told to stop (SIGTERM, as `docker stop` sends), it stops
+accepting, gives handlers still forwarding a call 3 s to finish
+(`STOP_GRACE_S`), then writes for each call still in flight its end row,
+with `gateway_error` `gateway_stopped`, `relay_complete` false and what the
+handler held so far, the credential flag included if it had seen a
+rejection, and what its stream had already yielded (tokens, the answering
+model, a server-side tool; round 5, 2.3). A call is then never missing from
+the log; a handler that finishes later writes no second row. A handler
+writes its end row before its call leaves the registry of calls in flight,
+under the same lock, so a stop in between neither misses it nor writes it
+twice.
+
 `server_tool_use` is true when Anthropic's `usage.server_tool_use` reports a
 server-side tool, or when an OpenAI Responses output item or stream event is a
 `web_search_call`, `file_search_call`, `code_interpreter_call`,
@@ -331,8 +569,9 @@ API reference and is untested against the live API.
 
 ## The request log
 
-`<log_dir>/requests.jsonl` gets one JSON object per request (mode 0600).
-Headers are not in it; with `store_bodies` on they go to the meta files.
+`<log_dir>/requests.jsonl` gets one JSON object per request (mode 0600),
+written when the request ends. Headers are not in it; with `store_bodies` on
+they go to the meta files.
 
 | Field | Meaning |
 |---|---|
@@ -350,6 +589,10 @@ Headers are not in it; with `store_bodies` on they go to the meta files.
 | `relay_complete` | The whole response was relayed to the client; a 2xx status alone does not say that |
 | `request_body_withheld`, `response_body_withheld` | Why a stored body is the marker (see below) |
 | `client_disconnected`, `gateway_error`, `upstream_error` | What went wrong |
+| `closed_by`, `closed_at` | Set when the client closed its connection before the response ended: `client`, and when (UTC). `client_closed_after_terminal` marks a client that closed only after the last event. The driver settles a call cut by a steer from these (cohbench/driver/README.md) |
+| `credential_kind`, `credential_problem` | Subscription routes only (above) |
+| `conversation` | The conversation the request names, when the harness names one: Codex's `thread-id` (else `session-id`) header, its own thread id, recorded as is (it is neither a credential nor an account detail). The driver settles a call cut by a steer only in the steered conversation |
+| `query_dropped`, `body_dropped`, `projected` | A request narrowed by `query_keys`; a projected answer |
 
 The request's `model` and `stream` are found without parsing the body: a scan
 walks the top-level object, skipping nested values by bracket depth, and
@@ -386,7 +629,10 @@ ask for it.
 With `store_bodies` on, each forwarded request writes, under
 `<log_dir>/bodies/` (mode 0700, files 0600):
 
-- `<id>.request`, the request body, decoded from gzip or deflate;
+- `<id>.request`, the request body, decoded from gzip, deflate, or zstd
+  where the interpreter has `compression.zstd` (Python 3.14 or later; the
+  gateway image runs 3.14). The request's `model` and `stream` are read from
+  the decoded start of the body too;
 - `<id>.response`, the response body, from screened units only;
 - `<id>.meta.json`, the headers sent upstream (credential shown as
   `[credential]`), the response headers and the outcome.
@@ -635,6 +881,12 @@ way upstream the gateway changes only the credential and `Accept-Encoding`
   the connect deadline starts after it.
 - Per-connection buffers (the socket file buffers and a read buffer until it
   is charged) are outside the buffer budget.
+- **No WebSocket relay.** Codex runs on its HTTP fallback (426, above).
+  Whether that changes what Codex sends besides the transport (it sends the
+  whole history on every HTTP call) is not measured.
+- **zstd needs Python 3.14.** On an older interpreter a zstd request body is
+  forwarded unchanged but logged as `content_encoding_not_decoded`, with no
+  `model` in its log line.
 - **OpenAI background responses are not reconciled.** A create request with
   `background: true` can return while the response is still queued, with
   usage available only on a later retrieve request; the summary does not

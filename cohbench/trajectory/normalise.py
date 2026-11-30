@@ -33,6 +33,9 @@ from typing import Any
 
 from . import format as F
 from .adapters.base import NativeSession, Profile, ToolArgs
+from .closing import closing_item
+from .launch import started_on_its_own
+from .requests import asked_text, prompts_of, render_prompts, returns_at_once
 from .io import Trajectory
 from .t3 import Thread, tool_text
 
@@ -382,8 +385,10 @@ class _Builder:
         self.segment_user_seen = False
         self.call_items: list[tuple[dict[str, Any], dict[str, Any]]] = []
         self.by_item: dict[str, dict[str, Any]] = {}
+        self.closing: set[str] = set()  # item ids of the runs' closing outputs (closing.py)
         self.user_by_message: dict[str, dict[str, Any]] = {}
         self.native_user_time: dict[str, datetime] = {}
+        self.programs: dict[str, dict[str, Any]] = {}  # native item id -> its harness program (audit)
         self.visited: set[str] = set()
         self.m: dict[str, Any] = {
             "segments": {}, "agents": {}, "turns": {}, "calls": {}, "questions": {}, "items": {},
@@ -474,9 +479,15 @@ class _Builder:
         self.m["agents"].setdefault(agent, {"thread": thr.id, "source": thr.source})
         fill = self.crosscheck(thr, agent, seg.sessions)
         by_run: dict[str | None, list[dict[str, Any]]] = {}
+        for s in seg.sessions:
+            self.programs.update(s.programs)
         for item in thr.items:
             by_run.setdefault(item.get("runId"), []).append(item)
         runs = list(thr.runs)
+        for run in runs:
+            c = closing_item(thr.items, run)
+            if c is not None:
+                self.closing.add(c["id"])
         known = {r["id"] for r in runs}
         orphans = [i for rid, items in by_run.items() if rid not in known for i in items]
         user_items = {i.get("messageId"): i for i in thr.items if i["type"] == "user_message"}
@@ -484,11 +495,20 @@ class _Builder:
 
         plans = []
         prev_status = None
+        messages = {m.get("id"): m for m in thr.messages}
         for n, run in enumerate(runs):
             items = by_run.get(run["id"], [])
             um = user_items.get(run.get("userMessageId")) or next((i for i in items if i["type"] == "user_message"), None)
             fresh = bool(run.get("freshContext") or (um or {}).get("freshContext"))
             boundary = agent == 0 and (n == 0 and (first_source or new_source) or (n > 0 and fresh))
+            if agent == 0 and n > 0 and started_on_its_own(run, messages):
+                # A run T3 started on its own (its wake on a background
+                # command's end), by the driver's launch test (round 4): the
+                # benchmark does not model it, and the runner makes such an
+                # episode unusable (round 3, B-4). Recorded here for audit only.
+                msg = messages.get(run.get("userMessageId")) or {}
+                self.m.setdefault("wakes", []).append({"agent": agent, "run": run["id"], "message": run.get("userMessageId"), "created_by": msg.get("createdBy"),
+                                                       "source": msg.get("creationSource"), "text": msg.get("text")})
             declared = bool({run["id"], (um or {}).get("messageId"), (um or {}).get("id"), thr.id if n == 0 else None} & self.reset_refs)
             # A restart after an interrupt continues the interrupted turn: one
             # shape for both steering mechanisms.
@@ -632,6 +652,32 @@ class _Builder:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": "T3 checkpoint record"})
         elif typ in T3_RECORDS:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": T3_RECORDS[typ]})
+        elif typ == "reasoning":
+            # Round 8: the model's own working, audit only, under Pi as under Codex.
+            self.ev("reasoning", agent, ts, item, turn=turn, text=item.get("text") if isinstance(item.get("text"), str) else "")
+        elif typ == "todo_list":
+            # Round 8: the agent's own plan, audit only: each step's text and status, the explanation if any.
+            steps = [{"text": s.get("text") if isinstance(s.get("text"), str) else "", "status": s.get("status") if s.get("status") in F.PLAN_STEP_STATUSES else None}
+                     for s in (item.get("steps") or []) if isinstance(s, dict)]
+            self.ev("todo_list", agent, ts, item, turn=turn, steps=steps,
+                    explanation=item.get("explanation") if isinstance(item.get("explanation"), str) else None)
+        elif typ == "proposed_plan":
+            self.ev("proposed_plan", agent, ts, item, turn=turn, markdown=item.get("markdown") if isinstance(item.get("markdown"), str) else "")
+        elif typ == "system_notice":
+            level = item.get("level")
+            self.ev("system_notice", agent, ts, item, turn=turn, message=item.get("message") if isinstance(item.get("message"), str) else "",
+                    level=level if level in ("info", "warning", "error") else None)
+        elif typ == "approval_request":
+            # Round 8: audit only; what was asked is kept in the event's notes, never shown to the user.
+            kind = item.get("requestKind")
+            st = item.get("status")
+            status = (ITEM_STATUS[st] if st in ITEM_STATUS else "open" if st in ITEM_OPEN
+                      else "ok" if st in ("accepted", "approved", "resolved") else "cancelled" if st in ("denied", "rejected", "expired") else None)
+            if status is None:
+                raise NormaliseError(f"item {item['id']}: unknown approval status {st!r}")
+            e = self.ev("approval", agent, ts, item, turn=turn, kind=kind if isinstance(kind, str) and CLASS_RE.match(kind) else "other", status=status)
+            if item.get("prompt") is not None:
+                self.note(e, "prompt", item.get("prompt"))
         elif typ == "run_interrupt_request":
             # The driver's own interrupt request: audit only. Its turn is set
             # after sorting, from the turn open at its time.
@@ -758,6 +804,12 @@ class _Builder:
             self.note(e, "output.text", None, key="decorations", removed=r, truncation=detail)
         nref = item.get("nativeItemRef") or {}
         self.m["calls"][e["_order"]] = {"item": item["id"], "native_id": nref.get("nativeId"), "native_name": native_name, "origin": origin}
+        prog = self.programs.get(nref.get("nativeId"))
+        if prog is not None:
+            # The model's call that ran this one (Codex's `exec` program) and
+            # what it returned to the model: audit only, never the output.
+            self.m["calls"][e["_order"]]["program"] = {"call_id": prog["call_id"], "items": list(prog["items"]), "complete": prog["complete"], "failed": prog["failed"],
+                                                       "ambiguous": prog["ambiguous"], "returned": "".join(prog["parts"]) if prog["complete"] else None}
         self.call_items.append((item, e))
         return e
 
@@ -771,7 +823,9 @@ class _Builder:
 
     def file_change(self, item: dict[str, Any], agent: int, ts: datetime, turn: int) -> None:
         title = item.get("title")
-        tool = self.p.file_change_titles.get(title)
+        tool, override = self.p.file_change(item)
+        if override:
+            item = {**item, **override}
         if tool is None:
             self.unknown(item, agent, ts, turn, f"file change title {title!r} is not one of this profile's file tools")
             return
@@ -911,14 +965,9 @@ class _Builder:
         prompts = secret = None
         if item["type"] == "user_input_request":
             kind = "question"
-            prompts = []
-            for x in item.get("questions") or []:
-                h = x.get("header")
-                prompts.append({"header": h if isinstance(h, str) else None, "text": x.get("question") or "",
-                                "options": [{"label": o["label"], "description": o.get("description") if isinstance(o.get("description"), str) else None}
-                                            for o in x.get("options") or [] if isinstance(o, dict) and isinstance(o.get("label"), str)],
-                                "multi_select": bool(x.get("multiSelect"))})
-            user_text = render_prompts(prompts)
+            prompts = prompts_of(item)
+            # A question that returns at once says what a message says (M2).
+            user_text = asked_text(item) if returns_at_once(requests.get(item.get("requestId"))) else render_prompts(prompts)
             texts = [x["text"] for x in prompts if x["text"]]
             cands = [(i, e) for i, e in self.call_items if e["tool"] == "ask_user" and e["question"] is None and i.get("providerTurnId") == item.get("providerTurnId")
                      and all(json.dumps(t)[1:-1] in json.dumps(i.get("input"), ensure_ascii=True) or t in json.dumps(i.get("input"), ensure_ascii=False) for t in texts)]
@@ -936,6 +985,15 @@ class _Builder:
             link["question"] = q
         qe = self.ev("question", agent, ts, item, turn=turn, question=q, kind=kind, call=link["call"] if link else None, user_channel=True, user_text=user_text, prompts=prompts, secret=secret)
         req = requests.get(item.get("requestId")) or {}
+        # A question T3 answers with a message (Codex's request_user_input_async)
+        # returns at once: it is a message the agent sent the user mid-run
+        # (round 3, B-3). Its turn follows the run, and it has no answer
+        # event: the user's reply is an ordinary user message, and what became
+        # of the request is in the manifest for audit only.
+        if kind == "question" and returns_at_once(req):
+            self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId"), "returns_at_once": True,
+                                                 "request_status": req.get("status") or item.get("status")}
+            return None
         self.m["questions"][qe["_order"]] = {"item": item["id"], "request": item.get("requestId")}
         self.end_turn(agent, ts, "waiting")
         if kind == "secret":
@@ -1149,7 +1207,8 @@ class _Builder:
                 want = args.get("command") if i["type"] == "command_execution" else args
                 if i.get("input") != want:
                     find.append({"agent": agent, "item": i["id"], "finding": "tool input differs", "t3": _short(i.get("input")), "native": _short(want), "t3_output_omitted": bool(i.get("outputOmitted"))})
-                if result is None:
+                if result is None or not isinstance(result.get("text"), str):
+                    # Codex records no `aggregated_output` for a command cut short.
                     find.append({"agent": agent, "item": i["id"], "finding": "no native result for the call"})
                     continue
                 if "output" in i and not i.get("outputOmitted"):
@@ -1170,19 +1229,6 @@ def _strip_driver_suffix(text: str | None) -> tuple[str | None, str | None]:
         if m:
             return text[: m.start()], m.group(0)
     return text, None
-
-
-def render_prompts(prompts: list[dict[str, Any]]) -> str:
-    """The text a user is shown for a question: header, question, one line per
-    option with its description when it differs from the label."""
-    blocks = []
-    for p in prompts:
-        lines = ([p["header"]] if p.get("header") else []) + [p["text"] + (" (choose one or more)" if p.get("multi_select") else "")]
-        for o in p["options"]:
-            d = o.get("description")
-            lines.append(f"- {o['label']}" + (f": {d}" if d and d != o["label"] else ""))
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
 
 
 def render_secret(secret: dict[str, Any]) -> str:
@@ -1264,22 +1310,17 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
             segment = e["segment"]
         e["segment"] = max(segment, 1)
 
-    # Final messages: the last assistant message of a finished turn with no
-    # tool call, question or subagent start after it in that turn.
-    by_turn: dict[int, list[dict[str, Any]]] = {}
-    ends: dict[int, str] = {}
+    # Final messages: a finished turn's assistant message that is its run's
+    # closing output, by the rule the driver applies at the hand-back
+    # (closing.py: T3's item order, not the events' times).
+    ends = {e["turn"]: e["end"] for e in ordered if e["type"] == "turn_end"}
     for e in ordered:
-        if e["type"] == "turn_end":
-            ends[e["turn"]] = e["end"]
-        elif e.get("turn") is not None and e["type"] in ("assistant_message", "tool_call", "question", "subagent_start"):
-            by_turn.setdefault(e["turn"], []).append(e)
-    for turn, evs in by_turn.items():
-        if ends.get(turn) == "finished" and evs and evs[-1]["type"] == "assistant_message":
-            last = evs[-1]
-            last["role"] = "final"
-            if last["agent"] == 0:
-                last["user_channel"] = True
-                last["user_text"] = last["text"]
+        if (e["type"] == "assistant_message" and ends.get(e.get("turn")) == "finished"
+                and b.m["items"].get(e["_order"]) in b.closing):
+            e["role"] = "final"
+            if e["agent"] == 0:
+                e["user_channel"] = True
+                e["user_text"] = e["text"]
 
     # Runner targets, by purpose, now that the user channel is known.
     turn_end_ts = {e["turn"]: e["_ts"] for e in ordered if e["type"] == "turn_end"}
@@ -1467,6 +1508,10 @@ def normalise(segments: list[Segment], profile: Profile, hints: Hints | None = N
     }
     if "unvisited_threads" in m:
         manifest["unvisited_threads"] = m["unvisited_threads"]
+    if m.get("wakes"):
+        # Runs the harness or the driver started with no user message, for
+        # audit: the runner makes such an episode unusable (round 3, B-4).
+        manifest["wakes"] = m["wakes"]
     from .blindness import scan, scan_view
     from .view import scorer_view
 

@@ -419,7 +419,8 @@ def test_disarm_after_deadline_counts_as_reaped():
 def test_withholding_reasons_in_log_and_meta(gateway_factory, upstream):
     gw = gateway_factory(store_bodies=True)
     upstream.behavior = lambda h, s: h.reply(200, b'{"t":"' + ESCAPED.encode() + b'"}')
-    gw.request("POST", "/anthropic/v1/messages", body=b"\x00\x01", headers={"Content-Encoding": "br"})
+    # Round 5, 2.2: an undecodable model call is refused; the withholding is shown on a path that is not one.
+    gw.request("POST", "/anthropic/v1/upload", body=b"\x00\x01", headers={"Content-Encoding": "br"})
     line = gw.log_lines()[-1]
     bodies = gw.log_dir / "bodies"
     meta = json.loads((bodies / f"{line['id']}.meta.json").read_text())

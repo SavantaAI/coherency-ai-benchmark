@@ -78,7 +78,7 @@ def test_uniform_runtime_must_match_release_pin_to_publish_bands(tmp_path, versi
     assert "Release runtime: Python 3.12" in report.render(cli, False)
 
 
-@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "t3_version", "settings"])
+@pytest.mark.parametrize("field", ["model", "harness", "harness_version", "driver_version", "t3_version"])
 def test_required_plan_refuses_incomplete_configuration_by_name(tmp_path, field):
     scores = full_scores()
     c = full_config()
@@ -90,6 +90,16 @@ def test_required_plan_refuses_incomplete_configuration_by_name(tmp_path, field)
     assert field in str(exc.value)
     if field not in ("model", "harness"):
         assert S.calibrated_report(root, plan=plan, resamples=0)["sections"]
+
+
+def test_round5_2_6_a_required_plan_takes_an_absent_settings_as_an_empty_one(tmp_path):
+    """Neon: the identity drops an empty `settings`, so a launcher's marker has none, while a required
+    plan refused an entry without one. Absent and empty are one there too."""
+    scores = full_scores()
+    c = full_config()
+    c.pop("settings")
+    root = S.write(tmp_path / "results", scores, {"a": c})
+    assert S.calibrated_report(root, plan=plan_file(tmp_path, scores), require_plan=True, resamples=0)["sections"]
 
 
 def test_settings_object_is_canonical_and_empty_settings_are_explicit(tmp_path):

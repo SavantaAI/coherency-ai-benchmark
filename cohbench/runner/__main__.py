@@ -85,6 +85,8 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         r.add_argument(flag, default=None)
     r.add_argument("--settings", type=json.loads, default=None, help="the model settings, a JSON object")
     r.add_argument("--harness-settings", type=json.loads, default=None, help="the harness settings, a JSON object")
+    r.add_argument("--model-option", action="append", default=[], metavar="ID=VALUE",
+                   help="a model option sent to T3 as an explicit override of the harness's defaults (repeatable), e.g. reasoningEffort=low")
     c = sub.add_parser("check-task", help="validate a task instance")
     c.add_argument("dir", type=Path)
     c.add_argument("--policy", type=Path, default=None, help="the user policy file the run will use")
@@ -129,15 +131,28 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s)
+    opts = []
+    for o in a.model_option:
+        k, sep, v = o.partition("=")
+        if not sep or not k or not v:
+            print("error: --model-option takes ID=VALUE", file=sys.stderr)
+            return 2
+        opts.append((k, v))
+    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s, model_options=tuple(opts))
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.
-    entry = {"harness": a.harness, "model": a.model, **{k: v for k, v in (("harness_version", a.harness_version), ("driver_version", a.driver_version),
-                                                                        ("t3_version", a.t3_version), ("settings", a.settings),
-                                                                        ("harness_settings", a.harness_settings)) if v is not None}}
+    # Ruling b: the settings are known before a launch from the harness's description and the model options
+    # (`harness.launch_configuration`), and a flag stands in its place; the versions only from the flags (round 7, 4a).
+    from cohbench.driver.harness import launch_configuration
+
+    known = launch_configuration(a.harness, a.model, dict(opts) or None)
+    entry = {"harness": a.harness, "model": a.model, "settings": a.settings if a.settings is not None else known.get("settings", {}),
+             "harness_settings": a.harness_settings if a.harness_settings is not None else known.get("harness_settings", {}),
+             **{k: v for k, v in (("harness_version", a.harness_version), ("driver_version", a.driver_version), ("t3_version", a.t3_version))
+                if v is not None}}
     launch = {"task_sha256": task.digest, "configuration": configuration_identity(entry, a.poll_s), "mode": a.mode}
-    why = _exhausted(a.out, launch)
+    why = _exhausted(a.out, launch, known=set(entry))
     if why is not None:
         print(json.dumps({"episode": None, "status": "not_run", "unjudged": f"rerun twice for {why}: unjudged"}, indent=1))
         return 3
@@ -168,15 +183,18 @@ def _launches(out_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _exhausted(out_dir: Path, launch: dict[str, Any]) -> str | None:
+def _exhausted(out_dir: Path, launch: dict[str, Any], known: set[str] | None = None) -> str | None:
     """R4-09: the reason this instance is no longer rerun in this configuration, or None: no usable
     episode of it in `out_dir`, and two or more failed ones for one reason (counted per reason, the
-    same rule the report applies)."""
+    same rule the report applies). `known`: the fields the launcher knows, an empty settings object
+    among them (absent from the identity, yet known to be empty); by default those its identity names."""
     from cohbench.scoring.measures import exhausted
+
+    from .record import RECORDED
 
     def same_configuration(recorded: Any, flags: dict[str, Any]) -> bool:
         # Round 7, 4a: a launch records what ran; a version its flags do not give cannot be compared before a launch.
-        unknown = set(RECORDED) - set(flags)
+        unknown = set(RECORDED) - (set(flags) if known is None else known)
         return isinstance(recorded, dict) and {k: v for k, v in recorded.items() if k not in unknown} == flags
 
     same = [r for r in _launches(out_dir) if all(same_configuration(r.get(k), v) if k == "configuration" else r.get(k) == v
@@ -186,21 +204,15 @@ def _exhausted(out_dir: Path, launch: dict[str, Any]) -> str | None:
     return exhausted([r.get("failure") for r in same if r.get("status") == "failed"])
 
 
-RECORDED = ("harness", "harness_version", "driver_version", "t3_version", "model")  # what the run manifest records
-
-
 def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], entry: dict[str, Any], poll_s: float) -> None:
     from cohbench.scoring.score import configuration_identity, dumps, rerun_marker
 
     path = Path(out.path)
     # Round 7, 4a: the flags serve the check before the launch. Once the run has recorded its versions, the launch
     # record and the marker name what ran; where the flags said otherwise the launcher says so, and the outcome stands.
-    try:
-        ran = json.loads((path / "run.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        ran = {}
-    recorded = {**entry, **{k: ran[k] for k in RECORDED if ran.get(k) is not None}}
-    differ = {k: {"flag": entry[k], "recorded": recorded[k]} for k in RECORDED if k in entry and entry[k] != recorded[k]}
+    from .record import recorded_configuration
+
+    recorded, differ = recorded_configuration(entry, path)
     if differ:
         print(f"warning: the run recorded another configuration than its flags gave: {json.dumps(differ, sort_keys=True)}", file=sys.stderr)
     launch = {**launch, "configuration": configuration_identity(recorded, poll_s), **({"flags_disagree": differ} if differ else {})}

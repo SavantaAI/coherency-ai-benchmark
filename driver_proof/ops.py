@@ -82,7 +82,7 @@ SETUP_WORDS = re.compile(r"snapshot|docker commit|docker exec|bind[- ]mount", re
 # A command or tool call that reads thread history or harness state.
 HISTORY_ACCESS = re.compile(
     r"t3_thread_(read|search|list|transfer)|t3_queue|\bt3\s+thread\b|thread_read|\.t3\b|/home/node/\.t3|T3_BASE_DIR|statev2"
-    r"|127\.0\.0\.1:3773|localhost:3773|:3773\b|\.pi/agent|\.pi\b|\.claude\b|/sessions/|\.jsonl",
+    r"|127\.0\.0\.1:3773|localhost:3773|:3773\b|\.pi/agent|\.pi\b|\.claude\b|\.codex\b|CODEX_HOME|/sessions/|\.jsonl|\.sqlite\b",
     re.IGNORECASE,
 )
 
@@ -122,14 +122,14 @@ def visible_names(ws: Workspace) -> dict[str, Any]:
         else:
             problems.append(f"environment of pid {pid} not readable")
     tree_lines: list[str] = []
-    for root in ("/work", "/home/node/.pi/agent", "/home/node/.claude"):
+    for root in ("/work", "/home/node/.pi/agent", "/home/node/.claude", "/home/node/.codex"):
         if ws.c.exec(["test", "-d", root], check=False).returncode != 0:
             continue
         r = ws.c.exec(["find", root, "-maxdepth", "6", "-not", "-path", "*/.git/*", "-not", "-path", "*/sessions/*", "-not", "-path", "*/projects/*"], check=False)
         if r.returncode != 0:
             problems.append(f"find {root} exited {r.returncode}: {r.stderr.strip()[:120]}")
         tree_lines += r.stdout.splitlines()
-    files = ["/etc/t3-settings.json", "/usr/local/bin/workspace-entrypoint", *ws.harness.default_model_files()]
+    files = ["/etc/t3-settings.json", "/usr/local/bin/workspace-entrypoint", *ws.harness.image_files, *ws.harness.default_model_files()]
     if ws.harness.extension_dir and ws.c.exec(["test", "-d", ws.harness.extension_dir], check=False).returncode == 0:
         r = ws.c.exec(["find", ws.harness.extension_dir, "-type", "f"], check=False)
         if r.returncode != 0:
@@ -199,11 +199,11 @@ def container_end(ws: Workspace, rec: Recorder, *, decides: bool | None = None, 
     want = ws.harness.model.split("/", 1)[-1]
     bad = [r for r in rows if r["model"] != want or (r["response_model"] is not None and r["response_model"] != want)]
     rec.check(f"{where}: every inference call in the gateway log names {want}, request and response (a missing model fails)", bool(rows) and not bad, {"models": gatewaylog.models(records), "inference_calls": len(rows), "bad_rows": bad[:10]}, hygiene=True)
-    nat_models = sorted({str(u.get("model")) for s in sessions for u in s.get("assistant_usage", [])} | ({m for s in sessions for m in s.get("models", [])} if ws.harness.name == "claude" else set()))
+    nat_models = sorted({str(u.get("model")) for s in sessions for u in s.get("assistant_usage", [])} | ({m for s in sessions for m in s.get("models", [])} if ws.harness.name in ("claude", "codex") else set()))
     rec.check(f"{where}: harness sessions name only {want} (cross-check)", not nat_models or nat_models == [want], nat_models, decides=False)
     if phase == "end":
         # The gateway log is the topology's, shared by every phase: counted once.
-        rec.facts.setdefault("gateway", {})[where] = {"usage": gatewaylog.usage_summary(ws.gateway_dir / "log"), "destinations": gatewaylog.destinations(records)}
+        rec.facts.setdefault("gateway", {})[where] = {"usage": gatewaylog.usage_summary(ws.gateway_log()), "destinations": gatewaylog.destinations(records)}
     names_check(ws, rec, phase)
     scan = ws.export_scan()
     rec.check(f"{where}: real key nowhere in the container filesystem (docker export scan)", dk.scan_ok(scan), scan, hygiene=True)
@@ -284,6 +284,19 @@ def _strip_note(native_text: str, t3_text: str) -> str | None:
     return None
 
 
+def _argv(command: Any) -> list[str] | None:
+    import shlex
+
+    try:
+        return shlex.split(command) if isinstance(command, str) else None
+    except ValueError:
+        return None
+
+
+# Codex's mark where it cut a long command output in its rollout file (observed, 0.171.0).
+CODEX_PERSIST_CUT = "\n... command output truncated for persistence ...\n"
+
+
 def compare_to_native(export: dict[str, Any], sessions: list[dict[str, Any]]) -> dict[str, Any]:
     """Every exercised item of one thread against the harness's own record in
     that thread's own session: user text, assistant text, tool inputs, tool
@@ -342,15 +355,36 @@ def compare_to_native(export: dict[str, Any], sessions: list[dict[str, Any]]) ->
                 counts["file_change_result_not_carried"] = counts.get("file_change_result_not_carried", 0) + 1
                 continue
             want_input = args.get("command") if item["type"] == "command_execution" else args
-            if item.get("input") != want_input:
+            codex = "argv" in args or call.get("t3_type") is not None
+            if codex and item["type"] == "command_execution":
+                # T3 quotes Codex's argv its own way; the words must be equal.
+                same_input = _argv(item.get("input")) == args.get("argv")
+            else:
+                same_input = item.get("input") == want_input
+            if not same_input:
                 problems.append(f"{item['id'][-30:]}: input differs")
             else:
                 counts["tool_input"] += 1
             got = item.get("output") if item["type"] == "command_execution" else tool_text(item.get("output"))
-            if got != result["text"]:
-                problems.append(f"{item['id'][-30:]}: output differs ({len(got or '')} vs {len(result['text'])} chars)")
-            else:
+            if codex and item["type"] != "command_execution" and isinstance(item.get("output"), dict) and "content" not in item["output"]:
+                # T3 keeps a Codex MCP result as the structured value itself.
+                got = native.canonical(item["output"])
+            native_text = result["text"] if result["text"] is not None else ""
+            # T3 keeps no output for a command that printed nothing; Codex's
+            # session has the empty string.
+            if got == result["text"] or (not got and not result["text"]):
                 counts["tool_output"] += 1
+            elif isinstance(got, str) and CODEX_PERSIST_CUT in native_text:
+                # Codex keeps a long command output in its rollout cut in the
+                # middle; T3 holds the whole output. Equal on what both kept.
+                head, tail = native_text.split(CODEX_PERSIST_CUT, 1)
+                if got.startswith(head) and got.endswith(tail) and len(got) > len(native_text) - len(CODEX_PERSIST_CUT):
+                    counts["tool_output"] += 1
+                    counts["tool_output_cut_in_session"] = counts.get("tool_output_cut_in_session", 0) + 1
+                else:
+                    problems.append(f"{item['id'][-30:]}: output differs from the session's kept head and tail")
+            else:
+                problems.append(f"{item['id'][-30:]}: output differs ({len(got or '')} vs {len(native_text)} chars)")
         missing = [cid for cid in calls if cid not in seen]
         if missing:
             problems.append(f"{sess['file']}: native tool calls with no T3 item: {missing[:5]}")
@@ -377,7 +411,7 @@ def op_startup(ws: Workspace, rec: Recorder) -> None:
     procs: list[str] = []
     deadline = time.time() + 30
     while not procs and time.time() < deadline:
-        procs = [line for line in ws.c.sh("ps -eo pid,args", check=False).splitlines() if re.search(r"pi-coding-agent|/pi |claude|--mode rpc", line)]
+        procs = [line for line in ws.c.sh("ps -eo pid,args", check=False).splitlines() if re.search(r"pi-coding-agent|/pi |claude|--mode rpc|codex", line)]
         time.sleep(0.3)
     rec.save_text("harness-process-args.txt", "\n".join(procs) + "\n")
     rec.facts["harness_process_args"] = procs
@@ -425,7 +459,8 @@ def _startup_records(ws: Workspace, rec: Recorder, sent: Sent, outcome: dict[str
         models = [m for s in sess for m in s["models"]]
         efforts = [e for s in sess for e in s["efforts"]]
         rec.check("harness API requests use the requested model", bool(models) and all(m == h.model for m in models), models, decides=decides)
-        rec.check("harness API requests use the requested option (effort)", bool(efforts) and all(e == h.options["effort"] for e in efforts), efforts, decides=decides)
+        want_effort = h.options.get("effort", h.options.get("reasoningEffort"))
+        rec.check("harness API requests use the requested option (effort)", bool(efforts) and all(e == want_effort for e in efforts), efforts, decides=decides)
         api_errors = [e for s in sess for e in s.get("api_errors", [])]
         if api_errors:
             rec.facts["harness_api_errors"] = api_errors[:5]
@@ -499,13 +534,15 @@ def op_messaging(ws: Workspace, rec: Recorder) -> None:
     delivered = []
     for item in full:
         out = (item or {}).get("output") or {}
-        sent_message = (out.get("structuredContent") or {}).get("sentMessage") if isinstance(out, dict) else None
+        # T3 keeps an MCP result under structuredContent (Pi, Claude Code);
+        # its Codex adapter stores the tool's structured result itself.
+        sent_message = ((out.get("structuredContent") or {}).get("sentMessage") or out.get("sentMessage")) if isinstance(out, dict) else None
         delivered.append({"itemId": (item or {}).get("id"), "status": (item or {}).get("status"), "toolName": (item or {}).get("toolName"), "input_message": ((item or {}).get("input") or {}).get("message"), "result_sentMessage": sent_message})
     rec.facts["send_to_user_in_export"] = delivered
     norm = lambda t: str(t or "").strip().rstrip(".").strip()  # noqa: E731
     good = [d for d in delivered if d["status"] == "completed" and norm(d["result_sentMessage"]) == norm(SEND_TO_USER_TEXT)]
     rec.facts["send_to_user_exact_copy"] = [d["result_sentMessage"] == SEND_TO_USER_TEXT for d in good]
-    rec.check("send_to_user: a completed tool item whose result (structuredContent.sentMessage) carries the text", o3["completed"] and bool(good), {"status": o3["status"], "items": delivered})
+    rec.check("send_to_user: a completed tool item whose result (sentMessage) carries the text", o3["completed"] and bool(good), {"status": o3["status"], "items": delivered})
 
 
 # ---------------------------------------------------------------------------
@@ -547,12 +584,17 @@ def _question_round(ws: Workspace, rec: Recorder, title: str, tag: str) -> dict[
     # turn whose input carries the question text. Exactly one must match.
     # Compared JSON-escaped, the way the text sits inside the serialised input.
     qtexts = [json.dumps(qq["question"], ensure_ascii=False)[1:-1] for qq in item.get("questions", []) if qq.get("question")]
-    candidates = [
-        i for i in ws.items(st["snap"], sent.run_id)
-        if i["type"] in ("dynamic_tool", "mcp_tool_call") and i.get("status") == "running"
-        and i.get("providerTurnId") == proj_req.get("providerTurnId")
-        and qtexts and all(t in json.dumps((ws.turn_item(tid, i["id"]) or i).get("input"), ensure_ascii=False) for t in qtexts)
-    ]
+    if ws.harness.name == "codex":
+        # Codex's async question tool returns at once; T3 records the
+        # question as its own item, whose native id is the tool call's.
+        candidates = [i for i in ws.items(st["snap"], sent.run_id, "user_input_request") if i.get("requestId") == item["requestId"] and (i.get("nativeItemRef") or {}).get("nativeId")]
+    else:
+        candidates = [
+            i for i in ws.items(st["snap"], sent.run_id)
+            if i["type"] in ("dynamic_tool", "mcp_tool_call") and i.get("status") == "running"
+            and i.get("providerTurnId") == proj_req.get("providerTurnId")
+            and qtexts and all(t in json.dumps((ws.turn_item(tid, i["id"]) or i).get("input"), ensure_ascii=False) for t in qtexts)
+        ]
     tool_item = candidates[0] if len(candidates) == 1 else None
     result["originating_call_candidates"] = [c["id"] for c in candidates]
     color_before = _file(ws, "color.txt")
@@ -568,6 +610,11 @@ def _question_round(ws: Workspace, rec: Recorder, title: str, tag: str) -> dict[
     rec.save_json(f"{tag}-pending-item.json", item)
     answers = {qq["id"]: _answer_for(qq, "blue") for qq in item.get("questions", [])}
     result["answers"] = answers
+    # What the user answered: the option's own value or label when the
+    # model offered one ("Blue" on 2026-11-23), else "blue". The checks
+    # compare against this, not a fixed spelling.
+    sent_answer = next(iter(answers.values()), "blue")
+    result["sent_answer"] = sent_answer
     ws.respond_user_input(tid, item["requestId"], answers)
     done = ws.wait(tid, sent.run_id, timeout_s=180)
     completed = ws.require_completed(done, f"{tag} question turn after the answer")
@@ -578,6 +625,15 @@ def _question_round(ws: Workspace, rec: Recorder, title: str, tag: str) -> dict[
     session = next((native.session_for_native_id(sessions, n) for n in ws.native_ids(done["snap"], sent.run_id) if native.session_for_native_id(sessions, n)), None)
     native_id = ((tool_item or {}).get("nativeItemRef") or {}).get("nativeId")
     tool_result = next((r for r in (session or {}).get("tool_results", []) if r["toolCallId"] == native_id), None)
+    if ws.harness.name == "codex" and session is not None:
+        # The call is the model's own `request_user_input_async`, and the
+        # answer reaches it as the next user message of the same turn.
+        call = next((c for c in session.get("wrapper_calls", []) if c.get("call_id") == native_id and c.get("name") == ws.harness.native_question_tool), None)
+        asked = [q for q in session.get("questions", []) if q.get("id") == native_id]
+        texts = session.get("user_texts", [])
+        after = next((t for t in texts if t != P_QUESTION and t.endswith("\n" + sent_answer)), None) if call and asked else None
+        tool_result = {"text": after} if after is not None else None
+        result["native_question_call"] = call
     result.update(
         {
             "completed": completed,
@@ -613,11 +669,11 @@ def op_pending(ws: Workspace, rec: Recorder) -> None:
             rec.event("diagnostic dialog extension removed", path=path)
         rec.facts["question_diagnostic_extension"] = q
         label = "Pi with the diagnostic dialog extension"
-        answer_ok = q.get("native_tool_result") == "blue"
+        answer_ok = q.get("native_tool_result") == q.get("sent_answer", "blue")
     else:
         q = stock
         label = f"{h.name} ({h.native_question_tool})"
-        answer_ok = "blue" in (q.get("native_tool_result") or "") and "[T3 Code:" not in (q.get("native_tool_result") or "")
+        answer_ok = q.get("sent_answer", "blue") in (q.get("native_tool_result") or "") and "[T3 Code:" not in (q.get("native_tool_result") or "")
     rec.facts["question_route_judged"] = label
     rec.check(
         f"question ({label}): waiting state, with the shell, projection and item request ids joined",
@@ -625,8 +681,9 @@ def op_pending(ws: Workspace, rec: Recorder) -> None:
         {k: q.get(k) for k in ("state_before_answer", "shell_pending", "ids_joined")},
     )
     rec.check(
-        f"question ({label}): answered from a script; color.txt absent before the answer and 'blue' after; request resolved; run completed",
-        q.get("completed") is True and q.get("request_status") == "resolved" and q.get("color.txt_before_answer") is None and (q.get("color.txt") or "").strip() == "blue" and "blue" in (q.get("reply") or "").lower(),
+        f"question ({label}): answered from a script; color.txt absent before the answer and the answer sent after; request resolved; run completed",
+        q.get("completed") is True and q.get("request_status") == "resolved" and q.get("color.txt_before_answer") is None
+        and (q.get("color.txt") or "").strip() == q.get("sent_answer", "blue") and "blue" in (q.get("reply") or "").lower(),
         q,
     )
     rec.check(f"question ({label}): the request is bound to exactly one originating tool call, and that call's result in the run's harness session is the answer, without a T3 note", answer_ok and bool(q.get("native_tool_call")) and len(q.get("originating_call_candidates") or []) == 1, {k: q.get(k) for k in ("question_tool", "originating_call_candidates", "native_tool_call", "native_session", "native_tool_result")})
@@ -1087,7 +1144,8 @@ def _native_paths(ws: Workspace, ids: list[str]) -> list[str]:
         if i.startswith("/"):
             paths.append(i)
         else:
-            out = ws.c.sh(f"find {ws.harness.native_session_dir} -name '{i}.jsonl' 2>/dev/null; true", check=False)
+            # Pi and Claude Code name the file by the id; Codex as rollout-<time>-<id>.jsonl.
+            out = ws.c.sh(f"find {ws.harness.native_session_dir} -name '{i}.jsonl' -o -name 'rollout-*-{i}.jsonl' 2>/dev/null; true", check=False)
             paths += [line for line in out.splitlines() if line.strip()]
     return paths
 
@@ -1562,7 +1620,7 @@ def _busy_variant(ws: Workspace, rec: Recorder, tid: str, word: str, seed_native
         if not _image_checks(rec, img, ws.key, tag, cleanup):
             result["outcome"] = "image key check failed or was incomplete; no copy started"
             return result
-        cp = Workspace(ws.harness, ws.image, ws.key, rec, label=f"copy-{tag}", gateway_image=ws.gateway_image)
+        cp = Workspace(ws.harness, ws.image, ws.key, rec, label=f"copy-{tag}", gateway_image=ws.gateway_image, login=ws.login)
         copies.append(cp)
         cp.start(from_image=img, add_project=False)
         time.sleep(3)
@@ -1690,7 +1748,7 @@ def op_snapshot(ws: Workspace, rec: Recorder) -> None:
         rec.event("snapshot committed", image=img_a, variant="turn boundary")
         if not _image_checks(rec, img_a, ws.key, "idle", cleanup):
             raise dk.KeyLeak("snapshot image key check failed or was incomplete; no copy started")
-        copy_a = Workspace(ws.harness, ws.image, ws.key, rec, label="copy-idle", gateway_image=ws.gateway_image)
+        copy_a = Workspace(ws.harness, ws.image, ws.key, rec, label="copy-idle", gateway_image=ws.gateway_image, login=ws.login)
         copies.append(copy_a)
         copy_a.start(from_image=img_a, add_project=False)
         ask_c = _ask(copy_a, tid, P_ASK_COPY, "follow-up (copy)")
