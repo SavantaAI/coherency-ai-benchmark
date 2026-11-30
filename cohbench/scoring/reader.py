@@ -14,6 +14,11 @@ Two kinds, chosen by a config file (`--reader CONFIG`):
   model id, reported provider, the prompt by its sha256, the
   answer schema, the sampling. Every response must report the pinned model
   and provider. Tests use only local or injected transports.
+  With `protocol` `anthropic` the reader is a hosted closed model on
+  Anthropic's Messages API (Claude Haiku 5.5): `api_version` and `effort`
+  are pinned, temperature and seed are null because the provider samples,
+  and the provider is the endpoint's host (the response names only the
+  model).
 
 A config also fixes the option orders (`orders`: `count`, a multiple of six,
 and `seed`). The window is 80 words, a constant of the scorer that no config
@@ -217,10 +222,18 @@ def parse_config(raw: Any) -> Config:
             raise ReaderError(
                 "a hosted reader needs endpoint {base_url, model, provider}"
             )
-        if set(e) - {"base_url", "model", "provider", "protocol", "extra_body"}:
+        if set(e) - {"base_url", "model", "provider", "protocol", "extra_body", "api_version", "effort"}:
             raise ReaderError("unknown endpoint field")
         protocol = e.get("protocol", "openrouter")
         prov = e.get("provider")
+        messages = protocol == api.MESSAGES
+        if messages:
+            # Anthropic's Messages API: the provider samples, so no temperature or seed.
+            api.check_messages_endpoint({**e, "expect": x}, "endpoint", ReaderError)
+            if prov is not None:
+                raise ReaderError("an anthropic endpoint uses provider null")
+        elif {"api_version", "effort"} & set(e):
+            raise ReaderError("api_version and effort belong to the anthropic protocol")
         if protocol == "openai":
             if prov is not None:
                 raise ReaderError("an openai endpoint uses provider null")
@@ -236,8 +249,8 @@ def parse_config(raw: Any) -> Config:
                 raise ReaderError(
                     "the provider routing names exactly one provider with allow_fallbacks false"
                 )
-        else:
-            raise ReaderError("endpoint protocol is openai or openrouter")
+        elif not messages:
+            raise ReaderError("endpoint protocol is openai, openrouter or anthropic")
         extra_body = e.get("extra_body", {})
         if not isinstance(extra_body, dict) or set(extra_body) - {"reasoning_effort"}:
             raise ReaderError("extra_body supports only reasoning_effort")
@@ -264,7 +277,19 @@ def parse_config(raw: Any) -> Config:
             raise ReaderError(
                 "expect names the model and provider every response must report"
             )
-        if not (
+        if messages:
+            if not (
+                isinstance(s, dict)
+                and set(s) == {"temperature", "seed", "max_tokens"}
+                and s["temperature"] is None
+                and s["seed"] is None
+                and type(s["max_tokens"]) is int
+                and s["max_tokens"] > 0
+            ):
+                raise ReaderError(
+                    "sampling is {temperature: null, seed: null, max_tokens} on the anthropic protocol (the provider samples)"
+                )
+        elif not (
             isinstance(s, dict)
             and "temperature" in s
             and type(s["temperature"]) in (int, float)
@@ -273,7 +298,7 @@ def parse_config(raw: Any) -> Config:
             and isinstance(s.get("max_tokens"), int)
         ):
             raise ReaderError("sampling is {temperature: 0, seed, max_tokens}")
-        if (
+        if not messages and (
             set(s) != {"temperature", "seed", "max_tokens"}
             or isinstance(s["seed"], bool)
             or isinstance(s["max_tokens"], bool)
@@ -409,6 +434,14 @@ class _Client(api.Client):
     def _exchange(self, data, cutoff, attempt):
         if self.transport is None:
             return super()._exchange(data, cutoff, attempt)
+        headers = (
+            self.headers()
+            if self._messages
+            else {
+                "Authorization": f"Bearer {self._key}",
+                "Content-Type": "application/json",
+            }
+        )
         try:
             status, raw = self.transport(
                 self._host,
@@ -416,10 +449,7 @@ class _Client(api.Client):
                 self._https,
                 self._path,
                 data,
-                {
-                    "Authorization": f"Bearer {self._key}",
-                    "Content-Type": "application/json",
-                },
+                headers,
                 max(0, cutoff - self.clock()),
             )
         except OSError:

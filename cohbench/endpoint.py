@@ -1,10 +1,25 @@
-"""The HTTP client for an OpenAI-compatible `/chat/completions` endpoint.
+"""The HTTP client for a closed-choice question, on one of two protocols.
 
 `Client(cfg, key).choose(messages, keys, deadline)` sends one closed
-question: the conversation so far, a strict JSON schema whose one field
-`choice` must be one of `keys`, temperature 0, the pinned seed and a small
-`max_tokens`. It checks the answer itself and checks that the response says
-it was served by the pinned model and provider.
+question: the conversation so far and a strict JSON schema whose one field
+`choice` must be one of `keys`. It checks the answer itself and checks that
+the response says it was served by the pinned model.
+
+- `openai` and `openrouter`: an OpenAI-compatible `/chat/completions`
+  endpoint, with temperature 0, the pinned seed and a small `max_tokens`;
+  the response must also name the pinned provider.
+- `anthropic`: Anthropic's Messages API (`/messages`), with the key in
+  `x-api-key` and the pinned `anthropic-version`. The leading system message
+  becomes `system`; the model thinks adaptively at the pinned
+  `output_config.effort` and the answer is held to the schema by
+  `output_config.format`. No temperature or seed is sent: the API refuses
+  them for the pinned model, so sampling is the provider's. The answer is
+  the one `text` block, read past any thinking blocks, and only when
+  `stop_reason` is `end_turn`; a refusal or `max_tokens` is an unusable
+  answer. The response names no provider: the provider is the endpoint's
+  host. Usage counts thinking (`thinking_tokens`) inside `output_tokens`.
+  A 429 or 529 waits for a whole-second `retry-after` when the deadline
+  allows it, and `x-should-retry: false` makes any status final.
 
 Failures raise `EndpointError`, a `PolicyError`, for a refused connection,
 a timeout, an HTTP error, a
@@ -63,7 +78,29 @@ KEY_MARK = "[key]"
 WITHHELD = "[withheld]"
 SAFE_META = re.compile(r"[A-Za-z0-9_.\-]{1,64}")  # used with fullmatch
 FINISHED = "stop"
+MESSAGES = "anthropic"  # the protocol name of Anthropic's Messages API
+MESSAGES_FINISHED = "end_turn"
+THINKING = ("thinking", "redacted_thinking")
 CHUNK = 1 << 16
+
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+API_VERSIONS = ("2023-06-01",)
+MESSAGES_PROVIDER = "anthropic"
+
+
+def check_messages_endpoint(e: Mapping[str, Any], where: str, error: type[Exception]) -> None:
+    """An endpoint on Anthropic's Messages protocol: the API version and effort
+    it sends, no extra body, and the provider name it is recorded under."""
+    if e.get("api_version") not in API_VERSIONS:
+        raise error(f"{where}.api_version: one of {list(API_VERSIONS)}")
+    if e.get("effort") not in EFFORTS:
+        raise error(f"{where}.effort: one of {list(EFFORTS)}")
+    if "extra_body" in e:
+        raise error(f"{where}.extra_body: not sent on the anthropic protocol")
+    x = e.get("expect")
+    if isinstance(x, Mapping) and x.get("provider") != MESSAGES_PROVIDER:
+        raise error(f"{where}.expect.provider: {MESSAGES_PROVIDER!r}, the endpoint's host (the response names no provider)")
 
 
 class ServedMismatch(EndpointError):
@@ -109,11 +146,13 @@ def status_category(code: int) -> str:
 
 
 class _Transient(Exception):
-    """A failure worth one retry: its category, fit to show."""
+    """A failure worth one retry: its category, fit to show, and on the
+    Messages protocol the wait the provider asked for (`retry-after`)."""
 
-    def __init__(self, category: str):
+    def __init__(self, category: str, retry_after: float | None = None):
         super().__init__(category)
         self.category = category
+        self.retry_after = retry_after
 
 
 class _Final(Exception):
@@ -177,8 +216,10 @@ class Client:
         self.ledger = ledger
         self.cfg = cfg
         self._key = key
+        self._messages = cfg.endpoint.get("protocol") == MESSAGES
         u = urllib.parse.urlsplit(
-            cfg.endpoint["base_url"].rstrip("/") + "/chat/completions"
+            cfg.endpoint["base_url"].rstrip("/")
+            + ("/messages" if self._messages else "/chat/completions")
         )
         self._https = u.scheme == "https"
         self._host = u.hostname or ""
@@ -211,6 +252,8 @@ class Client:
     def body(
         self, messages: Sequence[Mapping[str, str]], keys: Sequence[str]
     ) -> dict[str, Any]:
+        if self._messages:
+            return self._messages_body(messages, keys)
         e, s = self.cfg.endpoint, self.cfg.sampling
         b: dict[str, Any] = thaw(e.get("extra_body", {}))
         b.update(
@@ -233,6 +276,70 @@ class Client:
         if e.get("protocol", "openrouter") == "openai":
             b.pop("provider")
         return b
+
+    def _messages_body(
+        self, messages: Sequence[Mapping[str, str]], keys: Sequence[str]
+    ) -> dict[str, Any]:
+        """Anthropic's Messages request: the leading system message becomes
+        `system`; adaptive thinking at the configured effort; the answer held
+        to the schema by `output_config.format`. No temperature, seed or
+        other sampling field: the provider samples (it refuses them)."""
+        e = self.cfg.endpoint
+        rest = [dict(m) for m in messages]
+        system = rest.pop(0)["content"] if rest and rest[0].get("role") == "system" else None
+        if any(m.get("role") not in ("user", "assistant") for m in rest):
+            raise EndpointError(
+                "only the first message may be a system message on the Messages protocol"
+            )
+        b: dict[str, Any] = {"model": e["model"], "max_tokens": self.cfg.sampling["max_tokens"]}
+        if system is not None:
+            b["system"] = system
+        b.update(
+            messages=rest,
+            thinking={"type": "adaptive"},
+            output_config={
+                "effort": e["effort"],
+                "format": {"type": "json_schema", "schema": schema(keys)},
+            },
+            stream=False,
+        )
+        return b
+
+    def headers(self) -> dict[str, str]:
+        """The request's headers. The key goes only here."""
+        if self._messages:
+            return {
+                "Content-Type": "application/json",
+                "x-api-key": self._key,
+                "anthropic-version": self.cfg.endpoint["api_version"],
+            }
+        return {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._key}",
+        }
+
+    def _failed(self, status: int, header: Callable[[str], str | None]) -> Exception:
+        """The error for a non-200 status: retried (429, 5xx) or final."""
+        if 300 <= status <= 399:
+            return _Final(
+                f"HTTP {status} (redirect refused: an authenticated request is never followed)"
+            )
+        if not self._messages:
+            category = f"HTTP {status} ({status_category(status)})"
+            return (
+                _Transient(category) if retryable_status(status) else _Final(category)
+            )
+        # Messages protocol: 529 is the provider's overload; `x-should-retry`
+        # and `retry-after` are the provider's advice, read only as plain values.
+        what = "overloaded" if status == 529 else status_category(status)
+        wait = _retry_after(header("retry-after")) if status in (429, 529) else None
+        category = f"HTTP {status} ({what}" + (
+            f", retry-after {wait:g} s)" if wait is not None else ")"
+        )
+        final = (header("x-should-retry") or "").strip().lower() == "false"
+        if retryable_status(status) and not final:
+            return _Transient(category, wait)
+        return _Final(category)
 
     def flush(self, timeout_s=0.25, *, require_accounting=True):
         """Bounded end-of-episode cleanup; blocked platform calls remain isolated."""
@@ -401,30 +508,13 @@ class Client:
                         )
                     attempt.submitting = True
                 try:
-                    conn.request(
-                        "POST",
-                        self._path,
-                        body=data,
-                        headers={
-                            "Content-Type": "application/json",
-                            "Authorization": f"Bearer {self._key}",
-                        },
-                    )
+                    conn.request("POST", self._path, body=data, headers=self.headers())
                 finally:
                     attempt.submission_done.set()
                 resp = conn.getresponse()
                 status = resp.status
                 if status != 200:
-                    if 300 <= status <= 399:
-                        raise _Final(
-                            f"HTTP {status} (redirect refused: an authenticated request is never followed)"
-                        )
-                    category = f"HTTP {status} ({status_category(status)})"
-                    raise (
-                        _Transient(category)
-                        if retryable_status(status)
-                        else _Final(category)
-                    )
+                    raise self._failed(status, resp.getheader)
                 declared = resp.getheader("Content-Length")
                 parts: list[bytes] = []
                 while True:
@@ -507,7 +597,7 @@ class Client:
                 raw = self._post(data, cutoff, attempt)
                 outcome = "invalid_response"
                 doc = self._parse(raw)
-                usage = _usage(doc)
+                usage = _messages_usage(doc) if self._messages else _usage(doc)
                 choice = self._check(doc, keys)
                 served = self._served(doc)
                 if self.clock() > deadline:
@@ -542,18 +632,22 @@ class Client:
                 if self.clock() >= deadline:
                     outcome = "deadline_exceeded"
                 failure = exc.category
+                # Only the Messages protocol reads retry-after; elsewhere it is None.
+                wait = max(lim["backoff_s"], exc.retry_after or 0)
             finally:
                 self._record_attempt(
                     attempt, usage, outcome, round((self.clock() - started) * 1000)
                 )
-            if attempts > lim["retries"] or deadline - self.clock() <= lim["backoff_s"]:
+            if attempts > lim["retries"] or deadline - self.clock() <= wait:
                 error = DeadlineExceeded if self.clock() >= deadline else EndpointError
                 raise error(
                     f"{failure} after {attempts} attempt{'s' if attempts > 1 else ''}"
                 )
-            self.sleep(lim["backoff_s"])
+            self.sleep(wait)
 
     def _check(self, doc: Mapping[str, Any], keys: Sequence[str]) -> str:
+        if self._messages:
+            return self._answer(self._messages_text(doc), keys)
         if "error" in doc:
             raise EndpointError(
                 "the endpoint reported an error in a successful response"
@@ -574,6 +668,38 @@ class Client:
         content = msg.get("content")
         if not isinstance(content, str):
             raise Unjudgeable("the response holds no answer text")
+        return self._answer(content, keys)
+
+    def _messages_text(self, doc: Mapping[str, Any]) -> str:
+        """The answer text of a Messages response: its one text block, read
+        past any thinking blocks, once the stop reason says the turn ended."""
+        if doc.get("type") != "message" or doc.get("role") != "assistant":
+            raise EndpointError("the response is not one message")
+        stop = doc.get("stop_reason")
+        if stop == "refusal":
+            details = doc.get("stop_details")
+            category = details.get("category") if isinstance(details, Mapping) else None
+            raise Unjudgeable(
+                f"the model refused to answer (category {self.meta(category)})"
+            )
+        if stop != MESSAGES_FINISHED:
+            raise Unjudgeable(
+                f"the answer did not finish normally (stop_reason {self.meta(stop)})"
+            )
+        blocks = doc.get("content")
+        if not isinstance(blocks, list) or not all(
+            isinstance(b, Mapping) for b in blocks
+        ):
+            raise EndpointError("the response content is not a list of blocks")
+        texts = [b for b in blocks if b.get("type") == "text"]
+        other = [b for b in blocks if b.get("type") not in ("text", *THINKING)]
+        if not texts or other:
+            raise Unjudgeable("the response holds no answer text")
+        if len(texts) != 1 or not isinstance(texts[0].get("text"), str):
+            raise Unjudgeable("the response does not hold exactly one text block")
+        return texts[0]["text"]
+
+    def _answer(self, content: str, keys: Sequence[str]) -> str:
         try:
             ans = json.loads(
                 content, object_pairs_hook=_no_duplicates, parse_constant=_no_constant
@@ -601,6 +727,15 @@ class Client:
             raise ServedMismatch(
                 f"served by model {self.meta(model)!r}, the config pins {want['model']!r}"
             )
+        if self._messages:
+            # The response names no provider: the provider is the endpoint's
+            # host, which the config pins. Plain service metadata is kept.
+            got = {"model": model, "provider": want["provider"]}
+            u = doc.get("usage")
+            for field in ("service_tier", "inference_geo"):
+                if isinstance(u, Mapping) and u.get(field) is not None:
+                    got[field] = self.meta(u[field])
+            return got
         if provider != want["provider"]:
             raise ServedMismatch(
                 f"served by provider {self.meta(provider)!r}, the config pins {want['provider']!r}"
@@ -637,6 +772,31 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     if len(keys) != len(set(keys)):
         raise _Duplicate()
     return dict(pairs)
+
+
+def _retry_after(value: str | None) -> float | None:
+    """`retry-after` in whole seconds, or None for anything else (a date, text)."""
+    if value is None or not re.fullmatch(r"\s*[0-9]{1,5}\s*", value):
+        return None
+    return float(int(value))
+
+
+def _messages_usage(doc: Mapping[str, Any]) -> dict[str, int]:
+    """Token counts of a Messages response. `output_tokens` is the billed
+    output and includes thinking; `thinking_tokens` is its thinking part."""
+    u = doc.get("usage")
+    if not isinstance(u, Mapping):
+        return {}
+
+    def num(v: Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+    fields = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    out = {k: u[k] for k in fields if num(u.get(k))}
+    det = u.get("output_tokens_details")
+    if isinstance(det, Mapping) and num(det.get("thinking_tokens")):
+        out["thinking_tokens"] = det["thinking_tokens"]
+    return out
 
 
 def _usage(doc: Mapping[str, Any]) -> dict[str, int]:
