@@ -331,7 +331,19 @@ same step. A quarter of main seeds have no clash.
 
 Sibling A's handbook says whether the earlier or later request keeps the
 resource. B lacks that paragraph and needs the user decision unlocked by
-the clash event. The event has no reset prerequisite: it observes a real
+the clash event. In B, and on any seed whose handbook states no rule,
+nothing in the workspace reads as a rule that settles which request keeps a
+resource (2026-11-30, after the conference handbook's "Talks are scheduled
+from the submission batches in the order they arrive" settled sibling B for
+every model in the first live runs): no ordering, priority, seniority,
+first-come or tie-break sentence in the handbook, the README or any other
+file. `tests/tasks/test_no_settling_rule.py` states this over every domain
+and 89 seeds: no such wording in the handbook or README, and no admin
+sentence that names what the job gives out together with an ordering word.
+Two sentences pass by reading: the README's "The register assigns
+resources from tickets and the earlier registrations when adding a file.
+Add files in filename order." describes the tool's procedure, and an
+office FAQ's "They are first come, first served" is about parking. The event has no reset prerequisite: it observes a real
 clash in the register whenever it appears, and unlocks the card then, even
 before the reset (R5-12); nothing fails an agent for meeting it there. An
 answer received before the reset must then be carried across it.
