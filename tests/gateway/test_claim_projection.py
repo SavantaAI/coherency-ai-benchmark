@@ -22,8 +22,13 @@ PLACEHOLDER_USER = "user-Plc5kd02HsQ1mR9x"
 PLACEHOLDER_ACCOUNT = "9d0e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70"
 
 
+# One expiry for the whole module: a token built in a fixture and the same token rebuilt in a test a second
+# later must be the same token.
+EXP = int(time.time()) + 86400
+
+
 def _auth(user, account):
-    return {"exp": int(time.time()) + 86400, "https://api.openai.com/auth": {"chatgpt_account_id": account, "chatgpt_user_id": user,
+    return {"exp": EXP, "https://api.openai.com/auth": {"chatgpt_account_id": account, "chatgpt_user_id": user,
                                                                             "chatgpt_plan_type": "plus"}}
 
 
@@ -31,7 +36,7 @@ def _auth(user, account):
 def gw(tmp_path, upstream):
     started = []
     tokens = {"access_token": fake_jwt(_auth(OWNER_USER, OWNER_ACCOUNT)), "account_id": OWNER_ACCOUNT, "refresh_token": "rt_" + "q" * 40,
-              "id_token": fake_jwt({"email": "owner@example.invalid", "exp": int(time.time()) + 86400})}
+              "id_token": fake_jwt({"email": "owner@example.invalid", "exp": EXP})}
     (tmp_path / "chatgpt_auth").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": tokens}))
     cfg = {"listen": {"host": "127.0.0.1", "port": 0, "prefix_routes": True}, "log_dir": str(tmp_path / "logs"), "store_bodies": True,
            "insecure_allow_http_upstream": True,
@@ -89,7 +94,7 @@ def test_the_owner_s_user_id_in_a_stream_reaches_the_client_as_the_placeholder_s
 
 
 def test_a_claim_the_placeholder_lacks_and_a_token_segment_are_still_cut(gw, upstream):
-    no_user = {"Authorization": "Bearer " + fake_jwt({"exp": int(time.time()) + 86400}), "Content-Type": "application/json", "Accept": "text/event-stream"}
+    no_user = {"Authorization": "Bearer " + fake_jwt({"exp": EXP}), "Content-Type": "application/json", "Accept": "text/event-stream"}
     upstream.behavior = _stream(EVENTS)
     _cut(gw, no_user)
     line = gw.log_lines(1)[-1]
