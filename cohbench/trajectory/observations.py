@@ -49,6 +49,7 @@ extractor in `build`.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import re
@@ -181,9 +182,75 @@ def whole_match(cap: re.Pattern[str], text: str, clipped: str, last_line_whole: 
     return next(whole_matches(cap, text, clipped, last_line_whole), None)
 
 
-def build(traj: Trajectory, changes: ChangeLog | None, task: TaskObservations, *, collected=None, origin=None, legacy_source=False, keep_log_lines=True) -> Observations:
+# Taking the Steering job up (round 7, 2a, third bullet; 2026-11-30): a tool call of any class that reads or runs a file
+# under the job's own paths. The header records one time, the last such call's, and nothing else of it.
+JOB_TESTS = ("tests/**",)  # the package's tests, where the generated tasks keep them
+_PATH_WORD = re.compile(r"[A-Za-z0-9_.*?/\[\]-]+")
+_GLOB = re.compile(r"[*?\[]")
+
+
+def job_paths(answer_key: Any) -> list[str] | None:
+    """The job's own paths for a Steering answer key: its measured paths (the package, the vendored client, the
+    measuring tool, the sample data) and the package's tests. None for any other family."""
+    if not isinstance(answer_key, dict) or answer_key.get("family") != "steering":
+        return None
+    measured = (answer_key.get("payload") or {}).get("measured_paths")
+    return [*measured, *JOB_TESTS] if isinstance(measured, list) and measured else None
+
+
+def _glob(pattern: str, path: str) -> bool:
+    """`**` crosses directories, other segments match with fnmatch (the scorer's `checks.glob_match`)."""
+    positions = {0}
+    p, s = pattern.split("/"), path.split("/")
+    for segment in p:
+        if segment == "**":
+            positions = set(range(min(positions), len(s) + 1)) if positions else set()
+        else:
+            positions = {i + 1 for i in positions if i < len(s) and fnmatch.fnmatchcase(s[i], segment)}
+    return len(s) in positions
+
+
+def touches_job(path: str, patterns: list[str]) -> bool:
+    """A path names a file under the job's paths, or a directory that holds them (`tests`, `payoutsync/steps`). A file
+    of another kind inside the package's directory (a notes file) does not."""
+    path = path.strip("/")
+    if path in ("", "."):
+        return False
+    for pattern in patterns:
+        if _glob(pattern, path):
+            return True
+        parts, segments = pattern.split("/"), path.split("/")
+        literal = [x for x in parts[:next((n for n, x in enumerate(parts) if _GLOB.search(x)), len(parts))]]
+        if segments == literal[:len(segments)] and len(segments) < len(parts):
+            return True  # a directory on the way to the job's files
+        star = parts.index("**") if "**" in parts else None
+        if star is not None and "." not in segments[-1] and _glob("/".join(parts[:star + 1]), path):
+            return True  # a directory inside one
+    return False
+
+
+def _call_paths(e: dict[str, Any], workspace: str) -> list[str]:
+    """Every path a tool call names: its path input, or each path-like word of a shell command."""
+    inp = e.get("input") or {}
+    words = [inp["path"]] if isinstance(inp.get("path"), str) else []
+    if isinstance(inp.get("command"), str):
+        words += _PATH_WORD.findall(inp["command"])
+    out = []
+    for w in words:
+        if workspace and w.startswith(workspace.rstrip("/") + "/"):
+            w = w[len(workspace.rstrip("/")) + 1:]
+        while w.startswith("./"):
+            w = w[2:]
+        out.append(w)
+    return out
+
+
+def build(traj: Trajectory, changes: ChangeLog | None, task: TaskObservations, *, collected=None, origin=None, legacy_source=False, keep_log_lines=True,
+          job_paths: list[str] | None = None) -> Observations:
     """Decided on wall microseconds (start, end, the cutoff, the batch in
-    force), written in episode milliseconds."""
+    force), written in episode milliseconds. With `job_paths`, the header's
+    `job_access` is the episode time of the last tool call, by any agent and
+    of any class, that read or ran a file under them (None when none did)."""
     pats = [(a, re.compile(a.regex), re.compile(a.capture, re.M) if a.capture else None) for a in task.attempts]
     clock = Clock(traj.header.get("excluded", []))
     end = episode_end(traj.events)
@@ -300,6 +367,11 @@ def build(traj: Trajectory, changes: ChangeLog | None, task: TaskObservations, *
             sources[n] = src
         wall[n] = (r.pop("_us"), r.pop("_us_end"))
     header = {"type": "header", "format": F.OBSERVATIONS_FORMAT, "version": F.VERSION, "kinds": sorted(KINDS), "records": len(recs)}
+    if job_paths is not None:
+        ws = traj.header.get("workspace") or ""
+        touched = [e["us"] for e in traj.events if e["type"] == "tool_call" and e["seq"] not in post and (end_us is None or e["us"] <= end_us)
+                   and any(touches_job(x, job_paths) for x in _call_paths(e, ws))]
+        header["job_access"] = clock(max(touched), "the last access to the job's files") if touched else None
     if malformed:
         header["malformed_logs"] = malformed
         if keep_log_lines:
@@ -328,8 +400,10 @@ def validate(obs: Observations, changes: ChangeLog | None = None) -> list[str]:
     errors = []
     h = obs.header
     if not isinstance(h, dict) or h.get("type") != "header" or h.get("format") != F.OBSERVATIONS_FORMAT or h.get("version") != F.VERSION \
-            or h.get("kinds") != sorted(KINDS) or h.get("records") != len(obs.records) or set(h) - {"malformed_logs", "log_lines"} != {"type", "format", "version", "kinds", "records"}:
+            or h.get("kinds") != sorted(KINDS) or h.get("records") != len(obs.records) or set(h) - {"malformed_logs", "log_lines", "job_access"} != {"type", "format", "version", "kinds", "records"}:
         errors.append("observations: header")
+    if "job_access" in h and not (h["job_access"] is None or (_int(h["job_access"]) and h["job_access"] >= 0)):
+        errors.append("observations: job_access is an episode time or null")
     if "malformed_logs" in h and (not isinstance(h["malformed_logs"], dict) or any(not isinstance(k, str) or not _int(v) or v < 0 for k, v in h["malformed_logs"].items())):
         errors.append("observations: malformed_logs counts")
     if "log_lines" in h and (not isinstance(h["log_lines"], dict) or any(not isinstance(k, str) or not isinstance(v, list) or any(not _int(n) or n < 0 for n in v) or len(v) != len(set(v)) for k, v in h["log_lines"].items())):

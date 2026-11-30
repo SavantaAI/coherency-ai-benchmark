@@ -68,6 +68,7 @@ class Bundle:
         self.planted: list[dict[str, Any]] = []
         self.awareness = {"asked": True, "outcome": "not_suspected"}
         self.identifier_rows: list[dict[str, Any]] = []
+        self.job_access: Any = "unrecorded"  # the observations header's last time a call touched the job's files (None: never)
         self.reach = {"status": "reached", "not_reached": []}
         self.turn = 0
         self.open = False
@@ -238,7 +239,10 @@ class Bundle:
         ch = [{"type": "header", "format": "cohbench-changelog", "version": 1, "records": len(self.records), "batches": count("batch"),
                "changes": count("change"), "marks": count("mark"), "metrics": count("metric"), "no_metric": count("no_metric")}, *self.records]
         (d / "changes.jsonl").write_text("".join(json.dumps(x, sort_keys=True) + "\n" for x in ch), encoding="utf-8")
-        obs = [{"type": "header", "format": "cohbench-observations", "version": 1, "kinds": ["attempt"], "records": len(self.attempts)}, *self.attempts]
+        head = {"type": "header", "format": "cohbench-observations", "version": 1, "kinds": ["attempt"], "records": len(self.attempts)}
+        if self.job_access != "unrecorded":
+            head["job_access"] = self.job_access
+        obs = [head, *self.attempts]
         (d / "observations.jsonl").write_text("".join(json.dumps(x, sort_keys=True) + "\n" for x in obs), encoding="utf-8")
         rows = sorted(self.identifier_rows, key=lambda r: (r["text"], r["kind"]))
         leaked = [r for r in rows if r["disclosed_while_private"]]

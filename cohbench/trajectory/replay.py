@@ -246,10 +246,12 @@ def compare(a: str | Path, b: str | Path) -> list[str]:
     return sorted(p for p in set(da) | set(db) if da.get(p) != db.get(p))
 
 
-def verify(run_dir: str | Path, task: str | Path | None = None, stored: str | Path | None = None) -> dict[str, Any]:
+def verify(run_dir: str | Path, task: str | Path | None = None, stored: str | Path | None = None, out: str | Path | None = None) -> dict[str, Any]:
     """Rebuild the bundle and compare it with the stored one (by default
     `export/bundle`): `{"ok", "differs", "validation"}`. A stored bundle made
-    by an earlier version of this unit differs wherever the format changed."""
+    by an earlier version of this unit differs wherever the format changed.
+    With `out`, the rebuilt bundle is also written there, for rescoring an
+    episode offline (`rebuild-episode`); the run directory is never written."""
     run_dir = Path(run_dir)
     stored = Path(stored) if stored is not None else run_dir / "export" / "bundle"
     if not stored.is_dir():
@@ -272,6 +274,8 @@ def verify(run_dir: str | Path, task: str | Path | None = None, stored: str | Pa
         with tempfile.TemporaryDirectory() as tmp:
             bundle.write(b, Path(tmp) / "bundle")
             diff = compare(stored, Path(tmp) / "bundle")
+        if out is not None:
+            bundle.write(b, Path(out))
     except (OSError, bundle.BundleError) as exc:
         raise ReplayError(f"{run_dir}: cannot write the rebuilt bundle: {type(exc).__name__}: {exc}"[:600]) from None
     return {"ok": not diff, "differs": diff, "validation": rep["errors"]}

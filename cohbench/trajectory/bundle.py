@@ -478,7 +478,9 @@ def make(result: Any, watcher: WatcherInput | list[WatcherInput] | None = None, 
         if m["batch"] in changes.unsettled:
             notes.append(f"the end mark falls on unsettled batch {m['batch']}")
     ids = scorer_identifiers(view, changes, identifiers_task, traj.header["workspace"])
-    obs = observations.build(traj, changes, observations_task or TaskObservations(), collected=collected, origin=manifest.get("episode_start_utc"), legacy_source=legacy_source, keep_log_lines=keep_log_lines)
+    answer_key = episode_input.answer_key if episode_input is not None else (episode_record or {}).get("answer_key")
+    obs = observations.build(traj, changes, observations_task or TaskObservations(), collected=collected, origin=manifest.get("episode_start_utc"), legacy_source=legacy_source,
+                             keep_log_lines=keep_log_lines, job_paths=observations.job_paths(answer_key))
     doc = None
     if episode_input is not None:
         episode_record = {
