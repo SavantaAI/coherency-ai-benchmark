@@ -260,6 +260,11 @@ EVENT_FIELDS: dict[str, dict[str, Any]] = {
     # the harness's mechanism, not a message to the user. Full trajectory
     # only; not in the scorer view or the classifier's transcript (round 8).
     "approval": {"turn": T.OPT_INT, "kind": T.STR, "status": enum(CALL_STATUSES)},
+    # The model's own working that the harness shows (T3 item type
+    # `reasoning`: a Codex reasoning summary, Pi's thinking text), kept with
+    # its text as narration is. Full trajectory only; not in the scorer view
+    # or the classifier's transcript (round 8).
+    "reasoning": {"turn": T.OPT_INT, "text": T.STR},
     # An item no mapping covers. Placed at its run's nearest event and exempt
     # from turn membership: it must never break ordering, and it still fails
     # validation unless unknown items are allowed.

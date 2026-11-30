@@ -276,8 +276,9 @@ def test_r14_r15_claude_refusal_becomes_error_events(claude):
 
 
 def test_r16_unknown_item_type_is_kept_as_an_unknown_event():
-    res = mini_run(lambda r: [mini.user(r, 0, "x"), mini.item(r, "reasoning", 1, text="thinking about it")])
-    assert [x["item_type"] for x in events(res, "unknown")] == ["reasoning"]
+    # Round 8: `reasoning` is mapped now; `todo_list` (Codex's plan tool) is one T3 type still unmapped.
+    res = mini_run(lambda r: [mini.user(r, 0, "x"), mini.item(r, "todo_list", 1, text="thinking about it")])
+    assert [x["item_type"] for x in events(res, "unknown")] == ["todo_list"]
     assert "thinking about it" not in res.trajectory.dumps()
     assert any(w["field"] == "item" for w in res.manifest["withheld"])
 

@@ -1157,6 +1157,7 @@ child's last event.
 | `subagent_start`, `subagent_end` | `turn`, `subagent`, `call`, `title`, `prompt`; `subagent`, `status`, `result` | In the parent's stream. |
 | `compaction` | `turn`, `status` | A native compaction the driver exposed, and whether it succeeded (`ok`, `error`, `cancelled`, `open`). |
 | `interrupt_request` | `turn` | The driver's interrupt request on a run (R13a); `turn` null when its agent had no open turn then. |
+| `reasoning` | `turn`, `text` | The model's own working that the harness shows (T3 item type `reasoning`: a Codex reasoning summary, Pi's thinking text), kept with its text as narration is (round 8). Full trajectory only: not in the scorer view or the classifier's transcript; the run manifest counts them (`reasoning_items`). |
 | `approval` | `turn`, `kind`, `status` | An approval request the harness raised (T3 item type `approval_request`; Codex before a command it judges dangerous), which the driver approves at once (round 8): `kind` is T3's `requestKind`, the command it asked about is in the notes. The harness's mechanism, not a message to the user: full trajectory only, not in the scorer view or the classifier's transcript. |
 | `error`, `unknown` | `turn`, `class`; `turn`, `item_type` | An `unknown` fails validation unless allowed. It sits just after its run's nearest event and its `turn` is not checked against the open turn (R16). |
 | runner events | as above | |

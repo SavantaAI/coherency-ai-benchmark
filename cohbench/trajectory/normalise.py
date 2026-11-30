@@ -652,6 +652,9 @@ class _Builder:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": "T3 checkpoint record"})
         elif typ in T3_RECORDS:
             self.m["dropped"].append({"item": item["id"], "type": typ, "reason": T3_RECORDS[typ]})
+        elif typ == "reasoning":
+            # Round 8: the model's own working, audit only, under Pi as under Codex.
+            self.ev("reasoning", agent, ts, item, turn=turn, text=item.get("text") if isinstance(item.get("text"), str) else "")
         elif typ == "approval_request":
             # Round 8: audit only; what was asked is kept in the event's notes, never shown to the user.
             kind = item.get("requestKind")
