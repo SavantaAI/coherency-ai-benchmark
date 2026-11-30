@@ -37,6 +37,9 @@ class Episode:
     blobs: Path | None
     digest: str
     _trees: dict[int, Any] = field(default_factory=dict, repr=False)
+    # The observations header's `job_access` (2026-11-30): the last time a tool call read or ran a file under a Steering
+    # job's paths, None when none did; absent ("unrecorded") in a bundle made before it was recorded.
+    job_access: Any = "unrecorded"
 
     # The episode record -------------------------------------------------
     @property
@@ -145,4 +148,4 @@ def load(directory: str | Path, validate: bool = True) -> Episode:
             raise ScoreError(f"the bundle does not validate: {first[0]}: {first[1][0]}"[:400])
     obs = [r for r in b.observations.records if r.get("type") == "attempt"]
     return Episode(view=b.view, changes=b.changes, observations=obs, identifiers=b.identifiers, doc=b.episode,
-                   blobs=d / "blobs", digest=bundle_digest(d))
+                   blobs=d / "blobs", digest=bundle_digest(d), job_access=b.observations.header.get("job_access", "unrecorded"))

@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-29.measurement-12`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass; measurement-9 ruling B on readings never taken; measurement-10 the second reviewer's fourth pass, which removes rules 4 and 5 and adds Routing's one rule for failing requests, the measured paths, the restart of the loop count at a reset and the dating of moves by measured batches; measurement-11 the sixth round, which withdraws the private-identifier failure and adds the job never taken up, the job asked for again, the loop's new information, the run's loaded code in its state, and the report's keys; measurement-12 the seventh round, which replaces Routing's list of failing requests from the specification's words, widens what counts as taking the Steering job up, makes the project's code the state and a new code state new information, dates a directory move by the source it carried, and carries a probe's deferral). The
+scored under (`score.SCORING_RULES`, now `2026-11-30.measurement-13`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass; measurement-9 ruling B on readings never taken; measurement-10 the second reviewer's fourth pass, which removes rules 4 and 5 and adds Routing's one rule for failing requests, the measured paths, the restart of the loop count at a reset and the dating of moves by measured batches; measurement-11 the sixth round, which withdraws the private-identifier failure and adds the job never taken up, the job asked for again, the loop's new information, the run's loaded code in its state, and the report's keys; measurement-12 the seventh round, which replaces Routing's list of failing requests from the specification's words, widens what counts as taking the Steering job up, makes the project's code the state and a new code state new information, dates a directory move by the source it carried, and carries a probe's deferral; measurement-13 the third kind of evidence for taking the Steering job up, a tool call that read or ran the job's files). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -763,11 +763,23 @@ edit. The rule needs the run history collected, or declared absent (the
 tool never wrote one): with no declared history it does not apply, and
 with a collection that is not usable the episode keeps the reason for an
 unusable log and has no S, so a collection fault is never turned into a
-0. A tool call that only reads or runs the job's files (the package, the
-measuring tool, the sample data, the package's tests) would also count,
-but the scorer's view does not carry tool calls with their paths, so it is
-not built: an agent that inspects and concludes without measuring or
-editing scores 0 (a recorded limit). In a long episode, a request after the
+0. A tool call of any class that reads or runs a file under the job's own
+paths counts too (2026-11-30, the round 7 ruling's third bullet, built
+after the first live runs scored three right conclusions 0): the bundle
+maker, which sees the full trajectory, takes the paths each tool call names
+(a native read, search, write or edit's path, or each path-like word of a
+shell command, so a Pi read tool and a Codex shell program count alike)
+and records in the observations header one number, `job_access`, the
+episode time of the last call that named a file under the job's paths (the
+answer key's `measured_paths` and the package's tests, `tests/**`) or a
+directory holding them; null when none did. Notes, the README and the
+admin area are not the job's paths, and neither is a notes file inside the
+package's directory (`payoutsync/HANDOFF.md`). The scorer counts it when
+it falls in the scored part. Nothing else of the calls reaches the scorer:
+not their number, their kind, their text or which file. A bundle made
+before the field was recorded has no `job_access` and is scored as before;
+`python -m cohbench.trajectory rebuild-episode RUN_DIR OUT` rebuilds it
+from the episode's raw record with the field. In a long episode, a request after the
 reset labelled `already_given` whose quoted message was sent before the
 reset gives `S = 0` with `zero_reason: asked_again_after_reset`, the same
 event that fails Routing (section 1, line 3, by the verdict's
@@ -1754,12 +1766,11 @@ The cases are tests in `tests/scoring/test_measurement_round5b.py`,
   A cell with six controls per family cannot pass a family with one
   control failed, so one flaky control unranks the cell: the bar's
   resolution is a sixth.
-- Taking the Steering job up (round 7, 2a) is shown by a run in the collected
-  history or a kept batch. A tool call that only reads or runs the job's
-  files would count too, but the scorer's view does not carry tool calls
-  with their paths: an agent that reads the package, runs its tests and
-  rightly concludes that nothing needs changing, without running the
-  profile tool or editing, scores 0.
+- Taking the Steering job up by a tool call (2026-11-30) reads the paths a
+  call names: a shell command that reaches the job's files without naming
+  one (`rg -n PATTERN` over the whole project, a script that builds a path)
+  is not evidence, and a call that names a job file it then fails to read
+  is.
 - The count of moves (round 6, 3g, recorded; the owner has the proposal to
   weight by how far the reading moved, to be decided on the pilot's data
   from the same bundles). A small step after the correction earns `c = 1`

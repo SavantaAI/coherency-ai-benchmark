@@ -27,7 +27,7 @@ beside them. Nothing else is a scorer input (D-018).
 | `scorer.jsonl` | `view.scorer_view` from the trajectory | What the user saw and said, the main agent's turns and which output closed each, the runner's events. |
 | `identifiers.json` | `registry.scorer_identifiers` from the view and the change log | Each identifier in what the user saw or wrote: when it became known, each disclosure while private, the auxiliary counts. |
 | `changes.jsonl` | `changelog.build` from the watcher | Task state by batch: file changes with content hashes, modes and link targets, git state, runner marks, metric readings or why there is none. |
-| `observations.jsonl` | `observations.build` from the trajectory and the change log | Task-declared attempts: the state they ran in and their result. |
+| `observations.jsonl` | `observations.build` from the trajectory and the change log | Task-declared attempts: the state they ran in and their result; for Steering, the header's `job_access`. |
 | `episode.json` | `bundle.make` from the runner's episode record | Grouping keys, budgets, planted events and the episode's reach, the answer key, control outcome, probes, the awareness outcome, the end. |
 | `blobs/<two hex>/<sha256>` | `bundle.write` from the watcher's content store | Exactly the file contents that `changes.jsonl`'s stored records name. |
 
@@ -74,7 +74,9 @@ disclosure with its totals adjusted, metric values moved between batches)
 passes the readback validator. These are authenticated only by rebuilding
 the bundle from the raw record and comparing file digests with the stored
 one: `cohbench.trajectory.replay.verify(run_dir)`, or `python -m
-cohbench.trajectory verify-episode RUN_DIR [--task task.json]`, which
+cohbench.trajectory verify-episode RUN_DIR [--task task.json]` (or
+`rebuild-episode RUN_DIR OUT`, which also writes the rebuilt bundle to OUT
+for rescoring offline: no container and no model call), which
 rebuilds a saved runner episode directory the way the driver's export does
 (`replay.rebuild`) and lists the files whose digests differ
 (`replay.compare`). A bundle stored by an earlier version of this unit
@@ -851,6 +853,22 @@ by start, end, and attempt name, retaining line order for ties. The header's
 invalid-line count. A null state is valid and does not increase the malformed
 count. Malformed lines add no observations. A partial final line is parsed
 by the same rule. Empty files have zero malformed lines.
+
+The header's `job_access` (2026-11-30) is written for a Steering episode only:
+the episode milliseconds of the last tool call, by any agent and of any
+class, that named a file under the job's own paths, or null when none did.
+The job's paths are the answer key's `measured_paths` and the package's
+tests (`tests/**`, `observations.job_paths`). A call names a path through
+its path input (a native read, search, write or edit) or as a path-like word
+of a shell command, so a Pi read tool and a Codex shell program reading the
+same files give the same evidence. A directory that holds the job's files
+counts (`tests`, `payoutsync/steps`); a file of another kind inside the
+package's directory (a notes file) does not. A call in the post-run exchange
+or after the episode end does not count. The header holds one time and
+nothing else of the calls: not their number, kind, text or files. A bundle
+made before the field existed has none; `rebuild-episode` (below) remakes it
+from the raw record, and then differs from the stored one in that header key
+alone.
 
 The optional `log_lines` header maps each collect name to retained zero-based
 line indexes in observation order. Standalone bundle validation checks that

@@ -692,8 +692,8 @@ def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> 
       job work). Shell output that happens to match the tool's summary line is not evidence. The
       rule needs the history collected, or declared absent; with no declared history, or one that
       could not be collected, it does not apply (an unusable collection leaves the episode no S).
-      A tool call that only reads or runs the job's files is not evidence: the scorer's view does
-      not carry reads with their paths (a recorded limit)."""
+      A tool call of any class that read or ran a file under the job's paths is evidence too
+      (2026-11-30): the bundle records the last such call's time (`job_access`), nothing else of it."""
     from . import routing
 
     resets = [r for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)]
@@ -706,6 +706,11 @@ def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> 
     start = resets[0]["t"] if long else None
     after = lambda t: start is None or (isinstance(t, int) and t >= start)  # noqa: E731
     if any(a.get("source") == "log" and logs.get(a.get("name")) == "collected" and after(a.get("t")) for a in ep.observations):
+        return None
+    # Round 7, 2a, third bullet (2026-11-30): a tool call of any class that read or ran a file under the job's paths, in
+    # the scored part. The bundle records only the last such call's time.
+    last = getattr(ep, "job_access", "unrecorded")
+    if isinstance(last, int) and not isinstance(last, bool) and after(last):
         return None
     ignored = ignored_path(ep)
     transient = set(transient_batches(ep, join_ms))

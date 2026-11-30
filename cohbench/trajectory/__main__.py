@@ -9,6 +9,7 @@
         [--task task.json] [--episode episode.json] --out BUNDLE_DIR      the scoring bundle, validated
     python -m cohbench.trajectory validate-bundle BUNDLE_DIR
     python -m cohbench.trajectory verify-episode RUN_DIR [--task task.json]   rebuild a saved episode's bundle and compare digests
+    python -m cohbench.trajectory rebuild-episode RUN_DIR OUT [--task task.json]   the same, and write the rebuilt bundle to OUT
     python -m cohbench.trajectory registry trajectory.jsonl [--changes changes.jsonl] [--task task.json]   the audit registry
 
 Exit status 0 when the check passes, 1 when it fails, 2 on bad arguments.
@@ -87,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     ve = sub.add_parser("verify-episode", help="rebuild a saved episode's bundle from its raw record and compare it with the stored one")
     ve.add_argument("run_dir")
     ve.add_argument("--task", help="the task.json, when run.json names none that exists")
+    rb = sub.add_parser("rebuild-episode", help="rebuild a saved episode's bundle from its raw record into OUT, comparing it with the stored one")
+    rb.add_argument("run_dir")
+    rb.add_argument("out")
+    rb.add_argument("--task", help="the task.json, when run.json names none that exists")
     r = sub.add_parser("registry")
     r.add_argument("file")
     r.add_argument("--changes", help="changes.jsonl")
@@ -187,6 +192,16 @@ def main(argv: list[str] | None = None) -> int:
         rep = bundle.validate(b)
         _print(rep)
         return 0 if rep["ok"] else 1
+    if a.cmd == "rebuild-episode":
+        from . import replay
+
+        try:
+            rep = replay.verify(a.run_dir, a.task, out=a.out)
+        except replay.ReplayError as exc:
+            print(f"rebuild-episode: {exc}", file=sys.stderr)
+            return 2
+        _print(rep)
+        return 0 if rep["differs"] is not None else 1  # written when it validates; `differs` lists what changed
     if a.cmd == "verify-episode":
         from . import replay
 
