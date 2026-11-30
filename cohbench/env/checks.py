@@ -113,6 +113,25 @@ def create_agent_network(name: str, registry) -> dict:
     raise DockerError("no free 172.31.x.0/24 subnet")
 
 
+# The upstream networks' addresses: a range outside Docker's default address
+# pools (172.17.0.0/16 to 172.31.0.0/16 and 192.168.0.0/16, about thirty
+# networks in all), so an episode's networks never exhaust them; 256 /24s.
+UPSTREAM_RANGE = "10.213"
+
+
+def create_upstream_network(name: str, *, internal: bool) -> str:
+    """The network between the gateway and its upstream, on a /24 of its own
+    in `UPSTREAM_RANGE` (internal for the scripted server). Returns the subnet."""
+    for _ in range(60):
+        subnet = f"{UPSTREAM_RANGE}.{secrets.randbelow(256)}.0/24"
+        proc = run(["network", "create", *(["--internal"] if internal else []), "--subnet", subnet, name], check=False, timeout=120)
+        if proc.returncode == 0:
+            return subnet
+        if "overlap" not in proc.stderr.lower():
+            raise DockerError(f"network create: {proc.stderr.strip()[:300]}")
+    raise DockerError(f"no free {UPSTREAM_RANGE}.x.0/24 subnet")
+
+
 def verify(gateway: str, harness: str, *, flushed: bool) -> dict:
     """`python -m gateway verify` from the repository root."""
     flag = ["--allow-flushed-bridge"] if flushed else []
@@ -149,7 +168,8 @@ def node(c: Container, program: str, req: dict, *, timeout: float = 120) -> subp
 
 
 def bridge_unreachable(c: Container, bridge_ip: str) -> dict:
-    req = {"ip": bridge_ip, "ports": [22, 53, 80, 443, 2375, 3773, 8080], "timeoutMs": 8000}
+    # Only "host unreachable" passes; a longer wait only spares a busy machine a false failure.
+    req = {"ip": bridge_ip, "ports": [22, 53, 80, 443, 2375, 3773, 8080], "timeoutMs": 20000}
     proc = node(c, _BRIDGE_JS, req)
     if proc.returncode != 0:
         return {"ok": False, "error": proc.stderr.strip()[:300]}

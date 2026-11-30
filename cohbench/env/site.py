@@ -378,10 +378,7 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
     net = checks.create_agent_network(agent_net, registry)
     up_net = registry.add("network", opaque_name())
     names["upstream_network"] = up_net
-    if upstream.kind == "scripted":
-        run(["network", "create", "--internal", up_net], timeout=120)
-    else:
-        run(["network", "create", up_net], timeout=120)
+    checks.create_upstream_network(up_net, internal=upstream.kind == "scripted")
 
     scripted = None
     scripted_log = None

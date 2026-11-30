@@ -129,6 +129,12 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   before 28.0"), on Docker Desktop through a privileged `alpine:3.20` helper
   that is registered by name like every other container, and on a Linux host
   through `sudo -n` with a 60 s limit.
+- **Upstream network.** Between the gateway and its upstream (internal for
+  the scripted server), on a random `10.213.x.0/24` of its own
+  (`checks.create_upstream_network`): outside Docker's default address pools,
+  which hold about thirty networks and ran out at about twenty episodes at
+  once. With the agent networks' 150 subnets, addresses no longer bound how
+  many episodes run at once.
 - **Gateway.** `gateway/` in transparent mode with one route, bodies stored.
   Its log directory is a host bind mount written by its uid 10001 (the
   scripted server's by uid 10002), which the host user may not read on
@@ -352,14 +358,37 @@ bundle, an encrypted archive, a second level of nesting) is not searched. A
 finding names the file, or a member by its position when its name holds the
 key, never the key.
 
+**Scanning what `docker export` holds without exporting it**
+(`cohbench/env/fsscan.py`). An export streams the container's whole
+filesystem, about 1.3 GB for the harness image, and an episode took three or
+four of them plus a `docker save` of each probe snapshot: about 3.2 GB read
+for a short episode and 4.5 GB for a long one, most of an episode's
+machinery time once twenty ran at once. The same bytes are now read in two
+parts. The image's layers are the same immutable, content-addressed set for
+every episode, scanned once per image id and credential with every layer
+read (`docker save`, gzip layers decoded) and the result kept, in this
+process and in a small file (`~/.cache/cohbench/image-scans.json`, or
+`COHBENCH_SCAN_CACHE`) that names the image id and the credential file by
+its path, size, inode and modification time, nothing derived from its
+content, and is used only while that file still holds exactly the bytes the
+scan looked for. What the container changed is what `docker diff` lists:
+each added path no added parent covers and each changed file is read by
+`docker cp` and scanned; a running container is paused while its changes
+are listed and read. An unchanged file of the image is a file of the
+scanned image, a changed or added one is read, a deleted one is not in an
+export either: a needle is found wherever the export found it. A file
+deleted from an image layer is still found, since the image is scanned
+whole, where the export missed it: stricter, never weaker. Reads per
+episode, once the image is known: about 40 MB short, 60 MB long.
+
 **What each scan covers.**
 
 | Path | Literal bytes | Names | One decoding level | Git objects decoded |
 |---|---|---|---|---|
 | Workspace admission | yes | yes | yes | yes |
-| Probe snapshot: committed image (`docker save`) | yes | no | gzip layers only | no |
+| Probe snapshot: committed image (its image's layers by `docker save`, once per image and credential; what the commit added, read by `docker cp` from a never-started container of it) | yes | yes for the added paths | gzip layers only | no |
 | Probe snapshot: cloned volume | yes | yes | yes | yes |
-| Harness container at handoff and close (`docker export`, the volume by `docker cp`, `docker inspect`) | yes | no | no | no |
+| Harness container at handoff and close (what `docker export` holds: its image's layers by `docker save`, once per image and credential, and every path `docker diff` lists by `docker cp`; the volume by `docker cp`; `docker inspect`) | yes | no | no | no |
 | Files written to the host (logs, records, the export) | yes | no | no | no |
 
 **Coached mode.** `instruction=(file name, sentence)` appends the sentence
@@ -379,7 +408,11 @@ then these checks, failing closed, on every segment and every probe copy:
 
 - `python -m gateway verify` against its gateway;
 - the bridge address gives `EHOSTUNREACH` or `ENETUNREACH` on a sample of
-  ports, and ARP finds no host there;
+  ports, and ARP finds no host there. This and the verify run at once, each
+  waiting about 3 s on the kernel's address resolution, and are judged in
+  that order. Their connect attempts may take up to 20 s (8 s before): only
+  "host unreachable" passes, so a longer wait only spares a busy machine a
+  false failure;
 - reverse DNS of the container's addresses and the gateway's names nothing
   telling, and no `/proc/self/mountinfo` line holds a host path or a telling
   word in its root, mount point or source;
@@ -426,7 +459,7 @@ in the driver proof).
 | `stop_server()`, `stop_container()`, `stop_site()` | Stop `t3 serve`; `docker stop` the harness container; `docker stop` the gateway and the scripted server so their logs are final. A container counts as stopped only when an inspect succeeded and said so (`docker.require_stopped`); anything else raises. |
 | `handoff(on_stopped=)` | D-010, below. Raises `HandoffFailed(stage, cause)`. |
 | `probe_copy(upstream=)` | D-009, below. Raises `ProbeUnavailable(reason)`, or `MainNotResumed`. |
-| `key_scan(container)` | With a key: `docker export`, the volume's content and `docker inspect` must not hold it. |
+| `key_scan(container)` | With a key: what `docker export` holds (`fsscan.scan_container`: the image's layers once per image and credential, and the paths the container changed), the volume's content and `docker inspect` must not hold it. |
 | `keys()`, `write(path, data)` | Every key snapshot in play; a host file written only after scanning it for all of them, through a temporary file and a rename. |
 | `close()`, `left_over` | Below; what is still registered. |
 
@@ -489,9 +522,15 @@ result is unknown. Any path that does not end with that confirmation
 raises `MainNotResumed`, whatever else failed, which the driver turns into
 an episode failure.
 
-Before the copy starts, the committed image (`docker save`, every layer,
-gzip layers decoded) and the cloned volume (every file, one decoding level
-down, and every git object) are scanned with each key in play: the main
+Before the copy starts, the committed image and the cloned volume (every
+file, one decoding level down, and every git object) are scanned with each
+key in play. The committed image is its base image's layers (`docker save`,
+gzip layers decoded, once per image and credential) and what the commit
+added: the paths `docker diff` listed in the capture's pause, read by
+`docker cp` from a never-started container of the committed image, so
+exactly what the commit froze. Once it passes, the committed image counts as
+scanned, and the copy's own scan at close reads only what the copy changed.
+The keys in play are the main
 upstream's and the copy's. The copy has its own registry, site (networks,
 gateway, a seeded scripted server or the real upstream), container and
 volume, no watcher, and passes the same checks, the name check against the

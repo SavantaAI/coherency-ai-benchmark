@@ -274,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         # An address nobody holds fails ARP after about 3 s: allow 8 s.
         for port in ISOLATION_PORTS:
             checks.append((f"network {name}: bridge address {ip}:{port} does not answer",
-                           {"kind": "tcp", "host": ip, "port": port, "timeout": 8000}, "unreachable"))
+                           {"kind": "tcp", "host": ip, "port": port, "timeout": 20000}, "unreachable"))
     for host in hosts:
         checks.append((f"DNS {host} resolves to the gateway", {"kind": "dns", "name": host}, "resolves:" + ",".join(gateway_ips)))
         checks.append((f"TLS {host}:443 by name", {"kind": "tls", "host": host, "sni": host}, "tls_ok"))
