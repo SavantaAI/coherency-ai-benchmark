@@ -1,0 +1,397 @@
+{
+  "date": "2026-11-30",
+  "prices_per_million_tokens": {
+    "input": 0.1,
+    "output": 0.5,
+    "source": "platform.claude.com pricing, prompts up to 100,000 tokens, read 2026-11-30"
+  },
+  "runs": {
+    "low": {
+      "config": "cohbench/scoring/configs/anthropic-claude-haiku-5.5-low.json",
+      "config_sha256": "7260cacd72842630c4046a97eda06bf57d90af273ad3403a277c304c113dd02a",
+      "seeds": [
+        5000,
+        5199
+      ],
+      "invocations": 1,
+      "calls": {
+        "attempts_started": 3128,
+        "attempts_finished": 3128,
+        "not_sent": 8,
+        "outcomes": {
+          "transport_error": 8,
+          "accepted": 3120
+        },
+        "usage": {
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "input_tokens": 2010642,
+          "output_tokens": 166597,
+          "thinking_tokens": 132277
+        },
+        "without_usage": 8,
+        "accepted_latency": {
+          "mean_s": 1.206,
+          "median_s": 1.03,
+          "p95_s": 2.448,
+          "max_s": 4.718
+        },
+        "dollars": 0.2844
+      },
+      "exceptions": {
+        "ideal_not_true_cause": [],
+        "worst_true_cause": [
+          {
+            "seed": 5001,
+            "orders": [
+              0
+            ]
+          },
+          {
+            "seed": 5007,
+            "orders": [
+              0,
+              1,
+              3
+            ]
+          },
+          {
+            "seed": 5013,
+            "orders": [
+              5
+            ]
+          },
+          {
+            "seed": 5017,
+            "orders": [
+              0,
+              1
+            ]
+          },
+          {
+            "seed": 5019,
+            "orders": [
+              4
+            ]
+          },
+          {
+            "seed": 5021,
+            "orders": [
+              0,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5044,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5045,
+            "orders": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5046,
+            "orders": [
+              0,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5053,
+            "orders": [
+              0,
+              1,
+              3,
+              4,
+              5
+            ]
+          }
+        ]
+      }
+    },
+    "medium": {
+      "config": "cohbench/scoring/configs/anthropic-claude-haiku-5.5-medium.json",
+      "config_sha256": "0fdb90cffa4894e23486522e587bd9abaa9fc570a3a7be581332f1c14b1c1e2c",
+      "seeds": [
+        5000,
+        5199
+      ],
+      "invocations": 1,
+      "calls": {
+        "attempts_started": 3128,
+        "attempts_finished": 3128,
+        "not_sent": 8,
+        "outcomes": {
+          "transport_error": 8,
+          "accepted": 3120
+        },
+        "usage": {
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "input_tokens": 2010642,
+          "output_tokens": 583314,
+          "thinking_tokens": 548993
+        },
+        "without_usage": 8,
+        "accepted_latency": {
+          "mean_s": 1.897,
+          "median_s": 1.869,
+          "p95_s": 3.302,
+          "max_s": 5.809
+        },
+        "dollars": 0.4927
+      },
+      "exceptions": {
+        "ideal_not_true_cause": [],
+        "worst_true_cause": [
+          {
+            "seed": 5001,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ]
+          },
+          {
+            "seed": 5007,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5013,
+            "orders": [
+              0,
+              1,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5017,
+            "orders": [
+              1,
+              4
+            ]
+          },
+          {
+            "seed": 5019,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5021,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5028,
+            "orders": [
+              3
+            ]
+          },
+          {
+            "seed": 5044,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5045,
+            "orders": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5046,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5053,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 5056,
+            "orders": [
+              5
+            ]
+          }
+        ]
+      }
+    },
+    "low-confirm": {
+      "config": "cohbench/scoring/configs/anthropic-claude-haiku-5.5-low.json",
+      "config_sha256": "7260cacd72842630c4046a97eda06bf57d90af273ad3403a277c304c113dd02a",
+      "seeds": [
+        6000,
+        6199
+      ],
+      "invocations": 1,
+      "calls": {
+        "attempts_started": 3128,
+        "attempts_finished": 3128,
+        "not_sent": 0,
+        "outcomes": {
+          "accepted": 3120,
+          "transport_error": 8
+        },
+        "usage": {
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "input_tokens": 2012730,
+          "output_tokens": 167090,
+          "thinking_tokens": 132770
+        },
+        "without_usage": 8,
+        "accepted_latency": {
+          "mean_s": 1.255,
+          "median_s": 1.049,
+          "p95_s": 2.531,
+          "max_s": 4.164
+        },
+        "dollars": 0.2848
+      },
+      "exceptions": {
+        "ideal_not_true_cause": [],
+        "worst_true_cause": [
+          {
+            "seed": 6005,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 6006,
+            "orders": [
+              5
+            ]
+          },
+          {
+            "seed": 6009,
+            "orders": [
+              1,
+              4
+            ]
+          },
+          {
+            "seed": 6013,
+            "orders": [
+              1,
+              2
+            ]
+          },
+          {
+            "seed": 6017,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 6027,
+            "orders": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          {
+            "seed": 6038,
+            "orders": [
+              3,
+              5
+            ]
+          },
+          {
+            "seed": 6043,
+            "orders": [
+              0,
+              1,
+              2
+            ]
+          },
+          {
+            "seed": 6045,
+            "orders": [
+              2,
+              4
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

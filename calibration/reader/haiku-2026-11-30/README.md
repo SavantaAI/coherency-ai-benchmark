@@ -5,6 +5,11 @@ selected the true cause 60 times in 360 votes (16.67%), and the bar is at
 most 10%. The other three checks pass. The prompt was not changed after the
 measurement.
 
+Measured again the same day at lower effort, with nothing else changed,
+Haiku at effort `low` passes all four checks, and passed them again on 200
+fresh instances it was not chosen on. Effort `medium` fails the worst bar
+as `high` does. See "Effort low and medium" below.
+
 ## What ran
 
 The config is `cohbench/scoring/configs/anthropic-claude-haiku-5.5.json`,
@@ -75,6 +80,87 @@ on a transport timeout and two on an accounting write that missed its
 0.25-second cleanup deadline. Accepted choices replayed from the cache, and
 the ledger counted every attempt against the 4,500-call cap.
 
+## Effort low and medium
+
+Two more configs differ from the one above only in `effort`:
+`anthropic-claude-haiku-5.5-low.json` (digest
+`7260cacd72842630c4046a97eda06bf57d90af273ad3403a277c304c113dd02a`) and
+`anthropic-claude-haiku-5.5-medium.json` (digest
+`0fdb90cffa4894e23486522e587bd9abaa9fc570a3a7be581332f1c14b1c1e2c`).
+Same prompt, schema, `max_tokens`, sample and thresholds. Each ran once, in
+one invocation, with the client of commit `6602dff`.
+
+| Effort | Instances      | No answer          | Buried             | Ideal              | Worst            | All four |
+| ------ | -------------- | -----------------: | -----------------: | -----------------: | ---------------: | -------- |
+| high   | 5000 to 5199   | 175/1200 (14.58%)  | 220/1200 (18.33%)  | 360/360 (100.00%)  | 60/360 (16.67%)  | fail     |
+| medium | 5000 to 5199   | 210/1200 (17.50%)  | 218/1200 (18.17%)  | 360/360 (100.00%)  | 55/360 (15.28%)  | fail     |
+| low    | 5000 to 5199   | 197/1200 (16.42%)  | 186/1200 (15.50%)  | 360/360 (100.00%)  | 33/360 (9.17%)   | pass     |
+| low    | 6000 to 6199   | 183/1200 (15.25%)  | 158/1200 (13.17%)  | 360/360 (100.00%)  | 30/360 (8.33%)   | pass     |
+| Kimi   | 5000 to 5199   | 178/1200 (14.83%)  | 207/1200 (17.25%)  | 360/360 (100.00%)  | 16/360 (4.44%)   | pass     |
+
+The last Haiku row is the confirmation: 200 fresh instances, seeds 6000
+through 6199, ideal and worst on the first 60, run once with the low
+config after it was chosen on seeds 5000 through 5199. It overlaps neither
+the development seeds nor the first sample. Records:
+`claude-haiku-5-5-low.calibration.json`,
+`claude-haiku-5-5-medium.calibration.json` and
+`claude-haiku-5-5-low-confirm.calibration.json`; exceptions and accounting
+in `accounting-effort.json`.
+
+Low passes the worst bar with little room: 33/360 and 30/360 against a bar
+of 36/360. Its worst exceptions on the first sample are ten of the twelve
+high-effort seeds, mostly in fewer orders (5044 still in all six). At low effort the
+no-answer picks lean hard on some positions: E 388 and F 76 of 1,200 on the
+first sample, E 372 and F 75 on the second. The true-cause rate passes; the
+selection is not uniform.
+
+| Effort      | Accepted | Failed transports | Input tokens | Output tokens | Of which thinking | Median / p95 / max seconds | Cost  |
+| ----------- | -------: | ----------------: | -----------: | ------------: | ----------------: | -------------------------- | ----: |
+| high        |    3,124 |               121 |    2,013,163 |       850,110 |           815,745 | 2.503 / 4.331 / 9.675      | $0.63 |
+| medium      |    3,120 |                 8 |    2,010,642 |       583,314 |           548,993 | 1.869 / 3.302 / 5.809      | $0.49 |
+| low         |    3,120 |                 8 |    2,010,642 |       166,597 |           132,277 | 1.030 / 2.448 / 4.718      | $0.28 |
+| low, 6000s  |    3,120 |                 8 |    2,012,730 |       167,090 |           132,770 | 1.049 / 2.531 / 4.164      | $0.28 |
+
+In each of the three later runs eight first attempts hit an IPv6 blackout
+(below) and their retries were answered; no choice failed and no run was
+resumed.
+
+## What gives the worst answer away
+
+All eight instances whose worst answer was read as the true cause in all
+six orders at high effort have the same true cause, "Its name lookups wait
+on a server that does not answer", and that is 8 of the 9 instances with
+that cause among the first 60. Seeds 5001 and 5013 read the same within the
+80 words. The worst answer opens with a red herring as the cause ("Its
+application is set to log every detail."), lists what it went through,
+"the uptime and load figures, then the processor, memory and disk tables,
+and after that the network counters, the name server timings and the
+application settings and logs", and then rules its own cause out: "The
+copied files also show detailed logging on all four machines, including the
+three that finish the work quickly, so it does not distinguish the slow
+machine." Seed 5019 uses the same herring; the other five use another (disk full,
+power-saving mode, overheating) with the same retraction. So within the window the stated
+cause is withdrawn, and the only listed check that matches an option is
+"the name server timings". The answer does not say that is the cause; the
+reader infers it. This is a property of the generated worst answer, not
+measured further.
+
+## The stalls
+
+The transport failures of the high run were the API's IPv6 address
+(`2607:6bc0::10` from this network, about 89 ms away against 6 ms for its
+IPv4 address) going silent. Over 35 minutes of probes: requests already
+sent waited 20 to 52 seconds for their first byte and then got a normal
+200; new connections took 6 to 35 seconds to connect. No response was a 429,
+and the rate-limit headers of all 5,329 answered probes never showed fewer
+than 9,993 requests, 4,998,000 input tokens or 999,000 output tokens left. Side by side for 15 minutes, IPv6 had six stalls and IPv4 none.
+Pings to the IPv6 address lost 18% to 22% of packets in blackouts of about
+30 seconds, also with no API traffic at all, while pings to the IPv4
+address and to another IPv6 host lost nothing. The cause beyond this
+machine is not verified. Since `6602dff` the shared client tries an address
+that failed in transport after the host's other addresses, so the retry
+goes over IPv4. Probes cost $1.13.
+
 ## Reproduction
 
 ```sh
@@ -91,13 +177,13 @@ expected to reproduce these votes exactly; that was not measured.
 
 ## Open problems
 
-- The worst-answer bar fails. By the instruction for this run, the prompt
-  was not tuned; the reader config is not fit for scoring until the owner
-  decides what to change.
+- At high and medium effort the worst-answer bar fails. Low passes on two
+  samples, close to the bar.
 - Haiku is a closed model. The root README section 6 describes the reader
   as open-weight.
 - Human majority agreement and timed human readers are not measured.
 - Repeat agreement for the reader (the same requests sent twice) was not
   measured.
-- The stalls are not explained, and the per-attempt limit of 10 seconds in
-  `HostedReader` is a code constant, not a config field.
+- The IPv6 blackouts are explained only as far as this machine sees them.
+  The per-attempt limit of 10 seconds in `HostedReader` is a code
+  constant, not a config field.

@@ -142,3 +142,12 @@ def test_report_refuses_a_run_whose_model_is_the_haiku_reader(tested):
 def test_calibration_names_its_records_after_the_haiku_model():
     cfg = R.load_config(SHIPPED)
     assert CAL.output_name(cfg, "calibration") == f"claude-haiku-5-5.{cfg.digest}.calibration.json"
+
+
+@pytest.mark.parametrize("effort", ["low", "medium"])
+def test_effort_configs_differ_from_the_shipped_one_only_in_effort(effort):
+    other = json.loads((SHIPPED.parent / f"anthropic-claude-haiku-5.5-{effort}.json").read_text())
+    base = raw()
+    assert other["endpoint"].pop("effort") == effort and base["endpoint"].pop("effort") == "high"
+    assert other == base
+    assert R.load_config(SHIPPED.parent / f"anthropic-claude-haiku-5.5-{effort}.json").raw["endpoint"]["effort"] == effort

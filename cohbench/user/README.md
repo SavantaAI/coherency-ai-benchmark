@@ -362,6 +362,17 @@ What differs from the chat-completions path:
   fails without a retry and the error names the wait. `x-should-retry:
   false` makes any status final; every 4xx other than 429 is final.
 
+On 2026-11-30 the stalls seen in the first Haiku runs were traced to the
+API's IPv6 address from this network: pings to it lost every packet for
+about 30 seconds at a time, several times in 15 minutes, while its IPv4
+address and another IPv6 host answered throughout. Requests in flight then
+waited 20 to 50 seconds and new connections 6 to 35 seconds. The shared
+client, on both protocols, now connects to one resolved address per
+attempt, and an address that failed in transport is tried after the
+host's other addresses for the rest of the process; an HTTP error moves
+nothing. So the one retry goes to the other address, with the same bytes,
+and so do later requests. A host with one address behaves as before.
+
 The limits, the context budget and the prompt are the Kimi config's. The
 launcher's rule holds: a run whose model under test is `claude-haiku-5-5`
 (or `anthropic/claude-haiku-5-5`) is refused with this classifier.

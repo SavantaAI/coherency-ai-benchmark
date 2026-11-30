@@ -1,0 +1,28 @@
+{
+  "format": "cohbench-reader-config",
+  "version": 1,
+  "kind": "hosted",
+  "endpoint": {
+    "base_url": "https://api.anthropic.com/v1",
+    "model": "claude-haiku-5-5",
+    "protocol": "anthropic",
+    "api_version": "2023-06-01",
+    "effort": "low",
+    "provider": null
+  },
+  "expect": {
+    "model": "claude-haiku-5-5",
+    "provider": "anthropic"
+  },
+  "sampling": {
+    "temperature": null,
+    "seed": null,
+    "max_tokens": 8192
+  },
+  "orders": {
+    "count": 6,
+    "seed": 0
+  },
+  "timeout_s": 25,
+  "prompt_sha256": "2869c71e8bbbc42452e87c414f6f433b7fae38f5ebb3536677fcac063d1c9d2b"
+}

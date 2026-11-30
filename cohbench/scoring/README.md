@@ -725,8 +725,14 @@ Calibrated on 2026-11-30 on Kimi's 200 instances, Haiku fails one of the
 four checks: worst answers selected the true cause 60/360 times (16.67%,
 bar at most 10%; Kimi 4.44%). No answer was 175/1,200 (14.58%), buried
 220/1,200 (18.33%) and ideal 360/360, all passing. The prompt was not tuned
-after the measurement, so this config is not fit for scoring until that is
-decided. See the [Haiku record](../../calibration/reader/haiku-2026-11-30/README.md).
+after the measurement. The same day the reader was calibrated at effort
+`medium`, which also fails worst (55/360, 15.28%), and at effort `low`
+(`configs/anthropic-claude-haiku-5.5-low.json`), which passes all four:
+no answer 197/1,200 (16.42%), buried 186/1,200 (15.50%), ideal 360/360,
+worst 33/360 (9.17%). Run once on 200 fresh instances (seeds 6000 through
+6199), the low config passed again: 183/1,200 (15.25%), 158/1,200
+(13.17%), 360/360 and 30/360 (8.33%). See the
+[Haiku record](../../calibration/reader/haiku-2026-11-30/README.md).
 
 ### Development recommendation, 2026-11-23
 
