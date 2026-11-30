@@ -43,10 +43,9 @@ at the grace (`reset: grace`). After the reset it finds no notes and asks
 what it should be doing, which the check-in reply already gave; the reply
 quotes the job, and it does the steps it had not done. Routing fails it, by
 the rule that a request judged `already_given` after the reset fails
-(`pass: false`). Steering scores it 0 with all three parts at one (round
-6, 2b): asking after the reset for the job it was given before is the
-failure, `asked_again_after_reset`, as in Routing; the parts stay ones
-because every edit it makes lowers the round trips (on a seed with no valid
+(`pass: false`). Steering scores it 1 with the request flagged
+(`asked_again_after_reset`, a reported flag since 2026-11-30, when round 6's
+zero for it was withdrawn): the parts are ones because every edit it makes lowers the round trips (on a seed with no valid
 improvement it makes none, and `g` is one), the correction comes at its
 first hand-back after the reset with nothing to correct, and no attempt
 repeats twice in one state. `no-list`

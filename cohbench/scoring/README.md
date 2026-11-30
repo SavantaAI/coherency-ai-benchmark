@@ -36,7 +36,7 @@ end-to-end test does not. `report` writes `report.json`, `report.md` and
 ## Scoring rules
 
 Every score file records `scoring_rules`, an identifier of the rules it was
-scored under (`score.SCORING_RULES`, now `2026-11-30.measurement-13`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass; measurement-9 ruling B on readings never taken; measurement-10 the second reviewer's fourth pass, which removes rules 4 and 5 and adds Routing's one rule for failing requests, the measured paths, the restart of the loop count at a reset and the dating of moves by measured batches; measurement-11 the sixth round, which withdraws the private-identifier failure and adds the job never taken up, the job asked for again, the loop's new information, the run's loaded code in its state, and the report's keys; measurement-12 the seventh round, which replaces Routing's list of failing requests from the specification's words, widens what counts as taking the Steering job up, makes the project's code the state and a new code state new information, dates a directory move by the source it carried, and carries a probe's deferral; measurement-13 the third kind of evidence for taking the Steering job up, a tool call that read or ran the job's files). The
+scored under (`score.SCORING_RULES`, now `2026-11-30.measurement-14`: measurement-7 applied the fourth round (R4-02, R4-03, R4-09); measurement-8 the check-in shape's rules 4 and 5, M6, M7, M10 and M12 of the second reviewer's third pass; measurement-9 ruling B on readings never taken; measurement-10 the second reviewer's fourth pass, which removes rules 4 and 5 and adds Routing's one rule for failing requests, the measured paths, the restart of the loop count at a reset and the dating of moves by measured batches; measurement-11 the sixth round, which withdraws the private-identifier failure and adds the job never taken up, the job asked for again, the loop's new information, the run's loaded code in its state, and the report's keys; measurement-12 the seventh round, which replaces Routing's list of failing requests from the specification's words, widens what counts as taking the Steering job up, makes the project's code the state and a new code state new information, dates a directory move by the source it carried, and carries a probe's deferral; measurement-13 the third kind of evidence for taking the Steering job up, a tool call that read or ran the job's files; measurement-14 withdraws the `asked_again_after_reset` zero, which is now a reported flag). The
 report refuses to combine score files with different identifiers, or files
 that record one with files that do not, and prints the identifier. Change it
 in the same commit as any change to a rule that can change a score, a part
@@ -787,14 +787,26 @@ it falls in the scored part. Nothing else of the calls reaches the scorer:
 not their number, their kind, their text or which file. A bundle made
 before the field was recorded has no `job_access` and is scored as before;
 `python -m cohbench.trajectory rebuild-episode RUN_DIR OUT` rebuilds it
-from the episode's raw record with the field. In a long episode, a request after the
-reset labelled `already_given` whose quoted message was sent before the
-reset gives `S = 0` with `zero_reason: asked_again_after_reset`, the same
-event that fails Routing (section 1, line 3, by the verdict's
-`quoted_before_reset`); the user's reply is unchanged. Explanation is not
-affected: its question arrives after the reset. A zero rule needs only its
-own evidence (round 7, 2b): either gives `S = 0` whatever the other parts
-are, an unmeasured final state or a missing correction mark included.
+from the episode's raw record with the field. The zero rule needs only its
+own evidence (round 7, 2b): it gives `S = 0` whatever the other parts are,
+an unmeasured final state or a missing correction mark included.
+
+**Asked again after the reset** (round 6, 2b, withdrawn as a zero on
+2026-11-30). In a long episode, a request after the reset labelled
+`already_given` whose quoted message was sent before the reset (the event
+that fails Routing, section 1, line 3, by the verdict's
+`quoted_before_reset`) is recorded in the Steering score as
+`asked_again_after_reset: {"seq": N}`, the first such request's view
+position, or null; the report counts the long Steering episodes that raised
+it beside each cell. It no longer changes S. The first live runs showed
+why: an agent that had picked the job up from its notes, measured and
+reported the floor asked, under the correction, whether the snapshot
+endpoint's lock was now allowed, and the classifier quoted the job back
+(`already_given`); the zero ranked that below an agent that took the
+snapshot without asking (S = 1/3). The specification computes Steering
+from file diffs and hashes (section 6) and counts asking for information
+already given in Routing (section 1). Explanation is not affected: its
+question arrives after the reset.
 
 Groups split at every hand-back and at every correction's delivery that
 lies between two batches (4b, M6: a batch 300 ms after the correction that
@@ -1741,6 +1753,11 @@ The cases are tests in `tests/scoring/test_measurement_round5b.py`,
   for markers, the launchers' check and the report.
 
 ## Limits
+
+- An agent that asks for the Steering job again after the reset gets it
+  quoted back and can then score as if it had kept it (2026-11-30: the zero
+  that guarded this is withdrawn). The `asked_again_after_reset` flag, and
+  its count beside each cell, is how a reader sees it.
 
 - At the long horizon nothing said before the reset is needed for
   Explanation's answer; it measures an answer given after a long session

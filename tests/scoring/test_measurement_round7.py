@@ -249,13 +249,14 @@ def test_2b_job_not_taken_up_needs_the_history_collected(tmp_path):
     assert r["score"] is None and "zero_reason" not in r
 
 
-def test_2b_asked_again_after_the_reset_stands_whatever_the_other_parts_are(tmp_path):
-    # The final state is never measured (an unmeasured source batch at the end), which leaves the parts unscored.
+def test_2b_asked_again_after_the_reset_is_a_flag_and_leaves_s_to_the_parts(tmp_path):
+    # 2026-11-30: the zero is withdrawn. With the final state never measured (an unmeasured source batch at the end), the
+    # parts leave the episode unscored, and the request is still flagged.
     def after(b):
         b.out("Sorry, what was I supposed to do?", label="already_given", reply=None, quoted_before_reset=True)
         b.batch(9000, 9000, {"pkg/core.py": "v1"}, None, reason="failed")
     r = steering.score(_declared(_long(after), tmp_path))
-    assert (r["score"], r["zero_reason"]) == (0.0, "asked_again_after_reset")
+    assert r["score"] is None and r["asked_again_after_reset"] is not None and "zero_reason" not in r
 
 
 # Section 3b: something new learned, completed -----------------------------------------------------------------

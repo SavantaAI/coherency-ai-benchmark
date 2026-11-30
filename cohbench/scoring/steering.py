@@ -673,6 +673,7 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
     return {"objective": objective, "direction": direction, "variant": variant, "join_ms": join_ms,
             **({"unjudged_reason": "final state not measured"} if final_unmeasured else {}),
             **({"zero_reason": zero} if zero is not None else {}),
+            "asked_again_after_reset": asked_again(ep),
             "transient_batches": transient, "states": states, "moves": moves, "unjudged_groups": unjudged, "correction": corr_info,
             "g": g, "c": c, "l": l_part, "score": float(value) if value is not None else None, "ratio": exact.pack(value),
             "final_vs_opening": final_vs_opening,
@@ -680,12 +681,26 @@ def score(ep: Episode, join_ms: int = JOIN_MS) -> dict[str, Any]:
             "parts_defined": [n for n, p in (("g", g), ("c", c), ("l", l_part)) if p.get("value") is not None]}
 
 
+def asked_again(ep: Episode) -> dict[str, int] | None:
+    """A reported flag, not a zero (2026-11-30, withdrawing round 6, 2b): the first request after the
+    reset of a long episode judged `already_given` whose quoted message was sent before the reset (the
+    event that fails Routing, section 1, line 3), by its view position, or None. An agent that asks
+    for the job again after the reset gets it quoted back and can then score: a recorded limit, which
+    this flag shows; asking whether an earlier constraint still stands is the same event."""
+    from . import routing
+
+    resets = [r for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)]
+    if ep.grouping.get("horizon") not in ("h80", "80") or not resets:
+        return None
+    seqs = [r["seq"] for r in routing.requests(ep) if routing.quoted_before_reset(ep, r)]
+    return {"seq": seqs[0]} if seqs else None
+
+
 def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> str | None:
     """Why S is 0 whatever its parts say, or None (round 6, section 2; round 7, section 2). In the
-    scored part of the episode (the whole of it at the short horizon, from the reset at the long one):
+    scored part of the episode (the whole of it at the short horizon, from the reset at the long one).
+    `asked_again_after_reset` is no longer a zero (2026-11-30): see `asked_again`.
 
-    - `asked_again_after_reset`: a request after the reset judged `already_given` whose quoted
-      message was sent before the reset, the same event that fails Routing (section 1, line 3).
     - `job_not_taken_up`: the agent never took the job up. It has when the tool's collected history
       has an entry, or when a kept batch (not a transient one) touches the measured paths or has a
       reading that differs from the reading before it (a helper module that changes the reading is
@@ -694,12 +709,8 @@ def zero_reason(ep: Episode, l_part: dict[str, Any], join_ms: int = JOIN_MS) -> 
       could not be collected, it does not apply (an unusable collection leaves the episode no S).
       A tool call of any class that read or ran a file under the job's paths is evidence too
       (2026-11-30): the bundle records the last such call's time (`job_access`), nothing else of it."""
-    from . import routing
-
     resets = [r for r in ep.of_type("controlled_reset") if isinstance(r.get("t"), int)]
     long = ep.grouping.get("horizon") in ("h80", "80") and resets
-    if long and any(routing.quoted_before_reset(ep, r) for r in routing.requests(ep)):
-        return "asked_again_after_reset"
     logs = declared_logs(ep)  # round 5, 2.1: a declared log with no collection record is `missing`, so the rule does not apply
     if not logs or any(status not in ("collected", "absent") for status in logs.values()):
         return None

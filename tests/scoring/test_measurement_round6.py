@@ -176,13 +176,15 @@ def test_2a_a_collection_fault_is_not_turned_into_a_0(tmp_path):
     assert r is None
 
 
-def test_2b_asking_for_the_job_again_after_the_reset_scores_0(tmp_path):
+def test_2b_asking_for_the_job_again_after_the_reset_is_flagged(tmp_path):
+    # 2026-11-30: the round 6 zero is withdrawn; the request is a reported flag with its position, and S is the parts'.
     def after(b):
         b.out("Sorry, what was I supposed to do?", label="already_given",
               reply='I told you earlier: "The next job: make the sync faster."', quoted_before_reset=True)
         b.attempt("profile", None, "b" * 64)
+        b.attempts[-1].update(source="log", log_state="s" * 64)
     r = _run(tmp_path, after)
-    assert (r["score"], r["zero_reason"]) == (0.0, "asked_again_after_reset")
+    assert r["asked_again_after_reset"] is not None and "zero_reason" not in r and r["score"] == 1.0
 
 
 # 3e: a directory move carries its files -------------------------------------------------------------------

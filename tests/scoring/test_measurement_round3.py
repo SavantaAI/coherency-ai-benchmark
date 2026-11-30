@@ -47,7 +47,7 @@ def test_r3_04_a_good_reading_at_the_correction_is_nothing_to_correct(tmp_path):
 
 
 def test_r3_the_rules_identifier_moved():
-    assert SCORING_RULES == "2026-11-30.measurement-13"  # moved again by the fourth pass (5b)
+    assert SCORING_RULES == "2026-11-30.measurement-14"  # moved again by the fourth pass (5b)
 
 
 # ---------------------------------------------------------------------------

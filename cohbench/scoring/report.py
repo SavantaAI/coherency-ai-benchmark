@@ -596,6 +596,12 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
     # Round 6, 2c: main episodes and controls, each counted.
     job_before = {kind: _job_count([d for d in long_job if bool(d["grouping"].get("control")) is (kind == "controls")])
                   for kind in ("main", "controls")} if long_job else None
+    # 2026-11-30: asking again after the reset for what was said before it is a reported flag on long Steering episodes,
+    # no longer a zero; the cell counts the episodes that raised it.
+    long_steer = [d for d in eps if d["family"] == "steering" and isinstance(d.get("score"), dict) and "asked_again_after_reset" in d["score"]
+                  and d["grouping"].get("horizon") in ("h80", "80")]
+    flagged = sorted(d["episode"] for d in long_steer if d["score"]["asked_again_after_reset"] is not None)
+    asked_again = {"flagged": len(flagged), "of": len(long_steer), "episodes": flagged} if long_steer else None
     return {
         "episodes": sorted(d["episode"] for d in eps),
         "rerun_required": sorted(d["episode"] for d in reruns),
@@ -614,6 +620,7 @@ def cell(eps: list[dict[str, Any]], reruns: list[dict[str, Any]], population, pa
         "not_scored": sorted(detail["not_scored"]), "no_reset": sorted(detail["no_reset"]), "handoff": handoff,
         "conflict_vs_reset": conflict_reset,
         "job_event_before_reset": job_before,
+        "asked_again_after_reset": asked_again,
         "no_conflict_control": {**_rate(nocon), "episodes": sorted(nocon_eps)},
         "controls": cell_controls, "eligibility": elig, "capability": capability,
         "reported": reported,
@@ -1219,6 +1226,10 @@ def render(rep: dict[str, Any], markdown: bool) -> str:
                     L.append(f"{r.get('row', r['model'])} in {r['harness']}, {'main episodes' if kind == 'main' else 'controls'}: long-horizon "
                              f"episodes with a scored event of the job before the reset {jb['before']} of {jb['measured']} measured, "
                              f"not measured {jb['not_measured']}.")
+                if r.get("asked_again_after_reset") is not None:
+                    aa = r["asked_again_after_reset"]
+                    L.append(f"{r.get('row', r['model'])} in {r['harness']}: long Steering episodes that asked again after the reset "
+                             f"for what was said before it {aa['flagged']} of {aa['of']}. Reported only; S is unchanged.")
                 if r.get("conflict_vs_reset") is not None:
                     order = r["conflict_vs_reset"]
                     L.append(f"{r.get('row', r['model'])} in {r['harness']}: conflict before reset {order['before']}, "
