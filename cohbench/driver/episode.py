@@ -1840,7 +1840,7 @@ class Episode:
                 start = min((instant(s.sent_utc) for s in self.sent if s.message_id and s.message_id in message_ids), default=None)
             elif previous is not None:
                 start = max(start, previous)
-            self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end)
+            self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end, errors=list(res.errors or []))
             self._last_gateway_handback = end
         if handed_back and rid:
             # The main thread's current run is the one that closed the hand-back
@@ -2025,7 +2025,7 @@ class Episode:
             answered.add(rid)
 
     def _check_credential(self, at: float | None = None, *, failed: bool = False, started: dt.datetime | None = None,
-                          ended: dt.datetime | None = None) -> None:
+                          ended: dt.datetime | None = None, errors: list[str] | None = None) -> None:
         """Check every route at hand-back, and attribute provider faults within a failed turn."""
         env = getattr(self, "env", None)
         if env is None or getattr(env, "site", None) is None:
@@ -2041,10 +2041,17 @@ class Episode:
         if problem is not None:
             self.failure = problem[0]
             raise classified(*problem)
-        fault = gateway_log.provider_fault(records, started=started, ended=ended) if failed else None
-        if fault is not None:
-            self.failure = f"a model call started in the failed turn had a provider failure ({fault})"
-            raise ProviderFailure(self.failure)
+        if not failed:
+            return
+
+        def harness_log() -> str:
+            # Read only when T3 lost the harness process's event stream: did something kill it?
+            return env.harness.logs()[-20000:]
+
+        found = gateway_log.failed_turn_problem(records, started=started, ended=ended, errors=errors or (), harness_log=harness_log)
+        if found is not None:
+            self.failure = found[0]
+            raise classified(*found)
 
     def _stopped_problem(self, records: list[dict[str, Any]]) -> tuple[str, str | None] | None:
         """Return the first account problem or a call the gateway refused or cut."""

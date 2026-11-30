@@ -1624,6 +1624,19 @@ class Relay:
             problem = account_problem(resp.status, data)
             if problem is not None:
                 self.record["account_problem"] = problem
+        if resp.status >= 400:
+            # What kind of error the provider answered with, as closed words, and how long it asked the
+            # client to wait: a provider's rate limit is told from the account's usage limit by these.
+            from .credentials import error_kind
+
+            etype, ecode = error_kind(resp.status, data)
+            if etype:
+                self.record["upstream_error_type"] = etype
+            if ecode:
+                self.record["upstream_error_code"] = ecode
+            retry = (resp.getheader("retry-after") or "").strip()
+            if retry.isdigit():
+                self.record["retry_after_s"] = int(retry)
         projection = getattr(self, "projection", None)
         if projection is not None and not 200 <= resp.status < 300:
             # Whatever the upstream said, the client gets a generic body of

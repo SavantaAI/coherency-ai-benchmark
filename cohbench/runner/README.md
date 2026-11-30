@@ -1832,7 +1832,18 @@ the stopped log at export, a probe copy's gateway; round 5, 1.2):
   internal error): `gateway_refusal`;
 - a failed turn gets `provider_failure` if any model call started in that
   turn gets an upstream 429, 5xx, a transport failure, or an error event
-  in a 200 stream.
+  in a 200 stream; if a call the harness needs to start (the accounts
+  check, the model list) could not reach the provider or got its 5xx; or
+  if T3 lost the harness process's event stream ("The provider event stream
+  closed unexpectedly") and the harness log shows the process was killed
+  from outside (SIGKILL), the host's failure (`gateway_log.failed_turn_problem`).
+  A 429 that names the account's usage limit is `subscription_limit`; any
+  other 429 is the provider's limit. Seen live on 2026-11-30: a model at its
+  limit answered every call `429 rate_limit_error / turn_rate_limit_exceeded`
+  ("Codex is at capacity") with `retry-after`, which Codex and T3 report as
+  "Usage limit reached"; the provider's own words decide, so it is
+  `provider_failure`. T3's error text is used only for what the gateway
+  cannot see: a killed harness process.
 
 Everything else stays the product's behaviour: a turn that fails on its own
 is `harness_failure` and scored. So is an oversized event or body

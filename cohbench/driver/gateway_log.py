@@ -121,13 +121,73 @@ def provider_fault(records: Iterable[dict[str, Any]], *, started: datetime | Non
         error = record.get("gateway_error")
         status = _upstream_status(record)
         if status is not None and (status == 429 or 500 <= status < 600):
-            return f"upstream {status}"
+            kind = "/".join(str(record[k]) for k in ("upstream_error_type", "upstream_error_code") if record.get(k))
+            return f"upstream {status}" + (f" ({kind})" if kind else "")
         if error in PROVIDER_FAULTS:
             return str(error)
         if record.get("upstream_error") and not error:
             return f"transport: {str(record['upstream_error'])[:80]}"
         if status == 200 and record.get("response_error"):
             return "upstream error event"
+    return None
+
+
+# T3's text when it lost the event stream of the harness process, and the
+# harness log's line when that process was killed from outside (observed
+# live on 2026-11-30 under memory pressure: the Codex app server, run with
+# `oom_score_adj` 800, got SIGKILL).
+STREAM_CLOSED = "The provider event stream closed unexpectedly"
+KILLED_FROM_OUTSIDE = "receipt of signal: 'SIGKILL'"
+
+
+def failed_turn_problem(records: Iterable[dict[str, Any]], *, started: datetime | None, ended: datetime | None = None,
+                        errors: Iterable[str] = (), harness_log: Callable[[], str] | None = None) -> tuple[str, str] | None:
+    """Why a failed turn is not the product's own failure, with its rerun
+    reason, or None (round 5, 1.2, as the live runs of 2026-11-30 showed it):
+
+    - a model call started in the turn that the account's usage limit
+      refused (`account_problem`): `subscription_limit`;
+    - one that ended in the provider's 429 or 5xx, or a transport failure
+      (`provider_fault`; a 429 says which kind of limit in its error type
+      and code, a rate limit when not the account's usage): `provider_failure`;
+    - a call the harness needs to start (the accounts check, the model list)
+      that could not reach the provider or got its 5xx: `provider_failure`;
+    - T3 lost the harness process's event stream and the harness log shows
+      the process was killed from outside (SIGKILL): `provider_failure`, the
+      host's failure, not the product's. A crash of its own is not this.
+    """
+    records = [r for r in records if isinstance(r, dict)]
+    if started is None:
+        return None
+    from .usage import instant
+
+    def in_turn(r: dict[str, Any]) -> bool:
+        if not r.get("time"):
+            return False
+        at = instant(r["time"])
+        return at >= started and (ended is None or at <= ended)
+
+    turn = [r for r in records if in_turn(r)]
+    limited = [r for r in turn if _kind(r) and r.get("account_problem")]
+    if limited:
+        return limit_message(limited), "subscription_limit"
+    fault = provider_fault(records, started=started, ended=ended)
+    if fault is not None:
+        return f"a model call started in the failed turn had a provider failure ({fault})", "provider_failure"
+    for r in turn:
+        if _kind(r) or not r.get("method") or not r.get("route_path"):
+            continue
+        status, error = _upstream_status(r), r.get("gateway_error")
+        if error in PROVIDER_FAULTS or (r.get("upstream_error") and not error) or (status is not None and 500 <= status < 600):
+            why = error or (f"upstream {status}" if status else "transport")
+            return f"a call the harness needs to start ({r['route_path']}) could not reach the provider ({why})", "provider_failure"
+    if harness_log is not None and any(STREAM_CLOSED in str(e) for e in errors):
+        try:
+            log = harness_log()
+        except Exception:  # noqa: BLE001 - an unread log proves nothing either way
+            log = ""
+        if KILLED_FROM_OUTSIDE in log:
+            return "the harness process was killed from outside (SIGKILL) and T3 lost its event stream: the host's failure, not the product's", "provider_failure"
     return None
 
 

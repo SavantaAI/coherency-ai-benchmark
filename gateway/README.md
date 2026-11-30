@@ -223,6 +223,13 @@ names that limit: an `error` event of an event-stream 429, or a
 records the reasoning setting it asked for (`reasoning`: OpenAI Responses'
 `reasoning.effort`, Chat Completions' `reasoning_effort`, or Anthropic's
 `thinking` type). Chat Completions leaves an omitted effort unstated.
+Every buffered error answer (status 400 and above) also records the kind
+of error the provider named, as closed words only (`upstream_error_type`,
+`upstream_error_code`; `credentials.error_kind`), never its message or an
+id, and the `retry-after` it asked for in seconds (`retry_after_s`): a
+model at its limit answered `rate_limit_error`, `turn_rate_limit_exceeded`
+with `retry-after: 414` (2026-11-30), which is the provider's rate limit,
+not the account's usage limit.
 The driver ends an episode with an account limit
 episode with end reason `subscription_limit`, one to rerun: the benchmark's
 failure, not the agent's. An ordinary rate limit that the harness retries
