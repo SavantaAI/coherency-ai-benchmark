@@ -848,7 +848,8 @@ def check_handoff(h: ExportHandoff, fake: FakeEpisode) -> list[str]:
         extra = set(r["fields"]) - own
         if extra:
             e.append(f"{where}: undeclared fields {sorted(extra)}")
-        missing = own - set(r["fields"]) - ({"quoted_before_reset"} if r["type"] == "verdict" else set())  # optional, as normalise reads it
+        missing = own - set(r["fields"]) - ({"quoted_before_reset"} if r["type"] == "verdict" else set()) \
+            - ({"unslept_ms"} if r["type"] == "wait" else set())  # optional, as normalise reads them
         if missing:
             e.append(f"{where}: missing fields {sorted(missing)}")
         for k, t in spec.items():

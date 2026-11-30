@@ -261,6 +261,9 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "after_deadline": list(r.after_deadline) if r else [],
         "overruns": {"count": len(r.overruns) if r else 0, "total_ms": sum(x["overrun_ms"] for x in r.overruns) if r else 0,
                      "waits": list(r.overruns) if r else []},
+        # `--fast-user-waits` (2026-11-30): whether it was on, and the scheduled user wait not slept (counted as elapsed).
+        "fast_user_waits": {"on": cfg.fast_user_waits, "unslept_ms": sum(ms for _at, ms in r._unslept) if r else 0,
+                            "waits": len(r._unslept) if r else 0},
         "timings": {"started_utc": started_utc, "ended_utc": ended_utc, "wall_s": round(wall_s, 3),
                     "episode_end_utc": end.get("utc"), "duration_ms": end.get("elapsed_ms"),
                     "excluded": [{"start_utc": i.start_utc, "end_utc": i.end_utc, "reason": i.reason} for i in excluded]},

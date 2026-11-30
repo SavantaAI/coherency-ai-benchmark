@@ -110,7 +110,8 @@ def scorer_view(traj: Trajectory) -> Trajectory:
                         # left uncharged is charged up to the end.
                         out["_us_end"] = cut
                         out["ended"] = "budget_cutoff" if end["reason"] == "budget_cutoff" else "episode_end"
-                        span = max(0, clock(cut, "the end of a wait") - clock(u, "a wait"))
+                        # 2026-11-30: the part of the delay the runner did not sleep counts with the span.
+                        span = max(0, clock(cut, "the end of a wait") - clock(u, "a wait")) + (e.get("unslept_ms") or 0)
                         out["charged_ms"] = span if out.get("charged_ms") is None else max(0, min(out["charged_ms"], span))
                 if et == "handback":
                     out.pop("kind", None)

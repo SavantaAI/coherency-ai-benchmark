@@ -490,8 +490,12 @@ def validate(doc: Any, view: Trajectory | None = None, changes: Any = None, obse
     # may differ by.
     lim = ((doc.get("budget") or {}).get("limits") or {}).get("elapsed_ms") if isinstance(doc.get("budget"), dict) else None
     timed = any(x.get("type") == "budget_cutoff" and x.get("budget") == "time" for x in ev)
-    if end_ok and end["reason"] == "budget_cutoff" and timed and _int(lim) and abs(end["duration_ms"] - lim) > TIME_CUTOFF_TOLERANCE_MS:
-        e.append(f"end: a time cutoff ends at the deadline; duration {end['duration_ms']} ms, elapsed limit {lim} ms")
+    # 2026-11-30: the runner counts the scheduled wait it did not sleep (`unslept_ms`) as elapsed, so its deadline comes
+    # that much earlier on the recorded clock.
+    unslept = sum(x["unslept_ms"] for x in ev if x.get("type") == "wait" and _int(x.get("unslept_ms")))
+    if end_ok and end["reason"] == "budget_cutoff" and timed and _int(lim) and abs(end["duration_ms"] + unslept - lim) > TIME_CUTOFF_TOLERANCE_MS:
+        e.append(f"end: a time cutoff ends at the deadline; duration {end['duration_ms']} ms"
+                 + (f" and {unslept} ms not slept" if unslept else "") + f", elapsed limit {lim} ms")
     if consumed is not None:
         charged = sum(x["charged_ms"] for x in ev if x.get("type") == "wait" and _int(x.get("charged_ms")))
         if charged != consumed["user_wait_ms"]:
