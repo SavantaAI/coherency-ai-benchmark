@@ -119,12 +119,15 @@ def create_agent_network(name: str, registry) -> dict:
 UPSTREAM_RANGE = "10.213"
 
 
-def create_upstream_network(name: str, *, internal: bool) -> str:
+def create_upstream_network(name: str, *, internal: bool, runner=None) -> str:
     """The network between the gateway and its upstream, on a /24 of its own
-    in `UPSTREAM_RANGE` (internal for the scripted server). Returns the subnet."""
+    in `UPSTREAM_RANGE` (internal for the scripted server). Returns the subnet.
+    `runner`: the caller's `docker` runner (the site's), so what stands in
+    for it in a test stands in here too."""
+    runner = runner or run
     for _ in range(60):
         subnet = f"{UPSTREAM_RANGE}.{secrets.randbelow(256)}.0/24"
-        proc = run(["network", "create", *(["--internal"] if internal else []), "--subnet", subnet, name], check=False, timeout=120)
+        proc = runner(["network", "create", *(["--internal"] if internal else []), "--subnet", subnet, name], check=False, timeout=120)
         if proc.returncode == 0:
             return subnet
         if "overlap" not in proc.stderr.lower():
