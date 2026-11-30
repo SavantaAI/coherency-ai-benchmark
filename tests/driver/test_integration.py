@@ -993,3 +993,82 @@ def test_round8_codex_s_approval_request_is_approved_at_once_and_mapped(workspac
         assert ok_export(out)
         traj = [json.loads(line) for line in (Path(out["dest"]) / "trajectory" / "trajectory.jsonl").read_text().splitlines()]
         assert [(e["kind"], e["status"]) for e in traj if e.get("type") == "approval"] == [("command", "ok")]
+
+
+def test_the_container_scan_finds_a_planted_needle_wherever_docker_export_did():
+    """The key scan reads a container's image layers (once per image and
+    credential) and the paths it changed, instead of one `docker export`
+    stream. A planted needle is found exactly where the export found it,
+    in each place a file can be; a file deleted from an image layer is still
+    found (the image is scanned whole), which the export missed: stricter,
+    never weaker."""
+    import uuid
+
+    from cohbench.env import fsscan
+    from cohbench.env.docker import KeySource, scan_command, scan_ok
+
+    secret = "sk-ant-api03-" + uuid.uuid4().hex.upper() * 3 + "AA"
+    key = KeySource(Path("/nonexistent/planted"), secret)
+    made: list[tuple[str, str]] = []
+
+    def start(image: str = "alpine:3.20") -> str:
+        name = f"cbscan-{uuid.uuid4().hex[:10]}"
+        run(["run", "-d", "--name", name, "--network", "none", image, "sleep", "600"], timeout=120)
+        made.append(("container", name))
+        return name
+
+    def both(name: str) -> tuple[bool, bool]:
+        old = scan_ok(scan_command(["export", name], key.needle_map()))
+        new = fsscan.scan_container(name, key)["ok"]
+        return old, new
+
+    try:
+        clean = start()
+        assert both(clean) == (True, True)
+        added = start()
+        run(["exec", added, "sh", "-c", f"mkdir -p /root/deep/er && echo token={secret} > /root/deep/er/new.txt"], timeout=60)
+        assert both(added) == (False, False)  # a new file in a new directory
+        changed = start()
+        run(["exec", changed, "sh", "-c", f"echo {secret} >> /etc/motd"], timeout=60)
+        assert both(changed) == (False, False)  # an image file the container changed
+        image = f"cbscan-img:{uuid.uuid4().hex[:10]}"
+        run(["commit", added, image], timeout=120)
+        made.append(("image", image))
+        layered = start(image)
+        assert both(layered) == (False, False)  # the needle in an image layer
+        run(["exec", layered, "rm", "/root/deep/er/new.txt"], timeout=60)
+        assert both(layered) == (True, False)  # deleted from the image's layer: the export missed it, the image scan does not
+        running = start()
+        run(["exec", running, "sh", "-c", f"echo {secret} > /tmp/later"], timeout=60)
+        assert fsscan.scan_container(running, key)["found"] and run(["inspect", "--format", "{{.State.Paused}}", running], timeout=60).stdout.strip() == "false"
+    finally:
+        for kind, name in reversed(made):
+            run(["rm", "-f", name] if kind == "container" else ["rmi", "-f", name], check=False, timeout=120)
+
+
+def test_a_needle_in_the_main_container_makes_the_probe_snapshot_unavailable(images, workspace, tmp_path):
+    """The probe snapshot scan reads what the commit froze beyond the image's
+    layers from a never-started container of the committed image: a needle
+    the main container wrote is found there and the copy never starts."""
+    from cohbench.env import Environment, ProbeUnavailable
+    from cohbench.env.docker import KeySource
+
+    secret = "sk-ant-api03-" + "N" * 93 + "AA"
+    key = KeySource(tmp_path / "none", secret)
+    script = {"version": 1, "handlers": [{"steps": [], "final": "ok"}]}
+    env = Environment(images, Upstream("scripted", key=key, script=script), workspace=workspace, manifest=manifest_for(workspace), watcher=WSPEC, out_dir=tmp_path / "env")
+    try:
+        env.start()
+        clean = env.probe_copy(upstream=Upstream("scripted", key=key, script=script))
+        assert clean.snapshot_scan[0]["image_ok"] and clean.snapshot_scan[0]["layer_paths"] > 0
+        clean.close()
+        env.harness.exec(["sh", "-c", f"mkdir -p /home/node/.cache/x && echo {secret} > /home/node/.cache/x/held"], user="node")
+        with pytest.raises(ProbeUnavailable, match="snapshot key scan") as e:
+            env.probe_copy(upstream=Upstream("scripted", key=key, script=script))
+        assert '"key_found": true' in str(e.value)
+    finally:
+        from cohbench.env import KeyLeak
+
+        with pytest.raises(KeyLeak):  # and the main container's own scan at close finds it too
+            env.close()
+    assert not env.registry.items()

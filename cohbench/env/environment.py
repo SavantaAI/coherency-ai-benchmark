@@ -36,9 +36,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import checks, gitclean, volume, workspace as wsp
+from . import checks, fsscan, gitclean, volume, workspace as wsp
 from .docker import (Container, DockerError, DockerTimeout, GateFailed, KeyLeak, Registry, bounded, bounded_subprocess, container_state, cp_in, key_hits,
-                     image_info, needle_hits, no_deadline, one_file_tar, tree_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_image_save, scan_ok, tar_member_hits, write_scanned)
+                     image_info, no_deadline, one_file_tar, tree_tar, deadline as docker_deadline, opaque_name, require_stopped, run, scan_command, scan_ok, tar_member_hits, write_scanned)
 from .images import Images
 from .placeholder import Login, file_time
 from .site import PI_MODELS_PATH, REPO_ROOT, Site, Upstream, start_site
@@ -327,10 +327,16 @@ class Environment:
         `baseline` limits the name check under the harness directories to the
         entries present at the segment's startup (a probe copy)."""
         out: dict[str, Any] = {}
-        out["verify"] = checks.verify(site.gateway.name, c.name, flushed=site.flushed)
+        # The gateway's verify and the bridge probe are independent and each waits on the kernel's
+        # address resolution: run at once, judged in the same order as before.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            verified = pool.submit(checks.verify, site.gateway.name, c.name, flushed=site.flushed)
+            bridged = pool.submit(checks.bridge_unreachable, c, site.bridge["bridge_ip"])
+            out["verify"], out["bridge"] = verified.result(), bridged.result()
         if not out["verify"]["ok"]:
             raise GateFailed("gateway verify", {k: v for k, v in out["verify"].items() if k != "output"})
-        out["bridge"] = checks.bridge_unreachable(c, site.bridge["bridge_ip"])
         if not out["bridge"]["ok"]:
             raise GateFailed("the bridge address answers from the harness container", out["bridge"])
         out["identity"] = checks.identity(c, site.gateway_ip)
@@ -589,10 +595,14 @@ class Environment:
         key = key or self.upstream.key
         if key is None:
             return None
-        exp = scan_command(["export", c.name], key.needle_map())
+        # What `docker export` holds, read as the image's layers (scanned once per image and credential)
+        # and the paths the container changed (cohbench/env/fsscan.py): the same bytes, a fraction of the stream.
+        fs = fsscan.scan_container(c.name, key)
         vol = scan_command(["cp", f"{c.name}:{self.workspace_path}", "-"], key.needle_map())
         inspect_hit = key.found_in(run(["inspect", c.name], timeout=60).stdout)
-        out = {"container": c.name, "export_bytes": exp["bytes"], "export_ok": scan_ok(exp), "volume_bytes": vol["bytes"], "volume_ok": scan_ok(vol), "inspect_clean": not inspect_hit}
+        out = {"container": c.name, "export_bytes": fs["bytes"], "export_ok": fs["ok"], "image_cached": fs["image_cached"],
+               "changed_entries": fs["changed_entries"], "paths_read": fs["paths_read"],
+               "volume_bytes": vol["bytes"], "volume_ok": scan_ok(vol), "inspect_clean": not inspect_hit}
         self.note("key scan", **out)
         if not (out["export_ok"] and out["volume_ok"] and out["inspect_clean"]):
             raise KeyLeak(f"the key scan of {c.name} did not pass")
@@ -640,6 +650,8 @@ class Environment:
             try:
                 run(["pause", main.container.name], timeout=60)
                 run(["commit", "--pause=false", main.container.name, tag], timeout=600)
+                # What the commit froze beyond the image's layers, listed in the same pause (the snapshot scan reads it).
+                committed = fsscan.changed_paths(main.container.name)
                 volume.clone(main.volume, vol, self.images.harness, reg)
                 same = volume.listing(main.volume, self.images.harness, reg) == volume.listing(vol, self.images.harness, reg)
             finally:
@@ -658,16 +670,25 @@ class Environment:
             keys = [k for k in (self.upstream.key, upstream.key) if k is not None]
             keys = [k for i, k in enumerate(keys) if all(k.secret != o.secret for o in keys[:i])]
             copy.snapshot_scan = []
+            # The committed image is the main container's image plus the layer the commit wrote: the
+            # image's layers are scanned once per image and credential, the layer's paths are read
+            # from a never-started container of the committed image (what the commit froze).
+            frozen = reg.add("container", opaque_name())
+            run(["create", "--name", frozen, "--network", "none", "--entrypoint", "true", tag], timeout=120)
+            base = run(["inspect", "--format", "{{.Image}}", main.container.name], timeout=60).stdout.strip()
             for k in keys:
-                img = scan_image_save(tag, k)
+                img = fsscan.image_clean(base, k)
+                layer = fsscan.scan_paths(frozen, fsscan.cover(committed), k)
                 files = volume.scan_files(vol, self.images.harness, reg, k)
                 git = volume.scan_git_objects_volume(vol, self.images.harness, reg, k.needle_map())
-                rec = {"image_ok": scan_ok(img) and not img["undecodable"] and img["error"] is None, "image_bytes": img["bytes"],
-                       "files_ok": files["ok"], "files": files["members"], "git_ok": git["ok"], "git_repositories": git["repositories"]}
+                rec = {"image_ok": img["ok"] and layer["ok"], "image_bytes": img["bytes"] + layer["bytes"], "image_cached": img["cached"],
+                       "layer_paths": layer["paths"], "files_ok": files["ok"], "files": files["members"], "git_ok": git["ok"], "git_repositories": git["repositories"]}
                 copy.snapshot_scan.append(rec)
                 if not (rec["image_ok"] and rec["files_ok"] and rec["git_ok"]):
-                    leak = needle_hits(img["hits"]) or files["found"] or any(git["hits"].values())
+                    leak = img.get("found") or layer["found"] or files["found"] or any(git["hits"].values())
                     raise ProbeUnavailable("snapshot key scan", {"key_found": bool(leak), **rec})
+                fsscan.mark_clean(fsscan.image_id(tag), k)  # its layers are now proven clean: the copy's scan reads only its own changes
+            reg.remove("container", frozen)
             stage = "site"
             copy.site = start_site(f"copy-{n}", upstream, self.out_dir / f"site-copy-{n}", reg, gateway_image=self.images.gateway, scripted_image=self.images.scripted)
             for role, name in copy.site.names.items():
