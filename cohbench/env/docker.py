@@ -401,10 +401,7 @@ class Registry:
 
     def _remove(self, kind: str, name: str) -> dict:
         res: dict = {kind: name, "confirmed_absent": False}
-        # A network can keep an endpoint for a while after its containers are removed, longer on a
-        # busy machine (twenty episodes at once left some behind after two tries): more tries for it.
-        attempts = 6 if kind == "network" else 2
-        for attempt in range(attempts):
+        for attempt in range(2):
             try:
                 res = _REMOVERS[kind](name)
             except Exception as exc:  # recorded; the caller decides
@@ -413,8 +410,7 @@ class Registry:
             if res["confirmed_absent"]:
                 self.forget(kind, name)
                 break
-            if attempt + 1 < attempts:
-                time.sleep(1 if kind != "network" else min(5, attempt + 1))
+            time.sleep(1)
         self.results.append(res)
         return res
 
