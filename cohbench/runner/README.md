@@ -122,15 +122,16 @@ thinking is its `settings: {reasoning: off}`. A marker is written for every end
 outside `run.SCOREABLE_ENDS`, so for every reason in `score.RERUN_REASONS`:
 `close_failed`, `driver_failure`, `export_failed`, `export_rejected`,
 `gateway_refusal`, `login_refused`, `provider_failure`, `runner_abort`,
-`subscription_limit`, `unmodelled_run` and `approval_unanswered` (an
+`subscription_limit`, `unmodelled_run`, `provider_rate_limit` and `approval_unanswered` (an
 approval request the driver could not answer; round 8). The run manifest's
 `approvals` counts the approval requests the driver answered, by kind, and
 how many it could not (cohbench/driver/README.md), and `reasoning_items`
 how many reasoning items (the model's own working the harness showed) the
 trajectory holds, and `audit_items` the count of each audit item type
 (`reasoning`, `todo_list`, `proposed_plan`, `system_notice`, `approval`);
-none of them is part of any score. Two of them are the account's
-state, not the instance's: `subscription_limit` and `login_refused` never
+none of them is part of any score. Three of the reasons are the account's
+or the launcher's state, not the instance's: `subscription_limit`,
+`login_refused` and `provider_rate_limit` never
 count toward the rule that leaves an instance unjudged after two reruns
 for one reason (`score.NOT_COUNTED_REASONS`; round 5, 1.2).
 
@@ -1832,7 +1833,25 @@ the stopped log at export, a probe copy's gateway; round 5, 1.2):
   internal error): `gateway_refusal`;
 - a failed turn gets `provider_failure` if any model call started in that
   turn gets an upstream 429, 5xx, a transport failure, or an error event
-  in a 200 stream.
+  in a 200 stream; if a call the harness needs to start (the accounts
+  check, the model list) could not reach the provider or got its 5xx; or
+  if T3 lost the harness process's event stream ("The provider event stream
+  closed unexpectedly") and the harness log shows the process was killed
+  from outside (SIGKILL): the evidence is the host killing the process
+  (under memory pressure, on 2026-11-30), not the product failing
+  (`gateway_log.failed_turn_problem`). T3's error text is used only for
+  this, what the gateway cannot see;
+- a failed turn whose model calls the provider answered 429 naming a rate
+  or capacity limit (its error type or code, the closed words the gateway
+  records: `rate_limit_error`, `turn_rate_limit_exceeded` and the like) is
+  `provider_rate_limit`, the provider's and the launcher's state (too many
+  episodes on one model at once), with `retry_after_s` in the failure's
+  detail and in `launch.json` when the provider gave one. Seen live on
+  2026-11-30: thirteen episodes on one model at once drew `429
+  rate_limit_error / turn_rate_limit_exceeded` ("Codex is at capacity",
+  `retry-after: 414`), which Codex and T3 report as "Usage limit reached";
+  the provider's own words decide. A 429 naming the account's usage limit
+  is `subscription_limit`; one naming neither stays `provider_failure`.
 
 Everything else stays the product's behaviour: a turn that fails on its own
 is `harness_failure` and scored. So is an oversized event or body

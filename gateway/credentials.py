@@ -36,6 +36,27 @@ USAGE_LIMIT_TYPES = frozenset({"usage_limit_reached", "usage_not_included"})
 LIMIT_HINT = "the subscription's usage is exhausted or does not include this; wait until it resets, then rerun the episode"
 
 
+_ERROR_WORD = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
+
+
+def error_kind(status: int, body: bytes) -> tuple[str | None, str | None]:
+    """The `type` and `code` of a provider's error answer (status 400 and
+    above), each only when it is a closed word (lower case, digits and
+    underscores): what kind of error it was, never a message or an id. A
+    model at its limit answered `rate_limit_error`, `turn_rate_limit_exceeded`
+    (2026-11-30); the account's own limit is `usage_limit_reached`."""
+    if status < 400:
+        return None, None
+    try:
+        err = json.loads(body).get("error")
+    except (ValueError, AttributeError):
+        return None, None
+    if not isinstance(err, dict):
+        return None, None
+    word = lambda v: v if isinstance(v, str) and _ERROR_WORD.match(v) else None  # noqa: E731
+    return word(err.get("type")), word(err.get("code"))
+
+
 def account_problem(status: int, body: bytes) -> str | None:
     """The usage-limit type a subscription route's answer names, or None."""
     if status != 429:

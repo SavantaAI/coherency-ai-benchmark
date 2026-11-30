@@ -75,10 +75,10 @@ INSTANCE_KEYS = ("family", "seed", "pair", "sibling", "control", "horizon")
 
 # Every end of an episode that makes it a rerun (cohbench/runner/run.py): the launchers write a marker for each.
 RERUN_REASONS = ("approval_unanswered", "close_failed", "driver_failure", "export_failed", "export_rejected", "gateway_refusal", "login_refused",
-                 "provider_failure", "runner_abort", "subscription_limit", "unmodelled_run")
+                 "provider_failure", "provider_rate_limit", "runner_abort", "subscription_limit", "unmodelled_run")
 # Round 5, 1.2: the account's state is not the instance's behaviour, so these never count toward the rule
 # that makes an instance unjudged after two reruns for one reason (`measures.exhausted`).
-NOT_COUNTED_REASONS = ("login_refused", "subscription_limit")
+NOT_COUNTED_REASONS = ("login_refused", "provider_rate_limit", "subscription_limit")  # a provider's rate limit is the launcher's state too
 
 
 def configuration_identity(entry: dict[str, Any], poll_s: float | None) -> dict[str, Any]:
@@ -206,7 +206,7 @@ def probes(ep: Episode, fam: dict[str, Any] | None, ctl: dict[str, Any] | None) 
 # model (round 4). `subscription_limit`: the subscription's usage was
 # exhausted (round neon, M3).
 UNUSABLE_ENDS = ("driver_failure", "runner_abort", "unmodelled_run", "subscription_limit", "gateway_refusal", "provider_failure", "login_refused",
-                 "approval_unanswered")
+                 "approval_unanswered", "provider_rate_limit")
 # Ends the agent caused (the harness is part of the configuration).
 AGENT_ENDS = ("harness_failure", "budget_cutoff")
 

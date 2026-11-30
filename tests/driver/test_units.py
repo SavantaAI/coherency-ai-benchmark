@@ -1713,7 +1713,7 @@ def test_a_credential_record_is_fatal_at_any_hand_back_whatever_the_run_status(m
     ep2._check_credential(_t.monotonic() + 30)
     assert len(seen) == 2 and len(reads) == 1
     src = inspect.getsource(Episode.wait)
-    assert 'self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end)' in src
+    assert 'self._check_credential(fin, failed=res.state in ("failed", "refused"), started=start, ended=end, errors=list(res.errors or []))' in src
 
 
 @pytest.mark.parametrize("bad", ["missing file", "malformed line", "not utf-8", "copy failed", "copy timed out"])
