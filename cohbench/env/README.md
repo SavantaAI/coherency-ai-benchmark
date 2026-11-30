@@ -134,7 +134,10 @@ out_dir/watcher/segment-1      <-bind-   watcher            no network; workspac
   (`checks.create_upstream_network`): outside Docker's default address pools,
   which hold about thirty networks and ran out at about twenty episodes at
   once. With the agent networks' 150 subnets, addresses no longer bound how
-  many episodes run at once.
+  many episodes run at once. A network is removed with up to six tries
+  and a growing pause (other resources two): on a busy machine a network can
+  keep an endpoint for a while after its containers are gone, and twenty
+  episodes at once left some behind after two tries.
 - **Gateway.** `gateway/` in transparent mode with one route, bodies stored.
   Its log directory is a host bind mount written by its uid 10001 (the
   scripted server's by uid 10002), which the host user may not read on
