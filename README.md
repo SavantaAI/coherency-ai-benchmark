@@ -255,8 +255,10 @@ Fixed before the first ranked run. If any of these hold, the benchmark's claim f
 Unit tests (about 4,200, no Docker, no model calls):
 
 ```sh
-uv run --with pytest pytest tests -q -m "not integration and not slow"
+uv run pytest tests -q -m "not integration and not slow"
 ```
+
+The suite runs in parallel and keeps its heavy fixtures between sessions in the system's temporary directory. Add `-n 0` to run in one process, and set `COHBENCH_TEST_CACHE=off` to rebuild the fixtures.
 
 Generate the development suite, then run every instance with the scripted ideal and worst agents through the runner, the scorers and the report:
 
