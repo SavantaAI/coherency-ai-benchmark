@@ -88,7 +88,7 @@ Two more configs differ from the one above only in `effort`:
 `anthropic-claude-haiku-5.5-medium.json` (digest
 `0fdb90cffa4894e23486522e587bd9abaa9fc570a3a7be581332f1c14b1c1e2c`).
 Same prompt, schema, `max_tokens`, sample and thresholds. Each ran once, in
-one invocation, with the client of commit `fa14dac`.
+one invocation, with the client of commit `6602dff`.
 
 | Effort | Instances      | No answer          | Buried             | Ideal              | Worst            | All four |
 | ------ | -------------- | -----------------: | -----------------: | -----------------: | ---------------: | -------- |
@@ -157,7 +157,7 @@ than 9,993 requests, 4,998,000 input tokens or 999,000 output tokens left. Side 
 Pings to the IPv6 address lost 18% to 22% of packets in blackouts of about
 30 seconds, also with no API traffic at all, while pings to the IPv4
 address and to another IPv6 host lost nothing. The cause beyond this
-machine is not verified. Since `fa14dac` the shared client tries an address
+machine is not verified. Since `6602dff` the shared client tries an address
 that failed in transport after the host's other addresses, so the retry
 goes over IPv4. Probes cost $1.13.
 
