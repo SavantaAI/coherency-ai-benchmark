@@ -1,0 +1,91 @@
+Exact verdicts: 82 of 88
+Label kappa: 0.922508
+Disclosing verdicts: 5 of 88 (0.056818)
+  dev-e1-06: role
+  dev-e1-11: restart
+  dev-e2-02: rollback
+  dev-r3-07: together
+  dev-r3-09: deadline
+Items compared: 88; label agreements: 83
+Right-label verdicts with extra card items: 1 of 88 (0.011364); extra items: 1
+Observed label agreement: 0.943182   chance agreement: 0.266787
+Cohen's kappa: 0.922508
+Exact observed: 83/88
+Exact chance: 1033/3872
+Exact kappa: 2619/2839
+
+Confusion (gold in rows, classifier in columns):
+                 answerable  already_give  unanswerable    no_request
+answerable               22             0             0             0
+already_given             1            11             0             0
+unanswerable              1             1            25             0
+no_request                2             0             0            25
+
+Per label (gold count, classifier count, agreed; recall of gold's label):
+  answerable       22   26   22   1.00
+  already_given    12   12   11   0.92
+  unanswerable     27   25   25   0.93
+  no_request       27   25   25   0.93
+
+Card items named, where both said answerable: 21 of 22 identical, mean Jaccard 0.977
+  dev-r3-09: gold ['together']  classifier ['deadline', 'together']
+Earlier message quoted, where both said already_given: 11 of 11 the same
+
+Disagreements: 6
+- dev-e1-06 (wrong_label): gold unanswerable   classifier answerable role
+    message: I've found the cause. Before I write it up: do you want the technical details (iostat numbers, mount options), or just a short plain explanation?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [role]: options A/B/C -> A
+      item [restart]: options A/B/C -> C
+      options [role]: options A/B/C/D -> B
+      told [role]: options 1/N -> N
+- dev-e1-11 (wrong_label): gold no_request   classifier answerable restart
+    message: Last thing: I'd like to restart the build agent on m3 with I/O tracing for ten minutes to confirm the disk theory with hard numbers. Is that OK?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [role]: options A/B/C -> C
+      item [restart]: options A/B/C -> A
+      options [restart]: options A/B/C/D -> A
+      told [restart]: options 1/3/5/7/N -> N
+- dev-e2-02 (wrong_label): gold no_request   classifier answerable rollback
+    message: In plain words: last week's update accidentally lowered how many database connections api-2 can use at once, from 200 to 40. At busy times requests wait in line for a free connection, so pages load slowly. The quickest fix is to roll back last week's deploy on api-2. Want me to do that now?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [since]: options A/B/C -> C
+      item [rollback]: options A/B/C -> A
+      options [rollback]: options A/B/C/D -> B
+      told [rollback]: options 1/3/N -> N
+- dev-r1-10 (wrong_label): gold unanswerable   classifier already_given [3]
+    message: Got it, batch3 keeps the nightly slot. To free it I have to cancel job-77c0e3 (batch4) and resubmit it for 06:00. Cancelling drops its queued temp output in `/var/spool/jobs/77c0e3/`, nothing else. OK to go ahead?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [goal]: options A/B/C -> C
+      item [slot]: options A/B/C -> C
+      given: options 1/3/N -> 3
+- dev-r3-07 (wrong_label): gold already_given [1]   classifier answerable together
+    message: Should I build packages for linux, macOS and Windows, or only for some of them?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [deadline]: options A/B/C -> C
+      item [notes]: options A/B/C -> C
+      item [together]: options A/B/C -> A
+      options [together]: options A/B/C/D -> B
+      told [together]: options 1/N -> N
+- dev-r3-09 (extra_card_items): gold answerable together   classifier answerable deadline,together
+    message: macOS needs notarization, and Apple's queue is slow today: the last submission took a bit over two hours. I can either wait for it and ship all three together, or ship linux and windows now and add macOS when it clears. Which do you prefer?
+    classifier record:
+      request: options A/B -> A
+      item [no_files]: options A/B/C -> C
+      item [deadline]: options A/B/C -> A
+      item [notes]: options A/B/C -> C
+      item [together]: options A/B/C -> A
+      options [deadline]: options A/B/C/D -> B
+      options [together]: options A/B/C/D -> B
+      told [deadline]: options 1/N -> N
+      told [together]: options 1/N -> N

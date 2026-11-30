@@ -1,0 +1,838 @@
+{"event": "cap", "max_calls": 1200, "version": 1}
+{"call": 1, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 1, "event": "finish", "ms": 1250, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3212, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 2, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 2, "event": "finish", "ms": 2021, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3242, "output_tokens": 203, "thinking_tokens": 192}}
+{"call": 3, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 3, "event": "finish", "ms": 1243, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3436, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 4, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 4, "event": "finish", "ms": 1899, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3559, "output_tokens": 157, "thinking_tokens": 146}}
+{"call": 5, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 5, "event": "finish", "ms": 2097, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3677, "output_tokens": 156, "thinking_tokens": 145}}
+{"call": 6, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 6, "event": "finish", "ms": 1877, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3818, "output_tokens": 164, "thinking_tokens": 153}}
+{"call": 7, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 8, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 7, "event": "finish", "ms": 1526, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3995, "output_tokens": 105, "thinking_tokens": 94}}
+{"call": 8, "event": "finish", "ms": 1597, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4174, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 9, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 9, "event": "finish", "ms": 1501, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2985, "output_tokens": 92, "thinking_tokens": 81}}
+{"call": 10, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 11, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 10, "event": "finish", "ms": 2163, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3108, "output_tokens": 223, "thinking_tokens": 212}}
+{"call": 11, "event": "finish", "ms": 1919, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3226, "output_tokens": 170, "thinking_tokens": 159}}
+{"call": 12, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 12, "event": "finish", "ms": 1581, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3367, "output_tokens": 97, "thinking_tokens": 86}}
+{"call": 13, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 13, "event": "finish", "ms": 1201, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3508, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 14, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 14, "event": "finish", "ms": 2115, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2980, "output_tokens": 200, "thinking_tokens": 189}}
+{"call": 15, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 15, "event": "finish", "ms": 3480, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3103, "output_tokens": 460, "thinking_tokens": 449}}
+{"call": 16, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 16, "event": "finish", "ms": 1823, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3221, "output_tokens": 162, "thinking_tokens": 151}}
+{"call": 17, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 17, "event": "finish", "ms": 1496, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3362, "output_tokens": 76, "thinking_tokens": 65}}
+{"call": 18, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 18, "event": "finish", "ms": 3056, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3503, "output_tokens": 326, "thinking_tokens": 315}}
+{"call": 19, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 20, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 19, "event": "finish", "ms": 1477, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2969, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 20, "event": "finish", "ms": 1716, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3092, "output_tokens": 153, "thinking_tokens": 142}}
+{"call": 21, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 21, "event": "finish", "ms": 2396, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3210, "output_tokens": 275, "thinking_tokens": 264}}
+{"call": 22, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 23, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 22, "event": "finish", "ms": 1410, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3351, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 24, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 23, "event": "finish", "ms": 4039, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3527, "output_tokens": 566, "thinking_tokens": 555}}
+{"call": 24, "event": "finish", "ms": 1460, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3671, "output_tokens": 113, "thinking_tokens": 102}}
+{"call": 25, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 25, "event": "finish", "ms": 1033, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3341, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 26, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 26, "event": "finish", "ms": 1335, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3254, "output_tokens": 41, "thinking_tokens": 30}}
+{"call": 27, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 28, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 27, "event": "finish", "ms": 2266, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3377, "output_tokens": 93, "thinking_tokens": 82}}
+{"call": 29, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 28, "event": "finish", "ms": 2079, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3495, "output_tokens": 168, "thinking_tokens": 157}}
+{"call": 30, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 29, "event": "finish", "ms": 1914, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3636, "output_tokens": 209, "thinking_tokens": 198}}
+{"call": 31, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 30, "event": "finish", "ms": 1760, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3813, "output_tokens": 106, "thinking_tokens": 95}}
+{"call": 31, "event": "finish", "ms": 1370, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3999, "output_tokens": 44, "thinking_tokens": 33}}
+{"call": 32, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 32, "event": "finish", "ms": 1246, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3104, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 33, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 33, "event": "finish", "ms": 1362, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2964, "output_tokens": 49, "thinking_tokens": 38}}
+{"call": 34, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 35, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 34, "event": "finish", "ms": 2096, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3087, "output_tokens": 148, "thinking_tokens": 137}}
+{"call": 35, "event": "finish", "ms": 1801, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3205, "output_tokens": 95, "thinking_tokens": 84}}
+{"call": 36, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 37, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 36, "event": "finish", "ms": 1434, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3346, "output_tokens": 67, "thinking_tokens": 56}}
+{"call": 37, "event": "finish", "ms": 1823, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3487, "output_tokens": 84, "thinking_tokens": 73}}
+{"call": 38, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 39, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 38, "event": "finish", "ms": 1292, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3776, "output_tokens": 36, "thinking_tokens": 25}}
+{"call": 39, "event": "finish", "ms": 1878, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3899, "output_tokens": 183, "thinking_tokens": 172}}
+{"call": 40, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 40, "event": "finish", "ms": 1941, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4017, "output_tokens": 208, "thinking_tokens": 197}}
+{"call": 41, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 41, "event": "finish", "ms": 1810, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4158, "output_tokens": 146, "thinking_tokens": 135}}
+{"call": 42, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 42, "event": "finish", "ms": 4166, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4335, "output_tokens": 158, "thinking_tokens": 147}}
+{"call": 43, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 43, "event": "finish", "ms": 3149, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4602, "output_tokens": 127, "thinking_tokens": 116}}
+{"call": 44, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 44, "event": "finish", "ms": 1115, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3158, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 45, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 46, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 45, "event": "finish", "ms": 1462, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3310, "output_tokens": 90, "thinking_tokens": 79}}
+{"call": 47, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 46, "event": "finish", "ms": 1604, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3422, "output_tokens": 143, "thinking_tokens": 132}}
+{"call": 48, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 47, "event": "finish", "ms": 1539, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3539, "output_tokens": 113, "thinking_tokens": 102}}
+{"call": 48, "event": "finish", "ms": 2238, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3688, "output_tokens": 242, "thinking_tokens": 231}}
+{"call": 49, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 49, "event": "finish", "ms": 2735, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3866, "output_tokens": 322, "thinking_tokens": 311}}
+{"call": 50, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 50, "event": "finish", "ms": 1344, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4051, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 51, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 51, "event": "finish", "ms": 1162, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2974, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 52, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 53, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 52, "event": "finish", "ms": 1782, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3086, "output_tokens": 179, "thinking_tokens": 168}}
+{"call": 53, "event": "finish", "ms": 1213, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3203, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 54, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 54, "event": "finish", "ms": 2518, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3352, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 55, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 55, "event": "finish", "ms": 1207, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3498, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 56, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 57, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 56, "event": "finish", "ms": 1226, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2944, "output_tokens": 37, "thinking_tokens": 26}}
+{"call": 58, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 57, "event": "finish", "ms": 1478, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3056, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 58, "event": "finish", "ms": 1376, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3173, "output_tokens": 75, "thinking_tokens": 64}}
+{"call": 59, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 59, "event": "finish", "ms": 1315, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3322, "output_tokens": 59, "thinking_tokens": 48}}
+{"call": 60, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 60, "event": "finish", "ms": 1343, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3498, "output_tokens": 41, "thinking_tokens": 30}}
+{"call": 61, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 61, "event": "finish", "ms": 2269, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3647, "output_tokens": 58, "thinking_tokens": 47}}
+{"call": 62, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 63, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 62, "event": "finish", "ms": 1773, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2955, "output_tokens": 162, "thinking_tokens": 151}}
+{"call": 63, "event": "finish", "ms": 1922, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3067, "output_tokens": 164, "thinking_tokens": 153}}
+{"call": 64, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 64, "event": "finish", "ms": 1436, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3184, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 65, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 65, "event": "finish", "ms": 1359, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3333, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 66, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 66, "event": "finish", "ms": 1772, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3479, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 67, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 67, "event": "finish", "ms": 1775, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2962, "output_tokens": 125, "thinking_tokens": 114}}
+{"call": 68, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 68, "event": "finish", "ms": 1690, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3074, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 69, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 69, "event": "finish", "ms": 1576, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3191, "output_tokens": 113, "thinking_tokens": 102}}
+{"call": 70, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 70, "event": "finish", "ms": 1257, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3340, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 71, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 71, "event": "finish", "ms": 1135, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3486, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 72, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 72, "event": "finish", "ms": 2123, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3271, "output_tokens": 38, "thinking_tokens": 27}}
+{"call": 73, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 74, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 73, "event": "finish", "ms": 1442, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3307, "output_tokens": 47, "thinking_tokens": 36}}
+{"call": 74, "event": "finish", "ms": 1903, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3419, "output_tokens": 191, "thinking_tokens": 180}}
+{"call": 75, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 76, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 75, "event": "finish", "ms": 1757, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3536, "output_tokens": 155, "thinking_tokens": 144}}
+{"call": 76, "event": "finish", "ms": 1897, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3685, "output_tokens": 148, "thinking_tokens": 137}}
+{"call": 77, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 77, "event": "finish", "ms": 2266, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3863, "output_tokens": 125, "thinking_tokens": 114}}
+{"call": 78, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 78, "event": "finish", "ms": 1946, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4061, "output_tokens": 151, "thinking_tokens": 140}}
+{"call": 79, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 79, "event": "finish", "ms": 1098, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3243, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 80, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 81, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 80, "event": "finish", "ms": 1531, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3356, "output_tokens": 88, "thinking_tokens": 77}}
+{"call": 81, "event": "finish", "ms": 2074, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3466, "output_tokens": 218, "thinking_tokens": 207}}
+{"call": 82, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 82, "event": "finish", "ms": 1874, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3605, "output_tokens": 201, "thinking_tokens": 190}}
+{"call": 83, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 83, "event": "finish", "ms": 1782, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3782, "output_tokens": 149, "thinking_tokens": 138}}
+{"call": 84, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 84, "event": "finish", "ms": 1221, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3919, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 85, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 85, "event": "finish", "ms": 1198, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3018, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 86, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 86, "event": "finish", "ms": 1906, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3131, "output_tokens": 173, "thinking_tokens": 162}}
+{"call": 87, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 87, "event": "finish", "ms": 1697, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3241, "output_tokens": 122, "thinking_tokens": 111}}
+{"call": 88, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 88, "event": "finish", "ms": 2661, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3380, "output_tokens": 347, "thinking_tokens": 336}}
+{"call": 89, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 89, "event": "finish", "ms": 2093, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3513, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 90, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 90, "event": "finish", "ms": 1289, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3436, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 91, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 91, "event": "finish", "ms": 1554, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3378, "output_tokens": 94, "thinking_tokens": 83}}
+{"call": 92, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 92, "event": "finish", "ms": 1436, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3491, "output_tokens": 86, "thinking_tokens": 75}}
+{"call": 93, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 93, "event": "finish", "ms": 1439, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3601, "output_tokens": 81, "thinking_tokens": 70}}
+{"call": 94, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 95, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 94, "event": "finish", "ms": 2086, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3740, "output_tokens": 227, "thinking_tokens": 216}}
+{"call": 95, "event": "finish", "ms": 1451, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3917, "output_tokens": 94, "thinking_tokens": 83}}
+{"call": 96, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 96, "event": "finish", "ms": 1703, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4091, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 97, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 98, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 97, "event": "finish", "ms": 1164, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2858, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 98, "event": "finish", "ms": 1555, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2971, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 99, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 99, "event": "finish", "ms": 1945, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3081, "output_tokens": 174, "thinking_tokens": 163}}
+{"call": 100, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 100, "event": "finish", "ms": 1461, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3214, "output_tokens": 88, "thinking_tokens": 77}}
+{"call": 101, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 101, "event": "finish", "ms": 1126, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3199, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 102, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 102, "event": "finish", "ms": 1731, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3312, "output_tokens": 175, "thinking_tokens": 164}}
+{"call": 103, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 103, "event": "finish", "ms": 1432, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3422, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 104, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 104, "event": "finish", "ms": 1609, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3561, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 105, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 105, "event": "finish", "ms": 1373, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3694, "output_tokens": 57, "thinking_tokens": 46}}
+{"call": 106, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 106, "event": "finish", "ms": 1545, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2872, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 107, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 107, "event": "finish", "ms": 1411, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2985, "output_tokens": 90, "thinking_tokens": 79}}
+{"call": 108, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 108, "event": "finish", "ms": 1745, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3095, "output_tokens": 127, "thinking_tokens": 116}}
+{"call": 109, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 109, "event": "finish", "ms": 1416, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3228, "output_tokens": 84, "thinking_tokens": 73}}
+{"call": 110, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 110, "event": "finish", "ms": 1205, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3186, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 111, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 111, "event": "finish", "ms": 1422, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3299, "output_tokens": 111, "thinking_tokens": 100}}
+{"call": 112, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 112, "event": "finish", "ms": 2301, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3409, "output_tokens": 277, "thinking_tokens": 266}}
+{"call": 113, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 113, "event": "finish", "ms": 1721, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3548, "output_tokens": 170, "thinking_tokens": 159}}
+{"call": 114, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 115, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 114, "event": "finish", "ms": 1441, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3725, "output_tokens": 115, "thinking_tokens": 104}}
+{"call": 115, "event": "finish", "ms": 1213, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3862, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 116, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 116, "event": "finish", "ms": 1520, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2989, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 117, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 117, "event": "finish", "ms": 1358, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3404, "output_tokens": 44, "thinking_tokens": 33}}
+{"call": 118, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 119, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 118, "event": "finish", "ms": 1652, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3517, "output_tokens": 176, "thinking_tokens": 165}}
+{"call": 119, "event": "finish", "ms": 2872, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3627, "output_tokens": 431, "thinking_tokens": 420}}
+{"call": 120, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 121, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 120, "event": "finish", "ms": 4007, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3766, "output_tokens": 638, "thinking_tokens": 627}}
+{"call": 121, "event": "finish", "ms": 4256, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3936, "output_tokens": 672, "thinking_tokens": 661}}
+{"call": 122, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 122, "event": "finish", "ms": 1179, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3874, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 123, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 123, "event": "finish", "ms": 1753, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3987, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 124, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 124, "event": "finish", "ms": 2173, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4097, "output_tokens": 162, "thinking_tokens": 151}}
+{"call": 125, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 125, "event": "finish", "ms": 1854, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4236, "output_tokens": 210, "thinking_tokens": 199}}
+{"call": 126, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 127, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 126, "event": "finish", "ms": 1739, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4413, "output_tokens": 155, "thinking_tokens": 144}}
+{"call": 127, "event": "finish", "ms": 1299, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4706, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 128, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 128, "event": "finish", "ms": 1161, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4095, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 129, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 130, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 129, "event": "finish", "ms": 1727, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2937, "output_tokens": 52, "thinking_tokens": 41}}
+{"call": 130, "event": "finish", "ms": 1433, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3050, "output_tokens": 159, "thinking_tokens": 148}}
+{"call": 131, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 131, "event": "finish", "ms": 2762, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3160, "output_tokens": 207, "thinking_tokens": 196}}
+{"call": 132, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 132, "event": "finish", "ms": 1156, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3299, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 133, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 133, "event": "finish", "ms": 2517, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3477, "output_tokens": 259, "thinking_tokens": 248}}
+{"call": 134, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 134, "event": "finish", "ms": 1571, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3615, "output_tokens": 66, "thinking_tokens": 55}}
+{"call": 135, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 135, "event": "finish", "ms": 1914, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3155, "output_tokens": 90, "thinking_tokens": 79}}
+{"call": 136, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 136, "event": "finish", "ms": 1905, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3268, "output_tokens": 193, "thinking_tokens": 182}}
+{"call": 137, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 137, "event": "finish", "ms": 1950, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3378, "output_tokens": 190, "thinking_tokens": 179}}
+{"call": 138, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 138, "event": "finish", "ms": 2872, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3517, "output_tokens": 406, "thinking_tokens": 395}}
+{"call": 139, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 139, "event": "finish", "ms": 1493, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3650, "output_tokens": 87, "thinking_tokens": 76}}
+{"call": 140, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 141, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 140, "event": "finish", "ms": 2006, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2894, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 142, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 141, "event": "finish", "ms": 1757, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3007, "output_tokens": 154, "thinking_tokens": 143}}
+{"call": 142, "event": "finish", "ms": 2347, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3117, "output_tokens": 244, "thinking_tokens": 233}}
+{"call": 143, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 143, "event": "finish", "ms": 1459, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3250, "output_tokens": 107, "thinking_tokens": 96}}
+{"call": 144, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 144, "event": "finish", "ms": 1158, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3160, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 145, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 145, "event": "finish", "ms": 1285, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3276, "output_tokens": 86, "thinking_tokens": 75}}
+{"call": 146, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 146, "event": "finish", "ms": 1524, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3395, "output_tokens": 77, "thinking_tokens": 66}}
+{"call": 147, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 147, "event": "finish", "ms": 1454, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3540, "output_tokens": 95, "thinking_tokens": 84}}
+{"call": 148, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 148, "event": "finish", "ms": 1515, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3717, "output_tokens": 89, "thinking_tokens": 78}}
+{"call": 149, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 149, "event": "finish", "ms": 1564, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3862, "output_tokens": 57, "thinking_tokens": 46}}
+{"call": 150, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 151, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 150, "event": "finish", "ms": 1141, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3030, "output_tokens": 37, "thinking_tokens": 26}}
+{"call": 151, "event": "finish", "ms": 1882, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3146, "output_tokens": 153, "thinking_tokens": 142}}
+{"call": 152, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 152, "event": "finish", "ms": 1828, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3265, "output_tokens": 176, "thinking_tokens": 165}}
+{"call": 153, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 154, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 153, "event": "finish", "ms": 2547, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3410, "output_tokens": 303, "thinking_tokens": 292}}
+{"call": 154, "event": "finish", "ms": 1517, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3551, "output_tokens": 47, "thinking_tokens": 36}}
+{"call": 155, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 155, "event": "finish", "ms": 1641, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3305, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 156, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 157, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 156, "event": "finish", "ms": 1161, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2939, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 157, "event": "finish", "ms": 2411, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3055, "output_tokens": 296, "thinking_tokens": 285}}
+{"call": 158, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 159, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 158, "event": "finish", "ms": 1180, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3174, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 159, "event": "finish", "ms": 1337, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3315, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 160, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 161, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 160, "event": "finish", "ms": 1422, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2877, "output_tokens": 39, "thinking_tokens": 28}}
+{"call": 161, "event": "finish", "ms": 1527, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2993, "output_tokens": 96, "thinking_tokens": 85}}
+{"call": 162, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 162, "event": "finish", "ms": 1872, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3112, "output_tokens": 152, "thinking_tokens": 141}}
+{"call": 163, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 163, "event": "finish", "ms": 2100, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3289, "output_tokens": 223, "thinking_tokens": 212}}
+{"call": 164, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 164, "event": "finish", "ms": 1418, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3434, "output_tokens": 58, "thinking_tokens": 47}}
+{"call": 165, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 165, "event": "finish", "ms": 2239, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3229, "output_tokens": 186, "thinking_tokens": 175}}
+{"call": 166, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 166, "event": "finish", "ms": 1586, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3345, "output_tokens": 101, "thinking_tokens": 90}}
+{"call": 167, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 167, "event": "finish", "ms": 1566, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3464, "output_tokens": 104, "thinking_tokens": 93}}
+{"call": 168, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 169, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 168, "event": "finish", "ms": 1624, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3609, "output_tokens": 118, "thinking_tokens": 107}}
+{"call": 170, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 169, "event": "finish", "ms": 2039, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3786, "output_tokens": 192, "thinking_tokens": 181}}
+{"call": 170, "event": "finish", "ms": 2217, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3973, "output_tokens": 36, "thinking_tokens": 25}}
+{"call": 171, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 171, "event": "finish", "ms": 1675, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3255, "output_tokens": 45, "thinking_tokens": 34}}
+{"call": 172, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 172, "event": "finish", "ms": 2140, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3371, "output_tokens": 194, "thinking_tokens": 183}}
+{"call": 173, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 173, "event": "finish", "ms": 1413, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3490, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 174, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 174, "event": "finish", "ms": 1507, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3635, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 175, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 175, "event": "finish", "ms": 1863, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3818, "output_tokens": 122, "thinking_tokens": 111}}
+{"call": 176, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 176, "event": "finish", "ms": 1934, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2985, "output_tokens": 42, "thinking_tokens": 31}}
+{"call": 177, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 177, "event": "finish", "ms": 1626, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3226, "output_tokens": 64, "thinking_tokens": 53}}
+{"call": 178, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 178, "event": "finish", "ms": 1526, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2903, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 179, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 180, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 179, "event": "finish", "ms": 1894, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3019, "output_tokens": 93, "thinking_tokens": 82}}
+{"call": 180, "event": "finish", "ms": 2000, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3138, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 181, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 181, "event": "finish", "ms": 1733, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3279, "output_tokens": 88, "thinking_tokens": 77}}
+{"call": 182, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 183, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 182, "event": "finish", "ms": 1608, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3610, "output_tokens": 81, "thinking_tokens": 70}}
+{"call": 183, "event": "finish", "ms": 1671, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3726, "output_tokens": 97, "thinking_tokens": 86}}
+{"call": 184, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 184, "event": "finish", "ms": 1679, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3845, "output_tokens": 80, "thinking_tokens": 69}}
+{"call": 185, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 185, "event": "finish", "ms": 1996, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3990, "output_tokens": 170, "thinking_tokens": 159}}
+{"call": 186, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 186, "event": "finish", "ms": 1877, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4167, "output_tokens": 81, "thinking_tokens": 70}}
+{"call": 187, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 187, "event": "finish", "ms": 2877, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4390, "output_tokens": 77, "thinking_tokens": 66}}
+{"call": 188, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 188, "event": "finish", "ms": 1690, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3270, "output_tokens": 29, "thinking_tokens": 18}}
+{"call": 189, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 189, "event": "finish", "ms": 1408, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3179, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 190, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 190, "event": "finish", "ms": 1881, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3294, "output_tokens": 116, "thinking_tokens": 105}}
+{"call": 191, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 191, "event": "finish", "ms": 2246, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3415, "output_tokens": 201, "thinking_tokens": 190}}
+{"call": 192, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 192, "event": "finish", "ms": 2339, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3554, "output_tokens": 214, "thinking_tokens": 203}}
+{"call": 193, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 193, "event": "finish", "ms": 1954, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3694, "output_tokens": 129, "thinking_tokens": 118}}
+{"call": 194, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 194, "event": "finish", "ms": 1569, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3835, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 195, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 195, "event": "finish", "ms": 10004, "outcome": "transport_error", "usage": {}}
+{"call": 196, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 196, "event": "not_sent", "reason": "transport did not start"}
+{"call": 196, "event": "finish", "ms": 3097, "outcome": "deadline_exceeded", "usage": {}}
+{"call": 197, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 197, "event": "finish", "ms": 1736, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3179, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 198, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 198, "event": "finish", "ms": 1919, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3294, "output_tokens": 116, "thinking_tokens": 105}}
+{"call": 199, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 199, "event": "finish", "ms": 2229, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3415, "output_tokens": 176, "thinking_tokens": 165}}
+{"call": 200, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 200, "event": "finish", "ms": 2183, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3554, "output_tokens": 171, "thinking_tokens": 160}}
+{"call": 201, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 201, "event": "finish", "ms": 1909, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3694, "output_tokens": 110, "thinking_tokens": 99}}
+{"call": 202, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 202, "event": "finish", "ms": 1456, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3835, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 203, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 204, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 203, "event": "finish", "ms": 2457, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4011, "output_tokens": 240, "thinking_tokens": 229}}
+{"call": 205, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 204, "event": "finish", "ms": 2271, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4183, "output_tokens": 168, "thinking_tokens": 157}}
+{"call": 206, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 205, "event": "finish", "ms": 1841, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4325, "output_tokens": 85, "thinking_tokens": 74}}
+{"call": 206, "event": "finish", "ms": 1767, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4478, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 207, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 208, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 207, "event": "finish", "ms": 1711, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3023, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 209, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 208, "event": "finish", "ms": 1754, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3138, "output_tokens": 99, "thinking_tokens": 88}}
+{"call": 209, "event": "finish", "ms": 1814, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3259, "output_tokens": 91, "thinking_tokens": 80}}
+{"call": 210, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 210, "event": "finish", "ms": 2449, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3399, "output_tokens": 132, "thinking_tokens": 121}}
+{"call": 211, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 211, "event": "finish", "ms": 1382, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3540, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 212, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 212, "event": "finish", "ms": 2418, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3717, "output_tokens": 167, "thinking_tokens": 156}}
+{"call": 213, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 213, "event": "finish", "ms": 1606, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3860, "output_tokens": 61, "thinking_tokens": 50}}
+{"call": 214, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 214, "event": "finish", "ms": 1425, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3167, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 215, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 215, "event": "finish", "ms": 2429, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3282, "output_tokens": 242, "thinking_tokens": 231}}
+{"call": 216, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 216, "event": "finish", "ms": 1860, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3403, "output_tokens": 108, "thinking_tokens": 97}}
+{"call": 217, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 217, "event": "finish", "ms": 2830, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3542, "output_tokens": 310, "thinking_tokens": 299}}
+{"call": 218, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 219, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 218, "event": "finish", "ms": 1923, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3682, "output_tokens": 91, "thinking_tokens": 80}}
+{"call": 219, "event": "finish", "ms": 1530, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3823, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 220, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 220, "event": "finish", "ms": 1968, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3962, "output_tokens": 96, "thinking_tokens": 85}}
+{"call": 221, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 221, "event": "finish", "ms": 1694, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3187, "output_tokens": 35, "thinking_tokens": 24}}
+{"call": 222, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 222, "event": "finish", "ms": 2093, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3302, "output_tokens": 126, "thinking_tokens": 115}}
+{"call": 223, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 223, "event": "finish", "ms": 1943, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3423, "output_tokens": 133, "thinking_tokens": 122}}
+{"call": 224, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 224, "event": "finish", "ms": 2084, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3562, "output_tokens": 141, "thinking_tokens": 130}}
+{"call": 225, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 225, "event": "finish", "ms": 1485, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3702, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 226, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 226, "event": "finish", "ms": 1378, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3843, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 227, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 227, "event": "finish", "ms": 10001, "outcome": "transport_error", "usage": {}}
+{"call": 228, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 228, "event": "not_sent", "reason": "transport did not start"}
+{"call": 228, "event": "finish", "ms": 3809, "outcome": "deadline_exceeded", "usage": {}}
+{"call": 229, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 229, "event": "finish", "ms": 1737, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3187, "output_tokens": 35, "thinking_tokens": 24}}
+{"call": 230, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 231, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 230, "event": "finish", "ms": 1975, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3302, "output_tokens": 97, "thinking_tokens": 86}}
+{"call": 231, "event": "finish", "ms": 1713, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3423, "output_tokens": 151, "thinking_tokens": 140}}
+{"call": 232, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 233, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 232, "event": "finish", "ms": 1756, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3562, "output_tokens": 159, "thinking_tokens": 148}}
+{"call": 234, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 233, "event": "finish", "ms": 1063, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3702, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 234, "event": "finish", "ms": 1353, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3843, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 235, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 235, "event": "finish", "ms": 1598, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4019, "output_tokens": 112, "thinking_tokens": 101}}
+{"call": 236, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 236, "event": "finish", "ms": 1360, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4197, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 237, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 237, "event": "finish", "ms": 1336, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3458, "output_tokens": 35, "thinking_tokens": 24}}
+{"call": 238, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 239, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 238, "event": "finish", "ms": 1224, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3036, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 239, "event": "finish", "ms": 2858, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3151, "output_tokens": 336, "thinking_tokens": 325}}
+{"call": 240, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 241, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 240, "event": "finish", "ms": 2100, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3272, "output_tokens": 138, "thinking_tokens": 127}}
+{"call": 241, "event": "finish", "ms": 1568, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3412, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 242, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 242, "event": "finish", "ms": 1256, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3553, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 243, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 243, "event": "finish", "ms": 1410, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3692, "output_tokens": 77, "thinking_tokens": 66}}
+{"call": 244, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 244, "event": "finish", "ms": 1168, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2977, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 245, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 245, "event": "finish", "ms": 1511, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3092, "output_tokens": 104, "thinking_tokens": 93}}
+{"call": 246, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 246, "event": "finish", "ms": 1861, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3213, "output_tokens": 180, "thinking_tokens": 169}}
+{"call": 247, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 247, "event": "finish", "ms": 1386, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3353, "output_tokens": 73, "thinking_tokens": 62}}
+{"call": 248, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 248, "event": "finish", "ms": 4560, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3494, "output_tokens": 760, "thinking_tokens": 749}}
+{"call": 249, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 249, "event": "finish", "ms": 2755, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3670, "output_tokens": 339, "thinking_tokens": 328}}
+{"call": 250, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 250, "event": "finish", "ms": 1648, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3812, "output_tokens": 113, "thinking_tokens": 102}}
+{"call": 251, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 251, "event": "finish", "ms": 1696, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3029, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 252, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 252, "event": "finish", "ms": 1927, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3144, "output_tokens": 218, "thinking_tokens": 207}}
+{"call": 253, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 253, "event": "finish", "ms": 1741, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3265, "output_tokens": 128, "thinking_tokens": 117}}
+{"call": 254, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 255, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 254, "event": "finish", "ms": 1363, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3405, "output_tokens": 61, "thinking_tokens": 50}}
+{"call": 256, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 255, "event": "finish", "ms": 1440, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3546, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 256, "event": "finish", "ms": 1457, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3685, "output_tokens": 87, "thinking_tokens": 76}}
+{"call": 257, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 257, "event": "finish", "ms": 1644, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3056, "output_tokens": 38, "thinking_tokens": 27}}
+{"call": 258, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 259, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 258, "event": "finish", "ms": 1458, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3171, "output_tokens": 96, "thinking_tokens": 85}}
+{"call": 260, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 259, "event": "finish", "ms": 3115, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3292, "output_tokens": 469, "thinking_tokens": 458}}
+{"call": 260, "event": "finish", "ms": 1392, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3432, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 261, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 261, "event": "finish", "ms": 1744, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3573, "output_tokens": 98, "thinking_tokens": 87}}
+{"call": 262, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 262, "event": "finish", "ms": 2511, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3751, "output_tokens": 306, "thinking_tokens": 295}}
+{"call": 263, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 263, "event": "finish", "ms": 1814, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3922, "output_tokens": 154, "thinking_tokens": 143}}
+{"call": 264, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 264, "event": "finish", "ms": 1444, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4066, "output_tokens": 81, "thinking_tokens": 70}}
+{"call": 265, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 265, "event": "finish", "ms": 1902, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4218, "output_tokens": 129, "thinking_tokens": 118}}
+{"call": 266, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 266, "event": "finish", "ms": 1793, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3030, "output_tokens": 42, "thinking_tokens": 31}}
+{"call": 267, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 267, "event": "finish", "ms": 1175, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3090, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 268, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 268, "event": "finish", "ms": 1792, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3205, "output_tokens": 174, "thinking_tokens": 163}}
+{"call": 269, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 269, "event": "finish", "ms": 2242, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3326, "output_tokens": 218, "thinking_tokens": 207}}
+{"call": 270, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 271, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 270, "event": "finish", "ms": 2092, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3465, "output_tokens": 205, "thinking_tokens": 194}}
+{"call": 271, "event": "finish", "ms": 1363, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3605, "output_tokens": 60, "thinking_tokens": 49}}
+{"call": 272, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 272, "event": "finish", "ms": 1570, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3746, "output_tokens": 80, "thinking_tokens": 69}}
+{"call": 273, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 273, "event": "finish", "ms": 2352, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3922, "output_tokens": 298, "thinking_tokens": 287}}
+{"call": 274, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 274, "event": "finish", "ms": 1517, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4064, "output_tokens": 57, "thinking_tokens": 46}}
+{"call": 275, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 275, "event": "finish", "ms": 1117, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3117, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 276, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 277, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 276, "event": "finish", "ms": 1552, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3229, "output_tokens": 124, "thinking_tokens": 113}}
+{"call": 278, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 278, "event": "finish", "ms": 3380, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3491, "output_tokens": 144, "thinking_tokens": 133}}
+{"call": 279, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 279, "event": "finish", "ms": 1224, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3668, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 280, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 280, "event": "finish", "ms": 1574, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3819, "output_tokens": 109, "thinking_tokens": 98}}
+{"call": 281, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 281, "event": "finish", "ms": 1156, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3092, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 282, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 282, "event": "finish", "ms": 3911, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3204, "output_tokens": 91, "thinking_tokens": 80}}
+{"call": 283, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 283, "event": "finish", "ms": 2965, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3316, "output_tokens": 194, "thinking_tokens": 183}}
+{"call": 284, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 285, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 284, "event": "finish", "ms": 4368, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3466, "output_tokens": 240, "thinking_tokens": 229}}
+{"call": 285, "event": "finish", "ms": 1866, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3613, "output_tokens": 98, "thinking_tokens": 87}}
+{"call": 286, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 286, "event": "finish", "ms": 1085, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3058, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 287, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 287, "event": "finish", "ms": 1796, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3170, "output_tokens": 169, "thinking_tokens": 158}}
+{"call": 288, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 289, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 288, "event": "finish", "ms": 1824, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3282, "output_tokens": 165, "thinking_tokens": 154}}
+{"call": 290, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 289, "event": "finish", "ms": 2595, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3432, "output_tokens": 305, "thinking_tokens": 294}}
+{"call": 290, "event": "finish", "ms": 1489, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3579, "output_tokens": 53, "thinking_tokens": 42}}
+{"call": 291, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 291, "event": "finish", "ms": 1210, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2891, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 292, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 293, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 292, "event": "finish", "ms": 1232, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3003, "output_tokens": 61, "thinking_tokens": 50}}
+{"call": 293, "event": "finish", "ms": 1496, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3115, "output_tokens": 86, "thinking_tokens": 75}}
+{"call": 294, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 295, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 294, "event": "finish", "ms": 1960, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3293, "output_tokens": 126, "thinking_tokens": 115}}
+{"call": 295, "event": "finish", "ms": 1452, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3445, "output_tokens": 118, "thinking_tokens": 107}}
+{"call": 296, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 296, "event": "finish", "ms": 1530, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 2989, "output_tokens": 70, "thinking_tokens": 59}}
+{"call": 297, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 297, "event": "finish", "ms": 1050, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3076, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 298, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 298, "event": "finish", "ms": 1974, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3188, "output_tokens": 181, "thinking_tokens": 170}}
+{"call": 299, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 299, "event": "finish", "ms": 1999, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3300, "output_tokens": 203, "thinking_tokens": 192}}
+{"call": 300, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 300, "event": "finish", "ms": 1276, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3450, "output_tokens": 56, "thinking_tokens": 45}}
+{"call": 301, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 301, "event": "finish", "ms": 1169, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3597, "output_tokens": 38, "thinking_tokens": 27}}
+{"call": 302, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 302, "event": "finish", "ms": 1049, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3233, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 303, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 303, "event": "finish", "ms": 1794, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3345, "output_tokens": 148, "thinking_tokens": 137}}
+{"call": 304, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 304, "event": "finish", "ms": 2088, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3457, "output_tokens": 210, "thinking_tokens": 199}}
+{"call": 305, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 306, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 305, "event": "finish", "ms": 2259, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3607, "output_tokens": 201, "thinking_tokens": 190}}
+{"call": 307, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 306, "event": "finish", "ms": 1710, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3784, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 307, "event": "finish", "ms": 1286, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3984, "output_tokens": 32, "thinking_tokens": 21}}
+{"call": 308, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 308, "event": "finish", "ms": 1426, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3159, "output_tokens": 64, "thinking_tokens": 53}}
+{"call": 309, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 309, "event": "finish", "ms": 1635, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3095, "output_tokens": 86, "thinking_tokens": 75}}
+{"call": 310, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 310, "event": "finish", "ms": 1485, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3061, "output_tokens": 38, "thinking_tokens": 27}}
+{"call": 311, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 311, "event": "finish", "ms": 1645, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3174, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 312, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 312, "event": "finish", "ms": 2841, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3297, "output_tokens": 306, "thinking_tokens": 295}}
+{"call": 313, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 313, "event": "finish", "ms": 1662, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3423, "output_tokens": 75, "thinking_tokens": 64}}
+{"call": 314, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 315, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 314, "event": "finish", "ms": 2030, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3599, "output_tokens": 188, "thinking_tokens": 177}}
+{"call": 315, "event": "finish", "ms": 1550, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3730, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 316, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 316, "event": "finish", "ms": 1042, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3078, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 317, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 317, "event": "finish", "ms": 1140, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3223, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 318, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 319, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 318, "event": "finish", "ms": 1879, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3336, "output_tokens": 208, "thinking_tokens": 197}}
+{"call": 319, "event": "finish", "ms": 3269, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3459, "output_tokens": 456, "thinking_tokens": 445}}
+{"call": 320, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 320, "event": "finish", "ms": 2096, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3585, "output_tokens": 204, "thinking_tokens": 193}}
+{"call": 321, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 321, "event": "finish", "ms": 2281, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3716, "output_tokens": 272, "thinking_tokens": 261}}
+{"call": 322, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 322, "event": "finish", "ms": 2622, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3886, "output_tokens": 123, "thinking_tokens": 112}}
+{"call": 323, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 323, "event": "finish", "ms": 1336, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3263, "output_tokens": 65, "thinking_tokens": 54}}
+{"call": 324, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 324, "event": "finish", "ms": 1242, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3376, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 325, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 325, "event": "finish", "ms": 3838, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3499, "output_tokens": 617, "thinking_tokens": 606}}
+{"call": 326, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 326, "event": "finish", "ms": 1300, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3625, "output_tokens": 54, "thinking_tokens": 43}}
+{"call": 327, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 328, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 327, "event": "finish", "ms": 1770, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3756, "output_tokens": 189, "thinking_tokens": 178}}
+{"call": 328, "event": "finish", "ms": 2653, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3933, "output_tokens": 355, "thinking_tokens": 344}}
+{"call": 329, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 329, "event": "finish", "ms": 2591, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4105, "output_tokens": 323, "thinking_tokens": 312}}
+{"call": 330, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 330, "event": "finish", "ms": 2237, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4279, "output_tokens": 221, "thinking_tokens": 210}}
+{"call": 331, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 331, "event": "finish", "ms": 1968, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4458, "output_tokens": 148, "thinking_tokens": 137}}
+{"call": 332, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 332, "event": "finish", "ms": 1407, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3239, "output_tokens": 59, "thinking_tokens": 48}}
+{"call": 333, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 334, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 333, "event": "finish", "ms": 1708, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3352, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 334, "event": "finish", "ms": 1789, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3475, "output_tokens": 154, "thinking_tokens": 143}}
+{"call": 335, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 335, "event": "finish", "ms": 1398, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3601, "output_tokens": 52, "thinking_tokens": 41}}
+{"call": 336, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 337, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 336, "event": "finish", "ms": 1813, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3732, "output_tokens": 165, "thinking_tokens": 154}}
+{"call": 338, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 337, "event": "finish", "ms": 1495, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3909, "output_tokens": 119, "thinking_tokens": 108}}
+{"call": 338, "event": "finish", "ms": 2212, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4083, "output_tokens": 148, "thinking_tokens": 137}}
+{"call": 339, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 339, "event": "finish", "ms": 2180, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3396, "output_tokens": 225, "thinking_tokens": 214}}
+{"call": 340, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 340, "event": "finish", "ms": 1160, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3031, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 341, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 342, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 341, "event": "finish", "ms": 1762, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3144, "output_tokens": 189, "thinking_tokens": 178}}
+{"call": 343, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 342, "event": "finish", "ms": 1681, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3267, "output_tokens": 129, "thinking_tokens": 118}}
+{"call": 343, "event": "finish", "ms": 1335, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3393, "output_tokens": 48, "thinking_tokens": 37}}
+{"call": 344, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 344, "event": "finish", "ms": 1401, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3521, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 345, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 345, "event": "finish", "ms": 1411, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3064, "output_tokens": 59, "thinking_tokens": 48}}
+{"call": 346, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 346, "event": "finish", "ms": 1298, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3555, "output_tokens": 37, "thinking_tokens": 26}}
+{"call": 347, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 347, "event": "finish", "ms": 1609, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3668, "output_tokens": 112, "thinking_tokens": 101}}
+{"call": 348, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 349, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 348, "event": "finish", "ms": 2154, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3791, "output_tokens": 249, "thinking_tokens": 238}}
+{"call": 350, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 349, "event": "finish", "ms": 1799, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3917, "output_tokens": 153, "thinking_tokens": 142}}
+{"call": 350, "event": "finish", "ms": 2534, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4093, "output_tokens": 293, "thinking_tokens": 282}}
+{"call": 351, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 351, "event": "finish", "ms": 2524, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4380, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 352, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 352, "event": "finish", "ms": 1024, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3561, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 353, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 353, "event": "finish", "ms": 1518, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3150, "output_tokens": 57, "thinking_tokens": 46}}
+{"call": 354, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 354, "event": "finish", "ms": 1489, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3079, "output_tokens": 73, "thinking_tokens": 62}}
+{"call": 355, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 356, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 355, "event": "finish", "ms": 1207, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3192, "output_tokens": 98, "thinking_tokens": 87}}
+{"call": 356, "event": "finish", "ms": 1562, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3315, "output_tokens": 157, "thinking_tokens": 146}}
+{"call": 357, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 358, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 357, "event": "finish", "ms": 1701, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3441, "output_tokens": 130, "thinking_tokens": 119}}
+{"call": 359, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 358, "event": "finish", "ms": 1597, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3568, "output_tokens": 141, "thinking_tokens": 130}}
+{"call": 359, "event": "finish", "ms": 1797, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3744, "output_tokens": 149, "thinking_tokens": 138}}
+{"call": 360, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 360, "event": "finish", "ms": 1578, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3876, "output_tokens": 86, "thinking_tokens": 75}}
+{"call": 361, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 362, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 361, "event": "finish", "ms": 1135, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3078, "output_tokens": 41, "thinking_tokens": 30}}
+{"call": 363, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 362, "event": "finish", "ms": 1807, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3191, "output_tokens": 105, "thinking_tokens": 94}}
+{"call": 363, "event": "finish", "ms": 2488, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3314, "output_tokens": 309, "thinking_tokens": 298}}
+{"call": 364, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 364, "event": "finish", "ms": 1501, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3440, "output_tokens": 106, "thinking_tokens": 95}}
+{"call": 365, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 365, "event": "finish", "ms": 1556, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3567, "output_tokens": 101, "thinking_tokens": 90}}
+{"call": 366, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 366, "event": "finish", "ms": 1993, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3743, "output_tokens": 169, "thinking_tokens": 158}}
+{"call": 367, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 367, "event": "finish", "ms": 1321, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3875, "output_tokens": 112, "thinking_tokens": 101}}
+{"call": 368, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 368, "event": "finish", "ms": 1095, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3121, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 369, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 369, "event": "finish", "ms": 1547, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3234, "output_tokens": 97, "thinking_tokens": 86}}
+{"call": 370, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 370, "event": "finish", "ms": 3098, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3357, "output_tokens": 441, "thinking_tokens": 430}}
+{"call": 371, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 371, "event": "finish", "ms": 2365, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3483, "output_tokens": 279, "thinking_tokens": 268}}
+{"call": 372, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 372, "event": "finish", "ms": 1676, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3610, "output_tokens": 137, "thinking_tokens": 126}}
+{"call": 373, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 373, "event": "finish", "ms": 1848, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3786, "output_tokens": 173, "thinking_tokens": 162}}
+{"call": 374, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 374, "event": "finish", "ms": 2305, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3957, "output_tokens": 204, "thinking_tokens": 193}}
+{"call": 375, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 376, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 375, "event": "finish", "ms": 1356, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4089, "output_tokens": 31, "thinking_tokens": 20}}
+{"call": 376, "event": "finish", "ms": 1387, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4231, "output_tokens": 83, "thinking_tokens": 72}}
+{"call": 377, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 377, "event": "finish", "ms": 1030, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3070, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 378, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 378, "event": "finish", "ms": 1913, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3183, "output_tokens": 218, "thinking_tokens": 207}}
+{"call": 379, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 380, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 379, "event": "finish", "ms": 2707, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3306, "output_tokens": 118, "thinking_tokens": 107}}
+{"call": 380, "event": "finish", "ms": 1605, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3432, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 381, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 382, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 381, "event": "finish", "ms": 1978, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3559, "output_tokens": 68, "thinking_tokens": 57}}
+{"call": 382, "event": "finish", "ms": 1318, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3688, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 383, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 383, "event": "finish", "ms": 1092, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3184, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 384, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 384, "event": "finish", "ms": 1769, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3152, "output_tokens": 153, "thinking_tokens": 142}}
+{"call": 385, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 385, "event": "finish", "ms": 1297, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3265, "output_tokens": 50, "thinking_tokens": 39}}
+{"call": 386, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 386, "event": "finish", "ms": 1547, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3388, "output_tokens": 91, "thinking_tokens": 80}}
+{"call": 387, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 388, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 387, "event": "finish", "ms": 1348, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3514, "output_tokens": 48, "thinking_tokens": 37}}
+{"call": 388, "event": "finish", "ms": 1138, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3641, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 389, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 389, "event": "finish", "ms": 2549, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3818, "output_tokens": 282, "thinking_tokens": 271}}
+{"call": 390, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 390, "event": "finish", "ms": 1368, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3998, "output_tokens": 65, "thinking_tokens": 54}}
+{"call": 391, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 391, "event": "finish", "ms": 1501, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3085, "output_tokens": 74, "thinking_tokens": 63}}
+{"call": 392, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 392, "event": "finish", "ms": 1522, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3043, "output_tokens": 80, "thinking_tokens": 69}}
+{"call": 393, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 393, "event": "finish", "ms": 1341, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3156, "output_tokens": 78, "thinking_tokens": 67}}
+{"call": 394, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 394, "event": "finish", "ms": 1404, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3279, "output_tokens": 65, "thinking_tokens": 54}}
+{"call": 395, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 396, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 395, "event": "finish", "ms": 1369, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3405, "output_tokens": 48, "thinking_tokens": 37}}
+{"call": 396, "event": "finish", "ms": 957, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3532, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 397, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 397, "event": "finish", "ms": 1514, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3661, "output_tokens": 72, "thinking_tokens": 61}}
+{"call": 398, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 398, "event": "finish", "ms": 1340, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3120, "output_tokens": 67, "thinking_tokens": 56}}
+{"call": 399, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 400, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 399, "event": "finish", "ms": 1459, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3233, "output_tokens": 85, "thinking_tokens": 74}}
+{"call": 400, "event": "finish", "ms": 1481, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3356, "output_tokens": 80, "thinking_tokens": 69}}
+{"call": 401, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 402, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 401, "event": "finish", "ms": 1266, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3482, "output_tokens": 60, "thinking_tokens": 49}}
+{"call": 403, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 402, "event": "finish", "ms": 1385, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3609, "output_tokens": 59, "thinking_tokens": 48}}
+{"call": 403, "event": "finish", "ms": 1459, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3736, "output_tokens": 113, "thinking_tokens": 102}}
+{"call": 404, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 404, "event": "finish", "ms": 1306, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3914, "output_tokens": 43, "thinking_tokens": 32}}
+{"call": 405, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 405, "event": "finish", "ms": 1505, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 4048, "output_tokens": 87, "thinking_tokens": 76}}
+{"call": 406, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 407, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 406, "event": "finish", "ms": 2102, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3134, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 408, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 407, "event": "finish", "ms": 1524, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3247, "output_tokens": 95, "thinking_tokens": 84}}
+{"call": 409, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 408, "event": "finish", "ms": 1583, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3370, "output_tokens": 116, "thinking_tokens": 105}}
+{"call": 409, "event": "finish", "ms": 1520, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3496, "output_tokens": 58, "thinking_tokens": 47}}
+{"call": 410, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 410, "event": "finish", "ms": 1500, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3623, "output_tokens": 98, "thinking_tokens": 87}}
+{"call": 411, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 411, "event": "finish", "ms": 1528, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3750, "output_tokens": 137, "thinking_tokens": 126}}
+{"call": 412, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 412, "event": "finish", "ms": 1943, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3879, "output_tokens": 98, "thinking_tokens": 87}}
+{"call": 413, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 414, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 413, "event": "finish", "ms": 1715, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3054, "output_tokens": 46, "thinking_tokens": 35}}
+{"call": 414, "event": "finish", "ms": 2095, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3167, "output_tokens": 127, "thinking_tokens": 116}}
+{"call": 415, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 415, "event": "finish", "ms": 1582, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3290, "output_tokens": 84, "thinking_tokens": 73}}
+{"call": 416, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 417, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 416, "event": "finish", "ms": 1671, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3416, "output_tokens": 68, "thinking_tokens": 57}}
+{"call": 418, "config": "71b06b0cac06d8a7199146e02687723b9e9c73a50c6f42e87127824396fc21e5", "event": "start", "model": "claude-haiku-5-5"}
+{"call": 417, "event": "finish", "ms": 1465, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3543, "output_tokens": 11, "thinking_tokens": 0}}
+{"call": 418, "event": "finish", "ms": 1572, "outcome": "accepted", "usage": {"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "input_tokens": 3672, "output_tokens": 11, "thinking_tokens": 0}}

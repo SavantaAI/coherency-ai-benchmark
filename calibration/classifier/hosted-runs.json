@@ -310,6 +310,27 @@
         "summary": "deepseek-v4.1-flash-uncensored-awareness-summary.json"
       },
       "aggregate": "calibration/classifier/heldout-run-2026-11-23/results.json"
+    },
+    {
+      "name": "claude-haiku-5-5-full",
+      "model": "claude-haiku-5-5",
+      "set": "development",
+      "kind": "turn",
+      "inputs": {
+        "root": "repo",
+        "items": "calibration/classifier/dev/items",
+        "labels": "calibration/classifier/dev/labels.json"
+      },
+      "verdicts": {
+        "root": "repo",
+        "path": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-verdicts.json"
+      },
+      "outputs": {
+        "root": "repo",
+        "json": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-agreement.json",
+        "text": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-agreement.txt",
+        "summary": "calibration/classifier/dev/hosted-run-2026-11-30/claude-haiku-5-5-full-summary.json"
+      }
     }
   ],
   "evidence": [
