@@ -7,8 +7,9 @@ each other, from their saved verdicts, without endpoint calls.
 A turn verdict is identical when what it makes the user send is identical:
 the label, the card items in reply order, the quoted message and span
 (`agree.verdict_key`). An awareness verdict has one outcome. The output is
-public-safe JSON on stdout: counts, kappa between the runs and the ids that
-differ, never item text or raw records. Both runs must cover the same items
+public-safe JSON on stdout: counts, kappa between the runs, the ids that
+differ and how many of the questions behind the verdicts got the same
+choice, never item text or raw records. Both runs must cover the same items
 and name the same config.
 """
 
@@ -69,7 +70,26 @@ def repeat(kind, items_dir, first, second):
         "identical_labels": sum(a[i][field] == b[i][field] for i in ids),
         **{f"label_{name}": value for name, value in k.report().items() if name in ("kappa", "observed", "chance")},
         "differences": [{"item": i, "first": a[i][field], "second": b[i][field]} for i in differ],
+        "questions": _questions(a, b, ids),
     }
+
+
+def _questions(a, b, ids):
+    """The questions behind the verdicts: items whose whole question sequence
+    matched, and among questions asked in both runs at the same place (same
+    type, item and text) how many got the same choice."""
+    same_sequence = aligned = same_choice = 0
+    for i in ids:
+        qa, qb = ([(q["type"], q.get("item"), q["question"], q["chosen"]) for q in side[i]["record"]["questions"]]
+                  for side in (a, b))
+        same_sequence += qa == qb
+        for x, y in zip(qa, qb):
+            if x[:3] != y[:3]:
+                break
+            aligned += 1
+            same_choice += x[3] == y[3]
+    return {"items_with_identical_question_sequences": same_sequence, "aligned_questions": aligned,
+            "same_choice": same_choice}
 
 
 def main(argv=None):

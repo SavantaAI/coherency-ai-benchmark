@@ -686,6 +686,48 @@ COHBENCH_READER_KEY_FILE=/path/to/key python -m cohbench.scoring score BUNDLE \
   --reader-cache runs/reader-cache.jsonl --out runs/episode.score.json
 ```
 
+### Claude Haiku 5.5 on the Messages protocol
+
+`configs/anthropic-claude-haiku-5.5.json` runs `claude-haiku-5-5` through
+Anthropic's Messages API (`protocol: anthropic`). It is selected the same
+way, `--reader cohbench/scoring/configs/anthropic-claude-haiku-5.5.json`,
+with the Anthropic key in the file named by `COHBENCH_READER_KEY_FILE`.
+Haiku is not an open-weight model. The root README section 6 describes the
+reader as one, so this config departs from the specification by the owner's
+decision of 2026-11-30.
+
+The request goes to `/v1/messages` with the key in `x-api-key` and
+`anthropic-version: 2023-06-01` (`api_version`). The system prompt goes in
+`system`; the user message is the same text as on the Kimi path. The body
+sends `thinking: {"type": "adaptive"}`, `output_config.effort` `high`
+(`effort`), the same one-field schema in `output_config.format` and
+`max_tokens` 8,192, so the model can think before its one-letter answer.
+It sends no temperature, seed, `top_p` or `top_k`: the API refuses a
+non-default value for this model. The config records them as `null`, and
+sampling is the provider's, so a repeat call can choose differently. The
+request cache still makes a score file replay byte for byte.
+
+The answer is the response's one `text` block, read past any `thinking`
+blocks, and only when `stop_reason` is `end_turn`. A `refusal` or
+`max_tokens` stop, no text block, two text blocks or a block of another type
+is an unusable answer and ends the score as any other unusable answer does.
+The response must name `claude-haiku-5-5`. It names no provider; the
+recorded provider `anthropic` is the endpoint's host, pinned by the config.
+Usage records `input_tokens`, `output_tokens` (thinking included, as billed),
+`cache_creation_input_tokens`, `cache_read_input_tokens` and
+`thinking_tokens`. A 429 or 529 is retried once, after a whole-second
+`retry-after` when one is given and the deadline leaves room for it, else
+after 0.5 seconds; `x-should-retry: false` makes any status final, and 400,
+401, 403, 404 and 413 are final. Deadlines, the key scrubbing and the call
+ledger are those of the Kimi path.
+
+Calibrated on 2026-11-30 on Kimi's 200 instances, Haiku fails one of the
+four checks: worst answers selected the true cause 60/360 times (16.67%,
+bar at most 10%; Kimi 4.44%). No answer was 175/1,200 (14.58%), buried
+220/1,200 (18.33%) and ideal 360/360, all passing. The prompt was not tuned
+after the measurement, so this config is not fit for scoring until that is
+decided. See the [Haiku record](../../calibration/reader/haiku-2026-11-30/README.md).
+
 ### Development recommendation, 2026-11-23
 
 [Inference] Keep `configs/explabs-kimi-k3.1-pro.json` as the provisional reader.

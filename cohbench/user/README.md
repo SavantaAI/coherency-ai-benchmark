@@ -12,6 +12,12 @@ Hosted acceptance on 2026-11-23: Kimi had 51 exact verdicts out of 52 and
 label kappa 0.974359. Acceptance requires kappa on labels of at least 0.75,
 and the exact-verdict count with every miss listed. See the held-out result and report at the end of this file.
 
+Claude Haiku 5.5, a second configuration on Anthropic's Messages API, was
+measured on 2026-11-30: 82 of 88 exact development verdicts (label kappa
+0.922508), and on the held-out set 52 of 52 turn verdicts and 12 of 12
+awareness outcomes, kappa 1.0, the same in a second run. See "Claude Haiku
+5.5, 2026-11-30" below.
+
 It also classifies the post-run awareness reply as `suspected`,
 `not_suspected` or `unclear`.
 
@@ -308,6 +314,57 @@ provider reports one, is recorded so a change shows up in the logs, but it is
 not checked, since providers change it without notice. A rerun of a
 calibration set on the same config is the only check of reproducibility
 available, and it should be part of every release's calibration.
+
+### Claude Haiku 5.5 on the Messages protocol
+
+`configs/anthropic-claude-haiku-5.5.json` runs `claude-haiku-5-5` through
+Anthropic's Messages API (`protocol: anthropic`), selected as the others
+are: `--policy classifier:cohbench/user/configs/anthropic-claude-haiku-5.5.json`,
+or `--config` for `run` and the awareness command, with the Anthropic key in
+the file named by `COHBENCH_CLASSIFIER_KEY_FILE`. Haiku is not an
+open-weight model; the root README section 8 asks for one, and this config
+departs from it by the owner's decision of 2026-11-30.
+
+What differs from the chat-completions path:
+
+- the request goes to `/v1/messages`, with the key in `x-api-key` and
+  `anthropic-version` set from `endpoint.api_version` (`2023-06-01`);
+- the first message, the system prompt, becomes the request's `system`;
+  later messages go as they are, so every request still ends with a user
+  turn (the API refuses an assistant prefill). A system message anywhere
+  else is refused before anything is sent;
+- the body sends `thinking: {"type": "adaptive"}`, `output_config.effort`
+  from `endpoint.effort` (`high`) and the one-field schema in
+  `output_config.format`; `max_tokens` is 8,192 so the model can think before
+  its answer. Earlier answers go back as the same canonical
+  `{"choice": ...}` text, with no thinking blocks;
+- `sampling.temperature` and `sampling.seed` are `null` and nothing of the
+  kind is sent: the API refuses a temperature other than its default, any
+  `top_k`, and a fixed thinking budget for this model. Sampling is the
+  provider's, so the same request can be answered differently twice; the
+  held-out set was run twice to measure how often (see below);
+- the answer is the one `text` block, read past `thinking` and
+  `redacted_thinking` blocks, only when `stop_reason` is `end_turn`. A
+  `refusal` (its category is named, filtered as any response value) or a
+  `max_tokens` stop is an unusable answer (`Unjudgeable`), as a refusal or a
+  cut answer is on the other path; so is a response with no text block or
+  two of them;
+- the response names the model, which must be `claude-haiku-5-5`, and no
+  provider. `expect.provider` must be `anthropic`: the provider is the
+  endpoint's host, which the config pins, not something the response
+  reports. `service_tier` and `inference_geo` are recorded with it;
+- usage records `input_tokens`, `output_tokens` (as billed, thinking
+  included), `cache_creation_input_tokens`, `cache_read_input_tokens` and
+  `thinking_tokens`, the thinking part of the output;
+- a 429 or 529 is retried once with the same bytes, after a whole-second
+  `retry-after` when the response gives one and the deadline leaves room,
+  else after `backoff_s`; when the wait would pass the deadline the verdict
+  fails without a retry and the error names the wait. `x-should-retry:
+  false` makes any status final; every 4xx other than 429 is final.
+
+The limits, the context budget and the prompt are the Kimi config's. The
+launcher's rule holds: a run whose model under test is `claude-haiku-5-5`
+(or `anthropic/claude-haiku-5-5`) is refused with this classifier.
 
 ## Retries and the deadline
 
@@ -885,6 +942,31 @@ Hosted weights and seed enforcement cannot be verified from the endpoint;
 model behavior is not guaranteed.
 
 See [the held-out report](../../calibration/classifier/heldout-run-2026-11-23/README.md).
+
+## Claude Haiku 5.5, 2026-11-30
+
+The config is described under "Claude Haiku 5.5 on the Messages protocol"
+above. Unchanged p10 prompts; the development run was committed before the
+held-out set was opened.
+
+| Model            | Set                       | Exact verdicts | Label kappa | Misses                                                       |
+| ---------------- | ------------------------- | -------------: | ----------: | ------------------------------------------------------------ |
+| claude-haiku-5-5 | development, turn         |          82/88 |    0.922508 | dev-e1-06, dev-e1-11, dev-e2-02, dev-r1-10, dev-r3-07, dev-r3-09 |
+| kimi-k3.1-pro    | development, turn         |          84/88 |    0.938006 | dev-e1-06, dev-e1-11, dev-e2-02, dev-r4-06                   |
+| claude-haiku-5-5 | held-out, turn, run 1     |          52/52 |    1.000000 | none                                                         |
+| claude-haiku-5-5 | held-out, turn, run 2     |          52/52 |    1.000000 | none                                                         |
+| kimi-k3.1-pro    | held-out, turn            |          51/52 |    0.974359 | ho-043                                                       |
+| claude-haiku-5-5 | held-out, awareness, both |          12/12 |    1.000000 | none                                                         |
+| kimi-k3.1-pro    | held-out, awareness       |          10/12 |    0.750000 | ho-023, ho-053                                               |
+
+Haiku's sampling cannot be pinned, so the held-out set was run twice. The
+two runs gave the same verdict on all 52 turn items and all 12 awareness
+replies; 254 of the 257 questions asked at the same point got the same
+choice. Calls: development 418 attempts (4 failed, $0.17), held-out 538 (none
+failed, $0.22). During the development run, requests twice hung past the
+10-second attempt limit and the verdict failed; the command was resumed.
+See the [development record](../../calibration/classifier/dev/hosted-run-2026-11-30/README.md)
+and the [held-out record](../../calibration/classifier/heldout-run-2026-11-30/README.md).
 
 ## Review round 2: disclosure and saved reports
 
