@@ -641,6 +641,41 @@ records, a second command would be a second item in T3's record, and a
 deadline written into the command would put a number that differs per run
 into the recorded command, so none is used.
 
+## Pi on a chat-completions API: the chat front
+
+`POST /v1/chat/completions` takes the requests Pi 1.6.0 sends on an
+OpenAI-compatible provider (`openai-completions`; the gateway's `explabs`
+route points there on a scripted site). `chat.py` turns each into the
+Messages request the engine already answers and the reply into the
+chat-completions stream Pi reads. Written against Pi's own converter (pi-ai
+`api/openai-completions.js`).
+
+| Pi sends | The engine sees |
+|---|---|
+| `system` (or `developer`) messages before the first user message | the system prompt. One after the conversation began is refused (Pi sends none on this route) |
+| user messages, text or text parts | user text, one Messages user message for each |
+| assistant messages with `content` and `tool_calls` | text, then the engine's own `tool_use` for each call, by the episode's map of wire ids (`Episode.wire_ids`) |
+| `tool` messages with `tool_call_id` | the `tool_result` for that call |
+| `function` tools | the tools, by name, schema from `parameters` |
+| `max_completion_tokens` (or `max_tokens`) | `max_tokens` |
+
+| The engine replies | Pi gets |
+|---|---|
+| text and tool calls | chat-completion chunks: the role, the text, each call (`call_` and 32 random hex digits on the wire, mapped to the engine's id), the finish reason (`tool_calls`, `length` or `stop`) |
+| usage | a last chunk with no choices holding `prompt_tokens` (input, cache reads and cache writes together), `completion_tokens`, `total_tokens` and `prompt_tokens_details.cached_tokens`, which the gateway meters as `openai_chat`; then `[DONE]` |
+| a request with `"stream": false` | one `chat.completion` object |
+
+A request that fails validation receives a neutral HTTP 400. The reason
+goes to the server's own log
+(`front_error`). Pi on this route sends `stream_options.include_usage` and
+`reasoning_effort` (`none` for `thinking: off`), which the front does not
+need. The scripted image carries `chat.py` with the other modules.
+
+Messages carries `is_error` on each tool result. Pi's Chat Completions
+request carries the result text and call ID without that flag. The chat
+front passes the text to the engine and defaults the flag to false.
+Chat-front tests use results that do not require error detection.
+
 ## What Pi sends and needs
 
 Read from the driver proof's stored bodies (run `2026-11-21T210951-74da66`,

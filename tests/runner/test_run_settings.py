@@ -14,11 +14,11 @@ from cohbench.runner.adapter import DriverEpisode
 
 def test_codex_s_harness_settings_are_its_own_configuration_and_no_model_option_is_among_them():
     """Round neon, m2; ruling b: Codex's web search is off (M4), a harness
-    setting; Pi is configured with nothing of its own."""
+    setting; Pi records which provider was selected."""
     assert harness("codex").harness_settings == {"analytics": "off", "features.apps": "off", "features.plugins": "off", "web_search": "disabled",
                                                  "transport.websocket": "refused (426); HTTP fallback", "wham.settings_usage_rate_limits": "refused (403)",
                                                  "token_refresh": "refused"}
-    assert harness("pi").harness_settings == {}
+    assert harness("pi").configured_harness_settings() == {"provider": "anthropic"}
     for name in ("codex", "pi"):
         assert not any(k.startswith("model_option") or k in ("thinking", "reasoningEffort", "reasoning") for k in harness(name).harness_settings)
 
@@ -32,7 +32,7 @@ def test_a_model_option_is_the_model_s_reasoning_setting_for_both_harnesses():
     assert model_settings("codex", {"reasoningEffort": "low"}) == {"reasoning": "low"}
     assert model_settings("pi", {"thinking": "high"}) == {"reasoning": "high"}
     pi, codex = launch_configuration("pi", "m"), launch_configuration("codex", "m", {"reasoningEffort": "low"})
-    assert pi["settings"] == {"reasoning": "off"} and "harness_settings" not in pi
+    assert pi["settings"] == {"reasoning": "off"} and pi["harness_settings"] == {"provider": "anthropic"}
     assert codex["settings"] == {"reasoning": "low"} and codex["harness_settings"]["web_search"] == "disabled"
     assert "settings" not in launch_configuration("codex", "m")
 
@@ -47,11 +47,14 @@ def test_the_description_and_the_run_record_carry_both_objects():
     adapter.ep = ep
     desc = adapter.describe()
     assert desc.settings == {"reasoning": "low"} and desc.harness_settings == hs
-    import inspect
+    from cohbench.runner import RunConfig, load
+    from tests.runner.conftest import DEMO
 
-    src = inspect.getsource(run_manifest)
-    assert '"settings": dict(desc.settings) if desc else None' in src and '"harness_settings": dict(desc.harness_settings) if desc else None' in src
-    assert "run_settings" not in src
+    cfg = RunConfig("e1", "codex", "gpt-6-luna", ("scripted", DEMO / "scripted-run.json"), "default")
+    manifest = run_manifest(load(DEMO), cfg, None, desc, started_utc="2026-11-23T10:00:00Z", ended_utc="2026-11-23T10:00:10Z",
+                            wall_s=10, excluded=[], status="usable", failure=None, detail=None, export={}, close={})
+    assert manifest["settings"] == {"reasoning": "low"} and manifest["harness_settings"] == hs
+    assert "run_settings" not in manifest
 
 
 def test_codex_s_correction_delivery_is_native_steer_recorded_and_never_part_of_the_identity():
@@ -87,6 +90,7 @@ def test_an_explicit_model_option_is_a_model_setting_and_reaches_the_episode(tmp
 
     ep = Episode.__new__(Episode)
     ep.h, ep.options = harness("codex"), {"reasoningEffort": "low"}
+    ep.provider = "chatgpt"
     assert ep.configured() == {"settings": {"reasoning": "low"}, "harness_settings": harness("codex").harness_settings}
     ep.options = dict(harness("codex").options)
     assert ep.configured()["settings"] == {}

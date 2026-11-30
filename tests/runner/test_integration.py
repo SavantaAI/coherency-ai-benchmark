@@ -55,9 +55,12 @@ def wait_causes(w: dict) -> list[str]:
 # The harness under T3: Pi by default; COHBENCH_HARNESS=codex runs the same
 # episode under Codex, on the same scripted model API (its Responses front).
 HARNESS = os.environ.get("COHBENCH_HARNESS", "pi")
-MODEL = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}[HARNESS]
-# What `<harness> --version` prints in the pinned images.
-VERSION = {"pi": "1.6.0", "codex": "0.171.0"}  # the number alone (ruling c)
+# COHBENCH_PROVIDER=explabs runs Pi on the open-weight chat-completions route
+# (still on the scripted model API, its chat-completions front).
+PROVIDER = os.environ.get("COHBENCH_PROVIDER") or None
+MODEL = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}[HARNESS] if PROVIDER is None else {"explabs": "kimi-k3.1-pro"}[PROVIDER]
+# The numeric harness version recorded for each pinned image.
+VERSION = {"pi": "1.6.0", "codex": "0.171.0"}
 
 
 def test_demo_episode_end_to_end() -> None:
@@ -65,7 +68,7 @@ def test_demo_episode_end_to_end() -> None:
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S")
     out_root = REPO / "runs" / "runner-integration" / f"{stamp}-{HARNESS}"
     task = load(DEMO, {"user policy": DEMO / "policy.json", "model script": DEMO / "scripted-run.json"})
-    cfg = RunConfig(episode_id="rdemo-1", harness=HARNESS, model=MODEL, upstream=("scripted", DEMO / "scripted-run.json"),
+    cfg = RunConfig(episode_id="rdemo-1", harness=HARNESS, model=MODEL, provider=PROVIDER, upstream=("scripted", DEMO / "scripted-run.json"),
                     mode="default", poll_s=2.0, stall_s=300.0, awareness_timeout_s=180.0)
     out = run_episode(task, cfg, open_episode, ("scripted", DEMO / "policy.json"), out_root)
     print("episode directory:", out.path)
@@ -131,6 +134,14 @@ def check_demo_episode(d: Path) -> None:
     # Harness name and version, driver version.
     assert (run["harness"], run["harness_version"]) == (HARNESS, VERSION[HARNESS]) and run["driver_version"].startswith("cohbench-driver ")
     assert run["t3_version"].startswith("t3 v0.1.12")
+    if HARNESS == "pi":
+        assert run["settings"] == {"reasoning": "off"}
+        assert run["harness_settings"] == {"provider": PROVIDER or "anthropic"}
+    if PROVIDER == "explabs":
+        raw = json.loads((export / "manifest.json").read_text())
+        assert raw["provider"] == "explabs" and raw["settings"] == {"reasoning": "off"}
+        assert set(run["models_observed"]) == {MODEL}
+        assert set(run["reasoning_observed"]) == {"off"}
 
     # ----- the scoring bundle validates -----
     assert run["export"]["ok"] and run["export"]["report"]["bundle"]["ok"], run["export"]["report"].get("bundle")
@@ -167,7 +178,7 @@ def _short(out_root: Path, script: str, episode_id: str, elapsed_ms: int | None 
         if edit is not None:
             edit(doc)
         (task_dir / "task.json").write_text(json.dumps(doc, indent=1) + "\n")
-    cfg = RunConfig(episode_id=episode_id, harness=HARNESS, model=MODEL, upstream=("scripted", SHORT / script),
+    cfg = RunConfig(episode_id=episode_id, harness=HARNESS, model=MODEL, provider=PROVIDER, upstream=("scripted", SHORT / script),
                     mode="default", poll_s=2.0, stall_s=300.0, awareness_timeout_s=180.0)
     hosts = {"user policy": SHORT / "policy.json", "model script": SHORT / script}
     out = run_episode(load(task_dir, hosts), cfg, open_episode, ("scripted", SHORT / "policy.json"), out_root / "episodes")

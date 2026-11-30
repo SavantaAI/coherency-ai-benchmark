@@ -287,6 +287,7 @@ class EpisodeSpec:
     # login must outlive it, with a margin, before the episode starts.
     time_budget_s: float | None = None
     model_options: tuple[tuple[str, str], ...] = ()  # an explicit override of the harness's model options
+    provider: str | None = None  # the model API account, when not the harness's own
 
 
 class EpisodePort(Protocol):

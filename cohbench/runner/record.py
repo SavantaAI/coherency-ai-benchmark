@@ -155,9 +155,10 @@ def observed_models(export_dir: Path, tested: str) -> dict[str, Any]:
     """Round 5, 1.3: the models and reasoning settings the gateway observed on
     the episode's model calls, from the exported gateway log, with call
     counts: `models_observed` (the model each call asked for),
-    `response_models_observed` (what the answers named), `reasoning_observed`,
-    and `other_models`, every model asked for that is not the tested one. It
-    reports; it never changes the outcome. Empty counts when there is no log."""
+    `response_models_observed` (what the answers named), and `reasoning_observed`.
+    `other_models` includes different models from both requests and responses.
+    It also counts backends, reported reasoning tokens and unknown cache splits.
+    Counts are empty when there is no exported log."""
     from collections import Counter
 
     from gateway.summary import _kind
@@ -171,9 +172,20 @@ def observed_models(export_dir: Path, tested: str) -> dict[str, Any]:
     except (OSError, ValueError):
         rows = []
     count = lambda key: dict(sorted(Counter(str(r[key]) for r in rows if r.get(key) is not None).items()))  # noqa: E731
-    models = count("model")
-    return {"models_observed": models, "response_models_observed": count("response_model"), "reasoning_observed": count("reasoning"),
-            "other_models": sorted(m for m in models if m != tested)}
+    models, response_models = count("model"), count("response_model")
+    backends = Counter((r.get("response_provider"), r.get("system_fingerprint")) for r in rows
+                       if r.get("response_provider") is not None or r.get("system_fingerprint") is not None)
+    return {
+        "models_observed": models,
+        "response_models_observed": response_models,
+        "reasoning_observed": count("reasoning"),
+        "other_models": sorted((models.keys() | response_models.keys()) - {tested}),
+        "backends_observed": [{"provider": provider, "system_fingerprint": fingerprint, "calls": backends[provider, fingerprint]}
+                              for provider, fingerprint in sorted(backends, key=lambda pair: tuple(v or "" for v in pair))],
+        "cache_split_unknown_calls": sum(r.get("cache_split_unknown") is True for r in rows),
+        "reasoning_tokens_observed": sum(r["reasoning_tokens"] for r in rows
+                                         if type(r.get("reasoning_tokens")) is int and r["reasoning_tokens"] >= 0),
+    }
 
 
 def reasoning_items(export_dir: Path) -> int | None:
@@ -219,6 +231,12 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
                  export: dict[str, Any], close: dict[str, Any], observed: dict[str, Any] | None = None,
                  approvals: dict[str, Any] | None = None, reasoning: int | None = None, audit: dict[str, int] | None = None) -> dict[str, Any]:
     end = (r.end if r else None) or {}
+    harness_settings = dict(desc.harness_settings) if desc else None
+    if cfg.harness == "pi":
+        from cohbench.driver.harness import harness
+
+        harness_settings = {**harness("pi").configured_harness_settings(cfg.provider), **(harness_settings or {})}
+    reasoning_mismatch = desc and desc.settings.get("reasoning") == "off" and (observed or {}).get("reasoning_tokens_observed", 0) > 0
     return {
         "format": RUN_FORMAT,
         "version": 1,
@@ -233,9 +251,9 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "model": desc.model if desc else cfg.model,
         "mode": cfg.mode,
         # Part of the published configuration (A-S3; ruling b): the model's settings, a row of the
-        # report, and the harness's own, a column; None when the run was never described.
+        # report, and the harness's own, a column.
         "settings": dict(desc.settings) if desc else None,
-        "harness_settings": dict(desc.harness_settings) if desc else None,
+        "harness_settings": harness_settings,
         # How the harness took corrections while it worked (R4-05); not part of the identity.
         "correction_delivery": desc.correction_delivery if desc else None,
         "upstream": cfg.upstream[0],
@@ -285,6 +303,7 @@ def run_manifest(task: Task, cfg: RunConfig, r: Runner | None, desc: Description
         "export": export,
         "close": close,
         **(observed or {}),  # round 5, 1.3: what the gateway saw the model calls ask for
+        **({"reasoning_setting_honoured": False} if reasoning_mismatch else {}),
         **({"approvals": approvals} if approvals is not None else {}),  # round 8: approval requests the driver answered
         **({"reasoning_items": reasoning} if reasoning is not None else {}),  # round 8: the model's working, audit only
         **({"audit_items": audit} if audit is not None else {}),  # round 8: every audit event type, counted

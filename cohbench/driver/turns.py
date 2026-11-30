@@ -427,6 +427,7 @@ CREDIT_MESSAGE = "credit balance is too low"
 # A subscription's own refusal: the ChatGPT backend's usage-limit error (one
 # definition, gateway/credentials.py; round neon, M3).
 from gateway.credentials import USAGE_LIMIT_TYPES  # noqa: E402
+from gateway.usage import INFERENCE  # noqa: E402
 
 
 def is_refusal(status: Any, error_type: str | None, message: str | None, rec: dict[str, Any] | None = None) -> bool:
@@ -495,13 +496,11 @@ def _gateway_records(lines: Any, log_dir: Path, deadline: float | None) -> list[
     return out
 
 
-# Model calls by upstream path: Anthropic Messages, and the Responses API
-# under the ChatGPT backend (Codex on a subscription).
-INFERENCE_PATHS = {"/v1/messages", "/backend-api/codex/responses"}
+INFERENCE_PATHS = {path for _, method, path in INFERENCE if method == "POST"}
 
 
 def is_inference(rec: dict[str, Any]) -> bool:
-    return rec.get("method") == "POST" and (rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] in INFERENCE_PATHS
+    return rec.get("method") == "POST" and (rec.get("route_path") or rec.get("upstream_path") or rec.get("path") or "").split("?", 1)[0] in INFERENCE_PATHS
 
 
 def _last_user_blocks(body: str | None) -> list[str] | None:

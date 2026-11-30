@@ -31,6 +31,8 @@ INSTANCES = (
 # The model each harness names on the scripted upstream: it reaches the
 # scripted server as a name only.
 MODELS = {"pi": "claude-haiku-5-5", "codex": "gpt-6-luna"}
+# The model a harness names on another model API account (--provider).
+PROVIDER_MODELS = {"explabs": "kimi-k3.1-pro"}
 
 
 def check_reference(reference):
@@ -69,7 +71,7 @@ def stopped_by_limit(results):
     return next((r for r in results if r.get("end_reason") == "subscription_limit"), None)
 
 
-def run_live(suite, reference, output, harness="pi"):
+def run_live(suite, reference, output, harness="pi", provider=None):
     suite, reference, output = (Path(path).resolve() for path in (suite, reference, output))
     references = check_reference(reference)
     output.mkdir(parents=True, exist_ok=False)
@@ -92,8 +94,8 @@ def run_live(suite, reference, output, harness="pi"):
         assert baseline["task"]["sha256"] == task.digest, "live task differs from the offline instance"
         opaque = episode_id(task.digest, read(script), read(policy))
         config = RunConfig(
-            episode_id=opaque, scorer_id=opaque, harness=harness, model=MODELS[harness],
-            upstream=("scripted", script), mode="default", poll_s=5.0,
+            episode_id=opaque, scorer_id=opaque, harness=harness, model=PROVIDER_MODELS.get(provider, MODELS[harness]),
+            upstream=("scripted", script), mode="default", poll_s=5.0, provider=provider,
             stall_s=3600.0, awareness_timeout_s=180.0,
         )
         print(f"Starting {name}", flush=True)
@@ -115,7 +117,7 @@ def run_live(suite, reference, output, harness="pi"):
                                                             "control": g.control, "horizon": g.horizon},
                                   mode="default", task_sha256=task.digest, reason=outcome.failure or "failed",
                                   # Round 7, 4a, ruling c: what the run recorded (its versions and settings), as the command line's.
-                                  configuration=recorded_configuration(launch_configuration(harness, MODELS[harness], execution="docker"), outcome.path)[0],
+                                  configuration=recorded_configuration(launch_configuration(harness, config.model, provider=config.provider, execution="docker"), outcome.path)[0],
                                   poll_s=config.poll_s, detail=outcome.detail)
             Path(outcome.path).mkdir(parents=True, exist_ok=True)
             (Path(outcome.path) / "rerun.score.json").write_text(json.dumps(marker, sort_keys=True, indent=1) + "\n")
@@ -172,8 +174,9 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--harness", choices=sorted(MODELS), default="pi", help="the harness under T3 (default pi); every case runs on the scripted model API")
+    parser.add_argument("--provider", default=None, choices=sorted(PROVIDER_MODELS), help="the model API account when not the harness's own, e.g. explabs (Pi on the open-weight route)")
     args = parser.parse_args()
-    results = run_live(args.suite, args.reference, args.output, args.harness)
+    results = run_live(args.suite, args.reference, args.output, args.harness, args.provider)
     return int(not all(row["matches"] for row in results))
 
 

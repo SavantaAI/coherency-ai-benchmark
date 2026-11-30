@@ -90,12 +90,12 @@ def test_r5_04_run_live_writes_a_marker_for_every_rerun_reason(tmp_path, monkeyp
     monkeypatch.setattr(real, "check_reference", lambda ref: {(o.name(), "ideal"): {"score_file": "ideal.score.json"}})
     monkeypatch.setattr(real, "observed", lambda score: None)
     monkeypatch.setattr(real, "run_episode", lambda task, config, factory, policy, out: Outcome(Path(out), "failed", None, reason, "injected"))
-    rows = real.run_live(suite, reference, tmp_path / "live")
+    rows = real.run_live(suite, reference, tmp_path / "live", provider="explabs")
     marker = json.loads(Path(rows[0]["marker"]).read_text())
     assert marker["rerun_reason"] == reason and marker["poll_s"] == 5.0
     # Ruling b: Pi's forced thinking is the model's `reasoning: off`, part of the identity.
-    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker",
-                                                              "settings": {"reasoning": "off"}}, 5.0)
+    assert marker["configuration"] == configuration_identity({"harness": "pi", "model": "kimi-k3.1-pro", "execution": "docker",
+                                                              "settings": {"reasoning": "off"}, "harness_settings": {"provider": "explabs"}}, 5.0)
 
 
 @pytest.mark.parametrize("reason", RERUN_REASONS)
@@ -153,12 +153,13 @@ def test_a_reasoning_setting_is_another_row_of_one_column_never_another_column()
     assert configuration_key(plain) != configuration_key(low)
     assert column_key(plain) == column_key(low) and row_key(plain) != row_key(low)
     assert row_label(low) != row_label(plain)
-    # Pi's forced thinking is its model's `reasoning: off`; Pi has no harness settings of its own, and its
-    # correction delivery is recorded beside the identity, not in it (R4-05).
+    # Pi's forced thinking is a model setting. Its provider is a harness setting.
     from cohbench.scoring.score import configuration_identity
 
     pi = launch_configuration("pi", "claude-haiku-5-5", execution="docker")
     assert pi["correction_delivery"] == "native_steer"
     assert configuration_identity(pi, 5.0) == configuration_identity(
-        {"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker", "settings": {"reasoning": "off"}}, 5.0)
-    assert column_key(pi) == column_key({"harness": "pi"}) and row_key(pi) != row_key({"model": "claude-haiku-5-5"})
+        {"harness": "pi", "model": "claude-haiku-5-5", "execution": "docker", "settings": {"reasoning": "off"},
+         "harness_settings": {"provider": "anthropic"}}, 5.0)
+    assert column_key(pi) != column_key(launch_configuration("pi", "claude-haiku-5-5", provider="explabs"))
+    assert row_key(pi) != row_key({"model": "claude-haiku-5-5"})

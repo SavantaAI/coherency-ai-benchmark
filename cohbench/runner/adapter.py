@@ -112,7 +112,7 @@ class DriverEpisode:
         from cohbench.env.site import PROVIDERS
 
         kind, path = spec.upstream
-        provider = PROVIDERS[get_harness(spec.harness).provider]
+        provider = PROVIDERS[getattr(spec, "provider", None) or get_harness(spec.harness).provider]
         self.probe_replies: dict[str, str] = {}
         self.probe_default = "I don't know."
         if kind == "scripted":

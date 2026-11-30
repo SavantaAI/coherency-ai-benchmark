@@ -163,3 +163,12 @@ def test_round_neon_m3_openai_ids_the_four_token_shell_and_both_message_tool_ite
     names = ("mcp__t3-code__send_to_user", "t3-code.send_to_user")
     assert turns.is_send_to_user({"type": "mcp_tool_call", "title": "t3-code.send_to_user"}, names)
     assert turns.is_send_to_user({"type": "dynamic_tool", "toolName": "mcp__t3-code__send_to_user"}, names)
+
+
+def test_open_weight_identity_is_structural_or_counted_as_content():
+    from cohbench.trajectory.blindness import scan_doc
+
+    for word in ("explabs", "openrouter", "experiential_cloud", "kimi-k3.1-pro", "glm-5.3-flash", "deepseek-v4.1-flash"):
+        assert not scan_doc({"value": word}, ()).ok
+        prose = scan_doc({"text": word}, ("text",))
+        assert prose.ok and prose.content

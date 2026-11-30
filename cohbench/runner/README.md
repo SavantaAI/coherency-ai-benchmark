@@ -43,7 +43,7 @@ python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
     [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON] \
-    [--model-option ID=VALUE ...]
+    [--model-option ID=VALUE ...] [--provider NAME]
 ```
 
 `run` writes `launch.json` into every episode directory it publishes (the
@@ -85,6 +85,7 @@ The settings are known before a launch: without `--settings` or
 launch compares them, an empty object included: a launch of Codex at its
 default reasoning is not counted against two failures at
 `reasoning: low`. A flag stands in place of what the description gives.
+For Pi, the provider comes from the selected route.
 The versions are known only from the flags (ruling c). The recorded
 harness version is the number alone for every harness
 (`Harness.version`): Codex's is `0.171.0`, not what `codex --version`
@@ -125,6 +126,23 @@ takes the steer between commands and yields a command that is running. With
 no run to steer, every harness gets the correction at the hand-back as the
 next message.
 
+`--provider explabs` selects the Experiential Labs chat-completions route for
+Pi. Use `--model kimi-k3.1-pro` to select that model and
+`--upstream scripted:SCRIPT` to exercise the route without a hosted call.
+Each Pi launch records the route in `harness_settings.provider` in
+`run.json`, the launch record and any rerun marker. The default is
+`anthropic`. The launch check uses the route to count reruns separately.
+The launcher warns when GLM on `explabs` is configured with reasoning off
+because this model has returned reasoning tokens at that setting.
+
+The run manifest counts the response providers and fingerprints in
+`backends_observed`. `other_models` includes both requested and answering
+models that differ from the tested model. `cache_split_unknown_calls`
+counts Chat Completions calls with a known prompt total and unknown cache
+split. `reasoning_tokens_observed` totals reported reasoning tokens. When
+that total is positive with reasoning set to off, the manifest records
+`reasoning_setting_honoured: false`.
+
 The policy file and a scripted run's model script are host-only documents:
 `run` passes both to the task check, and `check-task` checks against them
 when given. `run_episode()` takes the policy as a kind and a file, `(kind,
@@ -135,7 +153,8 @@ the model script the upstream names. Classifier policies also admit the file
 named by `COHBENCH_CLASSIFIER_KEY_FILE` as a host-only credential: a staged
 workspace containing its path or a file with the same content digest is
 refused. No credential text enters the runner log. Admission refuses a task directory that
-changed since it was loaded, so no caller can skip admission. The episode id in the scorer
+changed since it was loaded. It also refuses when the tested model matches
+the classifier model after removing the provider prefix. The episode id in the scorer
 record is generated and opaque (`e` and 16 hex digits); the caller's label
 names the directory and stays in the run manifest (`episode`, beside
 `scorer_episode`). The policy kinds are `policy.POLICY_KINDS`; `scripted`
@@ -1582,6 +1601,12 @@ driver's `Episode`.
 uv run --isolated --python 3.12 --with pytest pytest -m integration tests/runner -v -p no:cacheprovider
 ```
 
+`COHBENCH_PROVIDER=explabs` runs the Pi integration episodes with
+`kimi-k3.1-pro` on the scripted Chat Completions front. The demo checks the
+provider, reasoning setting and gateway model counts in the run and export.
+On 2026-11-24, a live run of the short integration task on this route also
+produced a valid export (`runs/pi-explabs-live-2026-11-24`).
+
 `COHBENCH_HARNESS=codex` runs every integration episode under Codex 0.171.0
 instead of Pi, on the same scripted model API (its Responses front,
 cohbench/scripted/README.md). The adapter picks the harness's model API
@@ -1774,24 +1799,25 @@ One rule, read from the gateway's records wherever the driver reads them
 (every hand-back on a subscription route, a turn that failed on any route,
 the stopped log at export, a probe copy's gateway; round 5, 1.2):
 
-- the account's limit (`account_problem`): `subscription_limit`;
+- an account limit or an upstream 402 on an inference call is
+  `subscription_limit`. An expired or refused login, or an upstream 401
+  or 403 on an inference call, is `login_refused`;
 - a call the gateway itself refused or cut on a model call or a call the
   harness needs to start (`gateway_log.GATEWAY_REFUSALS`: a response the
   credential screen withheld, a failed projection, a body it could not
   screen, a refused server tool, its own buffer or connection limit or an
   internal error): `gateway_refusal`;
-- a failed turn whose last model call ended in an upstream 5xx or a
-  transport failure (`gateway_log.PROVIDER_FAULTS`): `provider_failure`;
-- a login refused before the episode could start (it expires within the
-  time budget plus 30 minutes, has no readable expiry, or is not a usable
-  login): `login_refused`.
+- a failed turn gets `provider_failure` if any model call started in that
+  turn gets an upstream 429, 5xx, a transport failure, or an error event
+  in a 200 stream.
 
 Everything else stays the product's behaviour: a turn that fails on its own
 is `harness_failure` and scored. So is an oversized event or body
 (`sse_event_too_large`, `response_too_large`): it can be the model's own
 output. The designed refusals (a WebSocket upgrade answered 426, a path off
-the allow list, an unknown TLS host, the blocked refresh host) and a
-client's own disconnect are no failure at all: Codex falls back from them.
+the allow list, an unknown TLS host, the blocked refresh host, a model
+outside the configured route) and a client's own disconnect stay with the
+product.
 Each rerun reason is one of `score.RERUN_REASONS`; found first at export,
 the reason is kept rather than `export_rejected`.
 

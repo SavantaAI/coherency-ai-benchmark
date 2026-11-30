@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from .policy import POLICY_KINDS
+from .policy import POLICY_KINDS, policy_factory
 from .run import Factory, run_episode
 from .runner import RunConfig
 from .task import check, load
@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         r.add_argument(flag, default=None)
     r.add_argument("--settings", type=json.loads, default=None, help="the model settings, a JSON object")
     r.add_argument("--harness-settings", type=json.loads, default=None, help="the harness settings, a JSON object")
+    r.add_argument("--provider", default=None, help="the model API account, e.g. explabs for Pi")
     r.add_argument("--model-option", action="append", default=[], metavar="ID=VALUE",
                    help="a model option sent to T3 as an explicit override of the harness's defaults (repeatable), e.g. reasoningEffort=low")
     c = sub.add_parser("check-task", help="validate a task instance")
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
         if a.upstream[0] == "scripted":
             hosts["model script"] = a.upstream[1]  # never the key file, which is not opened here
         task = load(a.task, hosts)
-        POLICY_KINDS[kind](path)  # the file must load before anything opens
+        policy_factory(kind, path, tested_model=a.model)  # before anything opens
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -138,7 +139,8 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
             print("error: --model-option takes ID=VALUE", file=sys.stderr)
             return 2
         opts.append((k, v))
-    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s, model_options=tuple(opts))
+    cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s,
+                    model_options=tuple(opts), provider=a.provider)
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.
@@ -146,16 +148,26 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     # (`harness.launch_configuration`), and a flag stands in its place; the versions only from the flags (round 7, 4a).
     from cohbench.driver.harness import launch_configuration
 
-    known = launch_configuration(a.harness, a.model, dict(opts) or None)
+    known = launch_configuration(a.harness, a.model, dict(opts) or None, provider=a.provider)
     entry = {"harness": a.harness, "model": a.model, "settings": a.settings if a.settings is not None else known.get("settings", {}),
              "harness_settings": a.harness_settings if a.harness_settings is not None else known.get("harness_settings", {}),
              **{k: v for k, v in (("harness_version", a.harness_version), ("driver_version", a.driver_version), ("t3_version", a.t3_version))
                 if v is not None}}
-    launch = {"task_sha256": task.digest, "configuration": configuration_identity(entry, a.poll_s), "mode": a.mode}
+    preflight = entry
+    if a.harness == "pi":
+        route = {"provider": known["harness_settings"]["provider"]}
+        entry["harness_settings"] = {**route, **entry["harness_settings"]}
+        preflight = {**entry, "harness_settings": {**entry["harness_settings"], **route}}
+    launch = {"task_sha256": task.digest, "configuration": configuration_identity(preflight, a.poll_s), "mode": a.mode}
     why = _exhausted(a.out, launch, known=set(entry))
     if why is not None:
         print(json.dumps({"episode": None, "status": "not_run", "unjudged": f"rerun twice for {why}: unjudged"}, indent=1))
         return 3
+    if a.harness == "pi" and known["harness_settings"]["provider"] == "explabs":
+        from cohbench.env.site import EXPLABS_REASONING_OFF_UNHONOURED
+
+        if a.model in EXPLABS_REASONING_OFF_UNHONOURED and known.get("settings", {}).get("reasoning") == "off":
+            print(f"warning: {a.model} has used reasoning with reasoning set to off on explabs", file=sys.stderr)
     kw: dict[str, Any] = {"sleep": sleep} if sleep else {}
     if utcnow:
         kw["utcnow"] = utcnow

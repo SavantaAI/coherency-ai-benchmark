@@ -525,3 +525,27 @@ def test_sanity_bound_on_the_command_line(tmp_path):
     k = "a" * 64
     assert a["sections"][0]["reader_sanity"][k]["passed"] is False and b["sections"][0]["reader_sanity"][k]["passed"] is True
     assert main(["report", str(root), "--out", str(tmp_path / "o3"), "--z", "0"]) == 2
+
+
+def test_report_refuses_the_reader_as_a_tested_model(tmp_path):
+    from tests.scoring import synth as S
+
+    hosted = {**S.READER, "model": "kimi-k3.1-pro"}
+    root = S.write(tmp_path, [S.expl("a-1", 1, 1.0, reader=hosted)], {"a": {"model": "explabs/kimi-k3.1-pro", "harness": "pi"}})
+    with pytest.raises(report.ReportError, match="explabs/kimi-k3.1-pro.*reader.*kimi-k3.1-pro"):
+        report.build(root, resamples=0)
+
+
+def test_report_prints_observed_reasoning_mismatch_beside_the_cell(tmp_path):
+    from tests.scoring import synth as S
+
+    root = S.write(tmp_path, [S.steer("a-1", 1, 1.0), S.steer("a-2", 2, 1.0)],
+                   {"a": {"model": "glm", "harness": "pi", "settings": {"reasoning": "off"}}})
+    index = root / "index.json"
+    doc = json.loads(index.read_text())
+    doc["episodes"]["a-1"]["reasoning_setting_honoured"] = False
+    index.write_text(json.dumps(doc))
+    rep = report.build(root, resamples=0)
+    rows = rep["sections"][0]["tables"][0]["rows"]
+    assert len(rows) == 1 and rows[0]["reasoning_setting_honoured"] is False
+    assert "reasoning setting was not honoured" in report.render(rep, markdown=True)

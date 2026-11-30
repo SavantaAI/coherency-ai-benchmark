@@ -4,6 +4,29 @@ says which models and reasoning settings the gateway saw."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.parametrize(("effort", "tokens", "mismatch"), [("off", 16, False), ("off", 0, None), ("high", 16, None)])
+def test_run_manifest_flags_reasoning_tokens_when_reasoning_was_off(effort, tokens, mismatch):
+    from cohbench.runner.port import Description
+    from cohbench.runner.record import run_manifest
+    from cohbench.runner.runner import RunConfig
+    from cohbench.runner import load
+    from tests.runner.conftest import DEMO
+
+    model = "glm-5.3-flash-uncensored"
+    cfg = RunConfig("episode", "pi", model, ("scripted", Path("script.json")), "default")
+    desc = Description("pi", None, None, None, model, settings={"reasoning": effort})
+    got = run_manifest(load(DEMO), cfg, None, desc, started_utc="2026-11-23T10:00:00Z", ended_utc="2026-11-23T10:00:10Z",
+                       wall_s=10, excluded=[], status="usable", failure=None, detail=None, export={}, close={},
+                       observed={"reasoning_tokens_observed": tokens})
+    if mismatch is None:
+        assert "reasoning_setting_honoured" not in got
+    else:
+        assert got["reasoning_setting_honoured"] is mismatch
 
 
 def test_codex_s_user_configuration_names_the_tested_model_and_effort():
@@ -25,6 +48,8 @@ def test_the_gateway_records_the_reasoning_a_call_asked_for():
     from gateway.usage import declared_reasoning
 
     assert declared_reasoning({"model": "m", "reasoning": {"effort": "medium", "summary": "auto"}, "input": []}) == "medium"
+    assert declared_reasoning({"model": "m", "messages": [], "reasoning_effort": "high"}) == "high"
+    assert declared_reasoning({"model": "m", "messages": [], "reasoning_effort": "none"}) == "off"
     assert declared_reasoning({"model": "m", "messages": []}) == "off"
     assert declared_reasoning({"model": "m", "messages": [], "thinking": {"type": "enabled", "budget_tokens": 1024}}) == "enabled"
     assert declared_reasoning({"model": "m", "input": []}) is None
@@ -42,7 +67,8 @@ def test_the_run_manifest_counts_the_models_and_reasoning_observed_and_names_ano
     (tmp_path / "gateway" / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     got = observed_models(tmp_path, "gpt-6.2-sol")
     assert got == {"models_observed": {"gpt-5.6-sol": 1, "gpt-6.2-sol": 2}, "response_models_observed": {"gpt-6.2-sol": 2},
-                   "reasoning_observed": {"low": 1, "medium": 2}, "other_models": ["gpt-5.6-sol"]}
+                   "reasoning_observed": {"low": 1, "medium": 2}, "other_models": ["gpt-5.6-sol"],
+                   "backends_observed": [], "cache_split_unknown_calls": 0, "reasoning_tokens_observed": 0}
     assert observed_models(tmp_path / "none", "m")["models_observed"] == {}
     import inspect
 
@@ -93,3 +119,18 @@ def test_round5_2_7_the_driver_version_covers_the_gateway_the_images_and_deliver
     from cohbench.driver import export
 
     assert '"driver_version": driver_version(), **ep.configured()' in inspect.getsource(export)
+
+
+def test_run_observes_backends_reasoning_tokens_and_different_response_models(tmp_path):
+    from cohbench.runner.record import observed_models
+
+    gateway = tmp_path / "gateway"
+    gateway.mkdir()
+    row = {"method": "POST", "route_path": "/v1/chat/completions", "usage_format": "openai", "model": "tested",
+           "response_model": "served", "response_provider": "experiential_cloud", "system_fingerprint": "fp_a",
+           "reasoning": "off", "reasoning_tokens": 16, "cache_split_unknown": True}
+    (gateway / "requests.jsonl").write_text(json.dumps(row) + "\n")
+    got = observed_models(tmp_path, "tested")
+    assert got["other_models"] == ["served"]
+    assert got["backends_observed"] == [{"provider": "experiential_cloud", "system_fingerprint": "fp_a", "calls": 1}]
+    assert got["reasoning_tokens_observed"] == 16 and got["cache_split_unknown_calls"] == 1

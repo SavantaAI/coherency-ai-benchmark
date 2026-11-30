@@ -8,6 +8,8 @@ import socket
 import stat
 import time
 
+import pytest
+
 from gateway.records import MARKER, Redactor
 from gateway.usage import UsageParser, normalise
 
@@ -97,8 +99,8 @@ def test_empty_or_invalid_usage_is_not_complete(gateway, upstream):
 
 def test_normalise_validates_nested_details():
     assert normalise("openai_chat", {"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": "x"}) == (
-        {"input_tokens": None, "cached_input_tokens": None, "cache_write_tokens": None, "output_tokens": 2},
-        ["prompt_tokens_details.cached_tokens"],
+        {"input_tokens": 10, "cached_input_tokens": None, "cache_write_tokens": None, "output_tokens": 2},
+        [],
     )
     tokens, missing = normalise("openai_responses", {"input_tokens": 3, "output_tokens": 1, "input_tokens_details": {"cached_tokens": 9}})
     assert tokens["input_tokens"] is None and missing == ["input_tokens_details.cached_tokens larger than input_tokens"]
@@ -328,21 +330,23 @@ def test_redactor_walks_structures():
     assert redactor.walk({"a": ["xSECRETKEY123y", {"SECRETKEY123": 1}]}) == {"a": ["x[REDACTED]y", {"[REDACTED]": 1}]}
 
 
-def test_on_an_api_key_route_a_client_leaving_after_message_stop_is_as_on_main(gateway, upstream):
-    """Round 3, M6: `main` wins for Pi. A Messages stream whose usage and
-    `message_stop` reached the client, which then left before the HTTP
-    stream ended, keeps an unknown outcome and incomplete usage; only a
-    subscription route takes the terminal event for the whole response."""
+@pytest.mark.parametrize("route", ["anthropic", "openai"])
+def test_api_key_stream_is_complete_after_the_terminal_event(gateway, upstream, route):
     import threading
 
     from gateway.summary import outcome
 
     release = threading.Event()
-    body = sse(
-        ("message_start", {"type": "message_start", "message": {"id": "m", "model": "claude-x-1", "usage": A_USAGE}}),
-        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 42}}),
-        ("message_stop", {"type": "message_stop"}),
-    )
+    if route == "anthropic":
+        path, terminal = "/anthropic/v1/messages", b"message_stop"
+        body = sse(
+            ("message_start", {"type": "message_start", "message": {"id": "m", "model": "claude-x-1", "usage": A_USAGE}}),
+            ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 42}}),
+            ("message_stop", {"type": "message_stop"}),
+        )
+    else:
+        path, terminal = "/openai/v1/chat/completions", b"[DONE]"
+        body = sse((None, {"usage": {"prompt_tokens": 12, "completion_tokens": 42}}), (None, "[DONE]"))
 
     def stream_then_hold(handler, seen):
         handler.send_response_only(200)
@@ -354,14 +358,65 @@ def test_on_an_api_key_route_a_client_leaving_after_message_stop_is_as_on_main(g
 
     upstream.behavior = stream_then_hold
     conn = gateway.conn()
-    conn.request("POST", "/anthropic/v1/messages", body=b'{"model":"claude-x","stream":true}', headers={"Content-Type": "application/json"})
+    conn.request("POST", path, body=b'{"model":"m","stream":true}', headers={"Content-Type": "application/json"})
     resp = conn.getresponse()
     got = b""
-    while b"message_stop" not in got:
-        got += resp.read1(65536)
+    while terminal not in got:
+        data = resp.read1(65536)
+        assert data
+        got += data
     conn.sock.shutdown(socket.SHUT_RDWR)
     conn.close()
     line = gateway.log_lines(1)[-1]
     release.set()
-    assert line["client_disconnected"] is True and "client_closed_after_terminal" not in line
-    assert line["usage_status"] != "complete" and outcome(line) == "unknown"
+    assert line["client_disconnected"] is True and line["client_closed_after_terminal"] is True
+    assert line["usage_status"] == "complete" and outcome(line) == "ok"
+
+
+def test_chat_counts_known_prompt_total_and_records_response_backend(gateway, upstream):
+    from gateway.summary import episode
+
+    usage = {"prompt_tokens": 2543, "completion_tokens": 7, "completion_tokens_details": {"reasoning_tokens": 5}}
+    upstream.behavior = lambda h, _: h.reply(200, json.dumps(
+        {"model": "served-model", "provider": "openrouter", "system_fingerprint": "fp_example", "usage": usage}).encode())
+    response, _ = gateway.request("POST", "/openai/v1/chat/completions", body=b'{"model":"tested","messages":[]}')
+    assert response.status == 200
+    row = gateway.log_lines()[-1]
+    assert row["usage_status"] == "complete" and row["tokens"]["input_tokens"] == 2543 and row["tokens"]["output_tokens"] == 7
+    assert row["tokens"]["cached_input_tokens"] is None and row["cache_split_unknown"] is True
+    assert row["response_provider"] == "openrouter" and row["system_fingerprint"] == "fp_example"
+    assert row["reasoning_tokens"] == 5 and row["reasoning"] is None
+    summary = episode([row])
+    assert summary["calls_not_complete"] == 0 and summary["input_tokens"] + summary["output_tokens"] == 2550
+    upstream.behavior = lambda h, _: h.reply(429, b'{"provider":"openrouter","system_fingerprint":"fp_error","error":{"message":"rate limited"}}')
+    response, _ = gateway.request("POST", "/openai/v1/chat/completions", body=b'{"model":"tested","messages":[]}')
+    assert response.status == 429
+    row = gateway.log_lines(2)[-1]
+    assert row["response_provider"] == "openrouter" and row["system_fingerprint"] == "fp_error"
+
+
+def test_chat_stream_error_is_recorded_on_the_call(gateway, upstream):
+    upstream.behavior = stream_behavior(sse((None, {"error": {"code": "provider_error", "message": "failure"}}), (None, "[DONE]")))
+    response, _ = gateway.request("POST", "/openai/v1/chat/completions", body=b'{"model":"m","stream":true}')
+    assert response.status == 200
+    assert gateway.log_lines()[-1]["response_error"] is True
+
+
+def test_open_weight_model_allowlist_refuses_other_models(gateway_factory, upstream, tmp_path):
+    from datetime import datetime
+    key = tmp_path / "test-key"
+    key.write_text("synthetic-key-never-used")
+    gateway = gateway_factory(routes=[{"name": "explabs", "prefix": "/explabs", "upstream": upstream.url, "usage": "openai",
+                                       "credential": {"header": "authorization", "format": "Bearer {key}", "key_file": str(key)},
+                                       "required_model": "kimi-k3.1-pro", "allow": [{"path": "/v1/chat/completions", "method": "POST"}]}])
+    response, _ = gateway.request("POST", "/explabs/v1/chat/completions", body=b'{"model":"other"}')
+    assert response.status == 403 and not upstream.seen
+    row = gateway.log_lines()[-1]
+    assert row["gateway_error"] == "model_not_allowed"
+    from cohbench.driver.gateway_log import gateway_refusals, provider_fault
+
+    assert not gateway_refusals([row]) and provider_fault([row], started=datetime.fromisoformat(row["time"])) is None
+    response, _ = gateway.request("POST", "/explabs/v1/chat/completions", body=b'{"model":"other","model":"kimi-k3.1-pro"}')
+    assert response.status == 403 and not upstream.seen
+    response, _ = gateway.request("POST", "/explabs/v1/chat/completions", body=b'{"model":"kimi-k3.1-pro"}')
+    assert response.status == 200 and len(upstream.seen) == 1

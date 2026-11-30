@@ -127,6 +127,14 @@ the harness itself was configured with. A model option, such as a reasoning
 effort or thinking, belongs to `settings`, the model's settings, whichever
 harness passes it on: it makes another row, never another column (round 6,
 5a). The harness effect uses this separation (see "Comparisons").
+For Pi, include the recorded `harness_settings.provider` so runs on
+different routes have different columns. Copy
+`reasoning_setting_honoured: false` from `run.json` into its episode's
+index entry when present. The report annotates the corresponding cell.
+The observation does not change the configuration's identity.
+
+The report refuses any indexed model that matches the reader's model
+after removing the provider prefix. The error names both models.
 
 `model` and `harness` are required. With `--require-plan`, every indexed
 configuration also needs `harness_version`, `driver_version`, `t3_version`
@@ -140,7 +148,7 @@ accordingly". It describes how the harness was driven, so it is one of the
 harness's own fields, like `harness_settings`, and never splits a harness
 comparison (R4-05). A missing field is refused
 with its index entry name. Without a required plan, older configurations
-remain readable. Every other field is part of the
+remain readable. Every other configuration field is part of the
 configuration's identity and is shown beside the harness name. Score files
 are every `*.score.json` below `RESULTS_DIR`. A scored episode missing from
 the index is an error. An indexed episode with no score file is counted in

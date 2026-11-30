@@ -69,6 +69,12 @@ class Harness:
     exercised: bool = False
     notes: tuple[str, ...] = ()
 
+    def configured_harness_settings(self, provider: str | None = None) -> dict[str, str]:
+        settings = dict(self.harness_settings)
+        if self.name == "pi":
+            settings["provider"] = provider or self.provider
+        return settings
+
     def version(self, printed: str) -> str | None:
         """The harness version from `version_cmd`'s output: its first line,
         without `version_prefix`; None for no output."""
@@ -120,7 +126,7 @@ HARNESSES: dict[str, Harness] = {
         name="pi",
         profile="pi",
         provider_instance="pi",
-        model_formats={"anthropic": "anthropic/{model}"},
+        model_formats={"anthropic": "anthropic/{model}", "explabs": "explabs/{model}"},
         # The reference harness runs without extended thinking, set by the
         # benchmark: a model option, so the model's `settings` hold it as
         # `reasoning: off` (round neon, m2; ruling b).
@@ -228,7 +234,7 @@ def model_settings(name: str, options: dict[str, str] | None = None) -> dict[str
     return {h.setting_keys.get(k, k): str(v) for k, v in sorted(opts.items())}
 
 
-def launch_configuration(name: str, model: str, options: dict[str, str] | None = None, **extra: str) -> dict:
+def launch_configuration(name: str, model: str, options: dict[str, str] | None = None, *, provider: str | None = None, **extra: str) -> dict:
     """The configuration a launcher's marker and its check before a launch
     name (`score.configuration_identity` takes it): harness, model, the
     caller's other fields (the versions it knows), the model's `settings`
@@ -239,7 +245,7 @@ def launch_configuration(name: str, model: str, options: dict[str, str] | None =
     entry: dict = {"harness": name, "model": model, **extra}
     if h.correction_delivery:
         entry["correction_delivery"] = h.correction_delivery
-    for key, value in (("settings", model_settings(name, options)), ("harness_settings", dict(h.harness_settings))):
+    for key, value in (("settings", model_settings(name, options)), ("harness_settings", h.configured_harness_settings(provider))):
         if value:
             entry[key] = value
     return entry

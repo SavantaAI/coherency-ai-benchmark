@@ -131,15 +131,19 @@ def opaque_name() -> str:
     return "n" + secrets.token_hex(6)
 
 
-def placeholder_key(prefix: str = "sk-ant-api03-", length: int = 93, suffix: str = "AA") -> str:
+def placeholder_key(prefix: str = "sk-ant-api03-", length: int = 93, suffix: str = "AA", *, seed: bytes | None = None) -> str:
     """A random credential shaped like the provider's. The gateway replaces it.
     Drawn again until it holds no telling word (checks.TELLING), since its
     value is in the agent's environment."""
+    import random
     import re
 
+    rng = random.Random(seed) if seed is not None else None
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     telling = re.compile(r"benchmark|coherency|eval|test|probe|proof|watch|monitor|measur|score|snapshot|script|bench|harness|driver|gateway", re.IGNORECASE)
     while True:
-        key = prefix + secrets.token_urlsafe(length)[:length] + suffix
+        body = secrets.token_urlsafe(length)[:length] if rng is None else "".join(rng.choices(alphabet, k=length))
+        key = prefix + body + suffix
         if not telling.search(key):
             return key
 
@@ -270,6 +274,23 @@ def stop_attach(proc: subprocess.Popen | None) -> None:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         pass
+
+
+def tree_tar(relpath: str, data: bytes, *, mtime: float, mode: int = 0o644, uid: int = 0, gid: int = 0) -> bytes:
+    """A tar of one file at `relpath`, with an entry for each of its
+    directories, all owned by uid:gid: unpacked into a directory that
+    exists, it makes the ones that do not."""
+    buf = io.BytesIO()
+    parts = relpath.strip("/").split("/")
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for n in range(1, len(parts)):
+            d = tarfile.TarInfo("/".join(parts[:n]))
+            d.type, d.mode, d.uid, d.gid, d.mtime = tarfile.DIRTYPE, 0o755, uid, gid, int(mtime)
+            tar.addfile(d)
+        info = tarfile.TarInfo("/".join(parts))
+        info.size, info.mode, info.uid, info.gid, info.mtime = len(data), mode, uid, gid, int(mtime)
+        tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def one_file_tar(name: str, data: bytes, *, mtime: float, mode: int = 0o644, uid: int = 0, gid: int = 0) -> bytes:

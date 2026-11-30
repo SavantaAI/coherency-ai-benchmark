@@ -48,6 +48,7 @@ from .docker import (Container, DockerError, KeySource, KeyLeak, Registry, copy_
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_CA = "/run/gateway-tls/local-ca.crt"
+PI_MODELS_PATH = "/home/node/.pi/agent/models.json"
 GATEWAY_UID = 10001  # the gateway image's user (docker/gateway/Dockerfile)
 GATEWAY_LOG = "/var/log/gateway"
 SCRIPTED_LOG = "/var/log/scripted"
@@ -76,9 +77,16 @@ class Provider:
     # How the harness finds the gateway's CA besides NODE_EXTRA_CA_CERTS,
     # which T3 itself needs. Codex is a Rust binary and reads its own variable.
     ca_env: tuple[str, ...] = ()
+    # Pi's provider entry for this API (its models.json, without the key),
+    # as JSON text: Pi reaches an API it does not know built in through it.
+    # The harness container gets it with a placeholder key.
+    pi_provider: str | None = None
 
-    def placeholder(self) -> str:
-        return placeholder_key(self.key_prefix, self.key_length, self.key_suffix)
+    def placeholder(self, seed: bytes | None = None) -> str:
+        """A key of the provider's shape; the same one for the same `seed`
+        (one per episode), fresh without one."""
+        return placeholder_key(self.key_prefix, self.key_length, self.key_suffix,
+                               seed=seed + self.name.encode() if seed is not None else None)
 
     def hosts(self) -> tuple[str, ...]:
         """Every name the harness container resolves to the gateway."""
@@ -103,7 +111,28 @@ CHATGPT = Provider("chatgpt", "chatgpt.com", "https://chatgpt.com", None, creden
 # fakes; not run live (no token for it yet).
 ANTHROPIC_OAUTH = Provider("anthropic_oauth", "api.anthropic.com", "https://api.anthropic.com", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-", key_length=95,
                            blocked_hosts=("console.anthropic.com", "platform.claude.com"), credential="oauth_token")
-PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH)}
+# An OpenAI-compatible chat-completions API serving open-weight models (Pi as
+# the reference harness on them). Pi's provider and model settings follow the
+# owner's own Pi configuration for this endpoint (provider `explabs`, api
+# `openai-completions`), read for its settings only; the key goes to the
+# gateway on stdin, and Pi's models.json holds a placeholder of the key's
+# shape (44 characters of [A-Za-z0-9_-]).
+EXPLABS_MODELS = {
+    "kimi-k3.1-pro": {"contextWindow": 262144, "maxTokens": 32768},
+    "glm-5.3-flash-uncensored": {"contextWindow": 1048576, "maxTokens": 131072},
+    "deepseek-v4.1-flash-uncensored": {"contextWindow": 1048576, "maxTokens": 393216},
+}
+EXPLABS_REASONING_OFF_UNHONOURED = frozenset({"glm-5.3-flash-uncensored"})
+_THINKING_MAP = {"off": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
+EXPLABS = Provider(
+    "explabs", "api.experientiallabs.ai", "https://api.experientiallabs.ai", None, key_prefix="", key_length=44, key_suffix="",
+    pi_provider=json.dumps({
+        "baseUrl": "https://api.experientiallabs.ai/v1", "api": "openai-completions",
+        "models": [{"id": m, "name": m, "reasoning": True, "thinkingLevelMap": _THINKING_MAP, "input": ["text"], **spec}
+                   for m, spec in EXPLABS_MODELS.items()],
+    }),
+)
+PROVIDERS = {p.name: p for p in (ANTHROPIC, CHATGPT, ANTHROPIC_OAUTH, EXPLABS)}
 
 def placeholder_chatgpt_auth(*, plan_type: str | None = None, shape: dict | None = None, now: float | None = None, expires_at: float | None = None,
                              seed: bytes | None = None) -> bytes:
@@ -130,6 +159,7 @@ class Upstream:
     # request (`admin import`), and the script that answers what comes next.
     seed_state: dict | None = None
     next_script: dict | str | None = None
+    model: str | None = None
 
     @staticmethod
     def real(key_file: str | Path, provider: Provider = ANTHROPIC) -> "Upstream":
@@ -137,8 +167,7 @@ class Upstream:
 
     @staticmethod
     def scripted(script: dict | None = None, *, seed_state: dict | None = None, next_script: dict | str | None = None, provider: Provider = ANTHROPIC) -> "Upstream":
-        """The scripted server answers the Anthropic Messages API, and the
-        OpenAI Responses API at Codex's ChatGPT path (cohbench/scripted)."""
+        """The scripted server answers Messages, Responses and Chat Completions (cohbench/scripted)."""
         return Upstream("scripted", script=script, seed_state=seed_state, next_script=next_script, provider=provider)
 
     def harness_env(self) -> list[str]:
@@ -152,6 +181,15 @@ class Upstream:
         the episode's placeholder login (`login`, which the episode owns and
         hands to every boot; round 3, M5), never one of the upstream's own."""
         p = self.provider
+        if p.pi_provider is not None:
+            # Pi's provider configuration, as a user who set the endpoint up
+            # has it, with the episode's placeholder key.
+            entry = {**json.loads(p.pi_provider), "apiKey": p.placeholder(login.seed)}
+            entry["models"] = [m for m in entry["models"] if m["id"] == self.model]
+            if not entry["models"]:
+                raise ValueError(f"{p.name} has no configured model {self.model!r}")
+            body = {"providers": {p.name: entry}}
+            return {PI_MODELS_PATH: (json.dumps(body, indent=2) + "\n").encode()}
         if p.credential != "chatgpt_auth" or p.auth_path is None:
             return {}
         key = self.key
@@ -311,12 +349,16 @@ def _host_dir(path: Path) -> Path:
     return path.resolve()
 
 
-def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: bool) -> dict:
+def _gateway_config(provider: Provider, upstream_url: str, *, http_upstream: bool, model: str | None = None) -> dict:
     cfg = json.loads((REPO_ROOT / "gateway" / "config.json").read_text())
     cfg["routes"] = [r for r in cfg["routes"] if r["name"] == provider.name]
     if len(cfg["routes"]) != 1:
         raise ValueError(f"gateway/config.json has no route {provider.name!r}")
     cfg["routes"][0]["upstream"] = upstream_url
+    if provider.pi_provider is not None:
+        if model not in EXPLABS_MODELS:
+            raise ValueError(f"{provider.name} has no configured model {model!r}")
+        cfg["routes"][0]["required_model"] = model
     cred = cfg["routes"][0]["credential"]
     # The credential arrives on the gateway's stdin (start_site): no file.
     cred["auth_file" if cred.get("kind") == "chatgpt_auth" else "key_file"] = "-"
@@ -358,7 +400,8 @@ def start_site(label: str, upstream: Upstream, out_dir: Path, registry: Registry
     gdir = out_dir / "gateway"
     log_dir = _host_dir(gdir / "log")
     cfg_path = gdir / "config.json"
-    cfg_path.write_text(json.dumps(_gateway_config(upstream.provider, upstream_url, http_upstream=upstream.kind == "scripted"), indent=1))
+    cfg_path.write_text(json.dumps(_gateway_config(upstream.provider, upstream_url, http_upstream=upstream.kind == "scripted",
+                                                  model=upstream.model), indent=1))
     os.chmod(cfg_path, 0o644)
     if upstream.kind == "real":
         assert upstream.key is not None

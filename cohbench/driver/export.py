@@ -411,11 +411,9 @@ def _export(ep: "Episode", dest: Path, *, progress: dict[str, str], task: "TaskI
                         records = ep._gateway_records(env.site.gateway.name, final=True, dest=Path(tmp) / "log")
                     except gateway_log.LogUnread as exc:
                         reasons.append(f"gateway: {exc}")
-                        if ep._subscription():
-                            stopped = (str(exc), None)
+                        stopped = (str(exc), None)
                         continue
-                    if ep._subscription():
-                        stopped = ep._stopped_problem(records)
+                    stopped = ep._stopped_problem(records)
                     got = {"dir": Path(tmp) / "log"}
                 else:
                     got = env.site.copy_logs(name, Path(tmp) / "log", keys)

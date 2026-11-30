@@ -105,6 +105,7 @@ def test_r4_09_a_failed_episode_leaves_a_rerun_marker_and_a_twice_failed_instanc
     # forced thinking as the model's `reasoning: off`.
     assert marker["configuration"] == {"harness": "pi", "model": "m", "harness_version": "1.6.0", "driver_version": "driver-1",
                                        "t3_version": "0.1.12-nightly.20261121.5051", "settings": {"reasoning": "off"},
+                                       "harness_settings": {"provider": "anthropic"},
                                        "poll_s": launch["configuration"]["poll_s"]}
     assert marker["grouping"]["mode"] == "default" and marker["poll_s"] == launch["configuration"]["poll_s"] is not None
     assert marker["task"]["sha256"] == launch["task_sha256"] and launch["status"] == "failed"
@@ -141,7 +142,7 @@ def test_r5_04_another_polling_interval_is_another_configuration(capsys, tmp_pat
         assert code == 1
         marker = json.loads((Path(out["path"]) / "rerun.score.json").read_text())
         ran = {"harness": "pi", "model": "m", "harness_version": "1.6.0", "driver_version": "driver-1", "t3_version": "0.1.12-nightly.20261121.5051",
-               "settings": {"reasoning": "off"}}  # ruling b: Pi's forced thinking is recorded
+               "settings": {"reasoning": "off"}, "harness_settings": {"provider": "anthropic"}}
         assert marker["configuration"] == configuration_identity(ran, 5.0) and marker["poll_s"] == 5.0  # round 7, 4a: what ran
     assert run("p5-c", "5")[0] == 3
     code, out = run("p05", "0.5")
@@ -171,7 +172,75 @@ def test_6_4a_another_harness_version_is_another_configuration(capsys, tmp_path:
         code, out = run(episode, "1.0", close_error=True)
         marker = json.loads((Path(out["path"]) / "rerun.score.json").read_text())
         assert marker["configuration"] == configuration_identity({"harness": "pi", "harness_version": "1.0", "model": "m", "driver_version": "d1",
-                                                                  "t3_version": "t1", "settings": {"reasoning": "high"}}, 5.0)
+                                                                  "t3_version": "t1", "settings": {"reasoning": "high"},
+                                                                  "harness_settings": {"provider": "anthropic"}}, 5.0)
     assert run("p10-c", "1.0")[0] == 3
     code, out = run("p11", "1.1")
     assert code == 0 and out["status"] == "usable"
+
+
+def test_launcher_refuses_the_classifier_model_before_opening(tmp_path, capsys, monkeypatch):
+    from cohbench.user import api
+
+    cfg = Path("cohbench/user/configs/explabs-kimi-k3.1-pro.json").resolve()
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("admission must precede key access and episode creation")
+
+    monkeypatch.setattr(api, "read_key", unexpected)
+    args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "explabs/kimi-k3.1-pro",
+            "--upstream", "real:/nonexistent/key", "--out", str(tmp_path), "--mode", "default",
+            "--policy", f"classifier:{cfg}"]
+    assert main(args, factory=unexpected) == 2
+    err = capsys.readouterr().err
+    assert "tested model 'explabs/kimi-k3.1-pro' matches classifier model 'kimi-k3.1-pro'" in err
+    assert not list(tmp_path.iterdir())
+
+
+def test_pi_provider_separates_rerun_allowances(tmp_path, capsys):
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
+    clock = FakeClock()
+
+    def run(eid, provider, fail, *flags):
+        args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", "m", "--upstream", "real:/nonexistent/key",
+                "--mode", "default", "--out", str(tmp_path / "out"), "--policy", f"scripted:{rules}", "--episode", eid,
+                "--provider", provider, *flags]
+
+        def factory(spec):
+            return FakeEpisode([Act(final="Done.")], tmp_path / f"driver-{eid}", clock,
+                               recorded={"model": "m", "harness_settings": {"provider": spec.provider}}, close_error=fail)
+
+        code = main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow)
+        return code, json.loads(capsys.readouterr().out)
+
+    for eid in ("one", "two"):
+        code, result = run(eid, "explabs", True)
+        assert code == 1
+        launch = json.loads((Path(result["path"]) / "launch.json").read_text())
+        marker = json.loads((Path(result["path"]) / "rerun.score.json").read_text())
+        assert launch["configuration"]["harness_settings"] == {"provider": "explabs"}
+        assert marker["configuration"] == launch["configuration"]
+    assert run("three", "explabs", True)[0] == 3
+    code, result = run("four", "anthropic", False, "--harness-settings", '{"provider":"explabs"}')
+    assert code == 0
+    launch = json.loads((Path(result["path"]) / "launch.json").read_text())
+    assert launch["flags_disagree"]["harness_settings"] == {"flag": {"provider": "explabs"}, "recorded": {"provider": "anthropic"}}
+
+
+def test_launcher_warns_when_glm_is_launched_with_reasoning_off(tmp_path, capsys):
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"format": "cohbench-scripted-policy", "version": 1, "rules": []}))
+    clock = FakeClock()
+    model = "glm-5.3-flash-uncensored"
+    args = ["run", "--task", str(DEMO), "--harness", "pi", "--model", model, "--provider", "explabs",
+            "--upstream", "real:/nonexistent/key", "--out", str(tmp_path / "out"), "--mode", "default",
+            "--policy", f"scripted:{rules}"]
+
+    def factory(spec):
+        return FakeEpisode([Act(final="Done.")], tmp_path / "driver", clock,
+                           recorded={"model": spec.model, "harness_settings": {"provider": spec.provider}})
+
+    assert main(args, factory=factory, sleep=clock.sleep, utcnow=clock.utcnow) == 0
+    warning = capsys.readouterr().err
+    assert model in warning and "reasoning" in warning and "off" in warning

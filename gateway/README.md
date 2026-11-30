@@ -220,9 +220,10 @@ a 429 whose error type or code is `usage_limit_reached` or
 names that limit: an `error` event of an event-stream 429, or a
 `response.failed` event of a 200 stream (round 5, 1.2;
 `credentials.account_problem_event`). Every model call's log line also
-records the reasoning setting it asked for (`reasoning`: OpenAI's
-`reasoning.effort`, or Anthropic's `thinking` type, `off` when none; round
-5, 1.3). The driver ends such an
+records the reasoning setting it asked for (`reasoning`: OpenAI Responses'
+`reasoning.effort`, Chat Completions' `reasoning_effort`, or Anthropic's
+`thinking` type). Chat Completions leaves an omitted effort unstated.
+The driver ends an episode with an account limit
 episode with end reason `subscription_limit`, one to rerun: the benchmark's
 failure, not the agent's. An ordinary rate limit that the harness retries
 and survives is not this.
@@ -341,13 +342,12 @@ A response with no `Content-Type` to a request whose `Accept` names
 `text/event-stream` is relayed and parsed as an event stream: the ChatGPT
 backend sends Codex its events that way.
 
-On a subscription route, a client that closes its connection after the
-provider's terminal event reached it (Codex does, without reading the end of
-the HTTP stream) had the whole response: the log line has `client_closed_after_terminal: true`, usage
-is `complete`, and the summary counts the call as `ok`. Its stored response
-body is still the `[not stored]` marker, because the transfer did not end.
-On an API key route such a call is decided as any client that left before
-the end: outcome unknown and usage not complete (round 3, M6).
+On every route, a client that closes its connection after receiving the
+terminal event has the whole response. The log records
+`client_closed_after_terminal: true`, the summary counts the call as
+`ok`, and usage is complete when the required counters arrived. The
+stored response body is still the `[not stored]` marker because the HTTP
+transfer did not end.
 
 A stream whose events end in a bare CR waits for the next byte before the
 event is sent, because the CR may be the first half of a CRLF; at the end of
@@ -373,6 +373,7 @@ The shipped [config.json](config.json) allows only these:
 | chatgpt | GET | `/backend-api/codex/models` (any query) |
 | chatgpt | GET | `/backend-api/wham/accounts/check` (projected) |
 | anthropic_oauth | the four anthropic paths | |
+| explabs | POST | `/v1/chat/completions` |
 
 `{id}` matches one path segment of letters, digits, `_` or `-`, up to 128
 characters. Every entry is an exact match otherwise. A `prefix` match also
@@ -393,6 +394,17 @@ these on `chatgpt.com`, and nothing on any other host:
 | `GET /backend-api/wham/usage`, `GET /backend-api/wham/rate-limit-reset-credits` | no, 403 | T3's rate-limit display |
 | `POST /backend-api/codex/analytics-events/events`, `/backend-api/ps/plugins/*`, `POST /backend-api/ps/mcp` | no, 403 | Analytics, plugin catalog and ChatGPT apps (the owner's connectors). Seen only before the config turned them off |
 | anything on `auth.openai.com` | no, 403 | Token refresh, blocked by design |
+
+Pi 1.6.0 on an OpenAI-compatible provider (`openai-completions`, route
+`explabs`, `api.experientiallabs.ai`, an API key) calls only `POST
+/v1/chat/completions`, streamed, with `stream_options.include_usage` so the
+last event carries usage (the gateway meters it as `openai_chat`). That one
+path is the route's allowlist: the model calls are all Pi sends on that host,
+in the scripted runs and the live check of 2026-11-24. The route takes the key
+on stdin, like every route, and sends it as `Authorization: Bearer`; the
+container holds a placeholder key in Pi's `models.json`.
+The route's `required_model` is the tested model. A request with another
+model gets HTTP 403 and a `model_not_allowed` record.
 
 Claude Code 2.1.330 calls the two `/api/claude_code/*` paths before each turn
 in transparent mode. Pi 1.6.0 calls only `/v1/messages`. One-shot turns and
@@ -607,7 +619,7 @@ with a body. Required counters:
 | Inference | Required |
 |---|---|
 | `anthropic_messages` | `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens` |
-| `openai_chat` | `prompt_tokens`, `prompt_tokens_details.cached_tokens`, `completion_tokens` |
+| `openai_chat` | `prompt_tokens`, `completion_tokens` |
 | `openai_responses` | `input_tokens`, `input_tokens_details.cached_tokens`, `output_tokens` |
 
 Each must be a non-negative integer. `tokens` holds them normalised; one that
@@ -623,6 +635,13 @@ expected. `usage_error` gives the reason and is set only where usage was
 expected. OpenAI chat completions report streaming usage only when the caller
 sets `stream_options.include_usage`; the gateway does not rewrite requests to
 ask for it.
+
+When Chat Completions supplies a prompt total but the cache split is
+missing or unusable, the total goes in `tokens.input_tokens`.
+`tokens.cached_input_tokens` stays null and the log records
+`cache_split_unknown: true`. The log also records `response_provider`,
+`system_fingerprint` and `reasoning_tokens` when supplied. An error event
+on a successful HTTP stream is recorded as `response_error: true`.
 
 ## Stored bodies and redaction
 

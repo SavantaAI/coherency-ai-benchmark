@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import codex, ids
+from . import chat, codex, ids
 from .engine import Episode, ImportRefused, Outcome, _system_text
 from .script import ScriptError, load_script
 from .wire import (MAX_BODY_BYTES, ApiError, encode_event, message_body, parse_request, prompt_tokens,
@@ -42,7 +42,7 @@ from .wire import (MAX_BODY_BYTES, ApiError, encode_event, message_body, parse_r
 # What a client is told about a request a front cannot read: nothing about the front.
 NEUTRAL_INVALID = "The request is not valid."
 
-API_PATHS = ("/v1/messages", "/v1/messages/count_tokens", codex.PATH)
+API_PATHS = ("/v1/messages", "/v1/messages/count_tokens", codex.PATH, chat.PATH)
 # Codex's two other calls on a ChatGPT login, answered so it starts as it
 # would on the real backend (cohbench/scripted/codex.py).
 CODEX_GETS = ("/backend-api/wham/accounts/check", "/backend-api/codex/models")
@@ -262,6 +262,14 @@ class App:
                 record["request_bytes"] = len(body)
                 body = _decoded(body, h.headers.get("Content-Encoding"))
                 raw = _parse_json(body)
+                if path == chat.PATH:
+                    # Pi on an OpenAI-compatible API (cohbench/scripted/chat.py).
+                    record["front"] = "chat"
+                    try:
+                        raw = chat.to_messages(raw, ids=self.episode.wire_ids)
+                    except codex.FrontError as e:
+                        record["front_error"] = str(e)  # the client gets the neutral error (round 4)
+                        raise ApiError(400, "invalid_request_error", NEUTRAL_INVALID) from None
                 if path == codex.PATH:
                     record["front"] = "codex"
                     try:
@@ -296,6 +304,9 @@ class App:
                 record.update(status=e.status, error={"type": e.etype, "message": e.message, "code": e.code})
                 if getattr(e, "identity", None):
                     record["identity"] = e.identity
+                if path == chat.PATH and e.status == 400 and e.message != NEUTRAL_INVALID:
+                    record["front_error"] = e.message
+                    e = ApiError(400, "invalid_request_error", NEUTRAL_INVALID)
                 flush()
                 h._json(e.status, e.body(rid), [("request-id", rid), ("x-should-retry", "false")])
                 return
@@ -308,6 +319,8 @@ class App:
             attempted = True
             if path == codex.PATH:
                 self._send_codex(h, outcome, rid)
+            elif path == chat.PATH:
+                self._send_chat(h, req.stream, outcome, rid)
             else:
                 self._send(h, req.stream, outcome, rid)
             self.episode.reply_sent(outcome.msg_id, True)
@@ -353,6 +366,22 @@ class App:
         for name, data in codex.events(o.model, "resp_" + secrets.token_hex(24), codex.output_items(o.blocks, self.episode.wire_ids), o.usage):
             chunk = codex.encode(name, data)
             h.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+            h.wfile.flush()
+        h.wfile.write(b"0\r\n\r\n")
+        h.wfile.flush()
+
+    def _send_chat(self, h: BaseHTTPRequestHandler, stream: bool, o: Outcome, rid: str) -> None:
+        """The reply as a chat completion, streamed as OpenAI-compatible APIs
+        stream it (`data:` lines, the usage chunk last, `[DONE]`)."""
+        if o.delay > 0:
+            time.sleep(o.delay)
+        if not stream:
+            h._json(200, chat.body(o.model, o.blocks, o.stop_reason, o.usage, self.episode.wire_ids), [("x-request-id", rid)])
+            return
+        h._head(200, [("Content-Type", "text/event-stream; charset=utf-8"), ("Transfer-Encoding", "chunked"), ("Cache-Control", "no-cache"), ("x-request-id", rid)])
+        for data in [*chat.chunks(o.model, o.blocks, o.stop_reason, o.usage, self.episode.wire_ids), None]:
+            piece = chat.encode(data)
+            h.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
             h.wfile.flush()
         h.wfile.write(b"0\r\n\r\n")
         h.wfile.flush()
