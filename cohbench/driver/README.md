@@ -343,7 +343,15 @@ What the driver does not handle, by design or for now:
   workspace files to hash them; the agent's processes are frozen meanwhile.
 - Every T3 read or call is a short-lived `node -` process the host starts
   in the agent's container with `docker exec`, visible in its process
-  table while it runs.
+  table while it runs. It is also the largest part of an episode's machinery under
+  load: about 80 such calls for a short scripted episode, about one a
+  second while the agent works, each a `docker exec` and a node start
+  (2026-11-30: about 20 s of a short episode idle, and the `docker` calls'
+  share of an episode's wall time doubled from ten episodes at once to
+  twenty). A long-lived node process that serves every read would cut it
+  to one exec per segment, but the agent would see that process in its
+  process table for the whole episode, and what the agent sees does not
+  change for speed: a known cost, kept.
 - An asynchronous subagent cannot be scripted (the scripted server
   delegates in T3's waiting mode only, D-029), so that path is unit tested
   against a fake T3 only.
