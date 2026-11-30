@@ -98,6 +98,9 @@ def default_behavior(handler: UpstreamHandler, seen: Seen) -> None:
 
 class FakeUpstream(ThreadingHTTPServer):
     daemon_threads = True
+    # As the gateway's own: with the default backlog of 5, eight requests at once on a loaded machine can meet
+    # a full queue, and the retried connection outlasts the gateway's upstream timeout (a 504).
+    request_queue_size = 128
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), UpstreamHandler)

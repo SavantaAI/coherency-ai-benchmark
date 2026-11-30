@@ -13,10 +13,13 @@ package = false
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "pytest-xdist>=3.8",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Parallel by default (pytest-xdist); `-n 0` runs in one process. worksteal: idle workers take queued tests from busy ones.
+addopts = ["-n", "auto", "--dist", "worksteal"]
 pythonpath = ["."]
 markers = [
     "integration: needs Docker and builds images; runs only when selected with -m integration",

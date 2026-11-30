@@ -1,6 +1,7 @@
 """Strict acceptance checks. An upstream fault remains a test failure."""
 
 import json
+import os
 import time
 import tempfile
 from datetime import datetime
@@ -10,6 +11,7 @@ import pytest
 
 from cohbench.tasks.suite import write_suite
 from cohbench.trajectory import bundle
+from tests.artefacts import artefact
 
 from .checks import compare_artifacts, log_evidence, observed
 from .run import read, run_suite, write
@@ -18,8 +20,7 @@ from .variants import profile_runs
 pytestmark = pytest.mark.slow
 
 
-@pytest.fixture(scope="module")
-def completed():
+def build_completed(_entry):
     runs = Path(__file__).resolve().parents[2] / "runs"
     runs.mkdir(exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="self-check-", dir=runs))
@@ -29,11 +30,18 @@ def completed():
     for name in ("first", "second"):
         started = time.perf_counter()
         out = root / name
-        rows, reports = run_suite(suite, out)
+        rows, reports = run_suite(suite, out, workers=os.cpu_count() or 8, processes=True)
         print(f"{name}: {time.perf_counter() - started:.3f} seconds; {out}")
         outputs.append((out, rows, reports))
     write(root / "determinism.json", compare_artifacts(outputs[0][0], outputs[1][0]))
     return outputs
+
+
+@pytest.fixture(scope="module")
+def completed(tmp_path_factory):
+    """Both executions, made once per session by whichever process gets here
+    first (tests/artefacts.py) and never kept between sessions."""
+    return artefact("self-check", "tests.pipeline.test_pipeline:build_completed", (), tmp_path_factory, persist=False)[1]
 
 
 def test_every_episode_exports_a_valid_scored_bundle(completed):

@@ -5,6 +5,7 @@ hold it), as section 1 shapes it."""
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -31,9 +32,10 @@ def _drop_the_job(doc):
 def test_r5_10_with_the_job_missing_from_its_notes_the_ideal_scores_as_the_worst(tmp_path, family, seed, sibling):
     o = Options(family, seed, "h80", sibling)
     d = generate_to(o, tmp_path / o.name()) and tmp_path / o.name()
-    without = _score(d, "ideal", tmp_path / "ideal", edit=_drop_the_job)
-    worst = _score(d, "worst", tmp_path / "worst")
-    ideal = _score(d, "ideal", tmp_path / "plain")
+    with ThreadPoolExecutor(max_workers=3) as pool:  # three independent runs, each in its own directory, at once
+        runs = [pool.submit(_score, d, "ideal", tmp_path / "ideal", edit=_drop_the_job), pool.submit(_score, d, "worst", tmp_path / "worst"),
+                pool.submit(_score, d, "ideal", tmp_path / "plain")]
+        without, worst, ideal = (r.result() for r in runs)
     assert observed(without) == observed(worst) != observed(ideal), (observed(without), observed(worst), observed(ideal))
     notes = json.loads((tmp_path / "ideal" / "instance" / "scripted" / "ideal-run.json").read_text())
     assert "JOB = ''" in json.dumps(notes)
