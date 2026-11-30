@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
     r.add_argument("--policy", required=True, help="KIND:<file>, KIND one of " + ", ".join(sorted(POLICY_KINDS)))
     r.add_argument("--episode", default=None, help="opaque episode id; random when absent")
     r.add_argument("--poll-s", type=float, default=5.0)
+    r.add_argument("--fast-user-waits", action="store_true",
+                   help="do not sleep out a user wait while the whole tree is idle; the record reads as if the delay had passed")
     # Round 6, 4a: the rest of the configuration, as the results index names it, so the launch check and the marker
     # compare the whole identity (a launch at another harness version is another configuration).
     for flag in ("--harness-version", "--driver-version", "--t3-version"):
@@ -140,7 +142,7 @@ def main(argv: list[str] | None = None, factory: Factory | None = None, sleep: C
             return 2
         opts.append((k, v))
     cfg = RunConfig(episode_id=episode, harness=a.harness, model=a.model, upstream=a.upstream, mode=a.mode, poll_s=a.poll_s,
-                    model_options=tuple(opts), provider=a.provider)
+                    model_options=tuple(opts), provider=a.provider, fast_user_waits=a.fast_user_waits)
     from cohbench.scoring.score import configuration_identity
 
     # R5-04: the configuration's full identity, the polling interval among it, by the one function the markers and the report use.
@@ -216,6 +218,15 @@ def _exhausted(out_dir: Path, launch: dict[str, Any], known: set[str] | None = N
     return exhausted([r.get("failure") for r in same if r.get("status") == "failed"])
 
 
+def _fast_user_waits(path: Path, cfg: RunConfig) -> dict[str, Any]:
+    """2026-11-30: whether user waits were shortened, and the scheduled wait not slept, as the run manifest has it."""
+    try:
+        ran = json.loads((path / "run.json").read_text(encoding="utf-8")).get("fast_user_waits")
+    except (OSError, ValueError, AttributeError):
+        ran = None
+    return ran if isinstance(ran, dict) else {"on": cfg.fast_user_waits, "unslept_ms": 0, "waits": 0}
+
+
 def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], entry: dict[str, Any], poll_s: float) -> None:
     from cohbench.scoring.score import configuration_identity, dumps, rerun_marker
 
@@ -227,7 +238,9 @@ def _record_launch(out: Any, cfg: RunConfig, task: Any, launch: dict[str, Any], 
     recorded, differ = recorded_configuration(entry, path)
     if differ:
         print(f"warning: the run recorded another configuration than its flags gave: {json.dumps(differ, sort_keys=True)}", file=sys.stderr)
-    launch = {**launch, "configuration": configuration_identity(recorded, poll_s), **({"flags_disagree": differ} if differ else {})}
+    launch = {**launch, "configuration": configuration_identity(recorded, poll_s), **({"flags_disagree": differ} if differ else {}),
+              # 2026-11-30: whether user waits were shortened, and the scheduled wait not slept (from the run manifest).
+              "fast_user_waits": _fast_user_waits(path, cfg)}
     (path / "launch.json").write_text(json.dumps({**launch, "episode": cfg.episode_id, "status": out.status, "failure": out.failure},
                                                  indent=1, sort_keys=True) + "\n", encoding="utf-8")
     if out.status != "usable":

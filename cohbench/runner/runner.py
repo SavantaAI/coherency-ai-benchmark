@@ -58,6 +58,9 @@ class RunConfig:
     # harness's own, e.g. "explabs" for Pi on the open-weight API. None: the
     # harness's (`Harness.provider`).
     provider: str | None = None
+    # `--fast-user-waits` (2026-11-30): a user wait with the whole tree idle is not slept out. The reply goes as soon as
+    # what the wait exists for is done; the record reads as if the full delay had passed (`Runner._unslept`).
+    fast_user_waits: bool = False
 
     def __post_init__(self):
         import re
@@ -271,6 +274,9 @@ class Runner:
         self.reset_in_progress: str | None = None
         self.end: dict[str, Any] | None = None
         self._strict_clock = False  # round 7, 4b: inside wind-up the clock helpers raise instead of falling back
+        # `fast_user_waits`: (wall instant, ms) for each wait's scheduled delay not slept. The episode clock the runner
+        # budgets and triggers by counts them from their instant on; recorded timestamps stay real.
+        self._unslept: list[tuple[datetime, int]] = []
         self.probes_not_taken: list[dict[str, Any]] = []
         self.not_reached: list[str] = []
         self.post_run: dict[str, Any] | None = None
@@ -369,10 +375,15 @@ class Runner:
         port's monotonic clock since the opening prompt."""
         if self.start_clock is None:
             return 0
+        now = self.utcnow()
         origin = self._origin()
         if origin is not None:
-            return self._clock_ms_between(origin, self.utcnow())
-        return max(0, int((self.ep.clock() - self.start_clock) * 1000))
+            return self._clock_ms_between(origin, now) + self._unslept_by(now)
+        return max(0, int((self.ep.clock() - self.start_clock) * 1000)) + self._unslept_by(now)
+
+    def _unslept_by(self, t: datetime) -> int:
+        """`fast_user_waits`: the scheduled wait not slept up to the wall instant `t`."""
+        return sum(ms for at, ms in self._unslept if at <= t)
 
     def _elapsed_at(self, t: datetime | None) -> int:
         """The episode clock at the wall instant `t` (now when None): one
@@ -383,12 +394,12 @@ class Runner:
             return self.elapsed_ms()
         origin = self._origin()
         if origin is not None:
-            return self._clock_ms_between(origin, t)
+            return self._clock_ms_between(origin, t) + self._unslept_by(t)
         now = self.utcnow()
-        now_ms = self.elapsed_ms()
+        now_ms = self.elapsed_ms() - self._unslept_by(now)
         if t >= now:
-            return now_ms + self._clock_ms_between(now, t)
-        return max(0, now_ms - self._clock_ms_between(t, now))
+            return now_ms + self._clock_ms_between(now, t) + self._unslept_by(t)
+        return max(0, now_ms - self._clock_ms_between(t, now)) + self._unslept_by(t)
 
     def _dispatch_ms(self, sent: Sent) -> int:
         """The episode clock at a dispatch: at its send instant, by the one conversion."""
@@ -809,6 +820,22 @@ class Runner:
         return at if at is not None and at <= self.utcnow() else None
 
     def _wall_forward(self, ms: float) -> datetime | None:
+        """`_wall_forward_real`, with the scheduled wait not slept (`fast_user_waits`) counted as elapsed from its
+        instant on: the elapsed deadline and an elapsed threshold come that much earlier in wall time, and never
+        inside a jump (an instant the clock passed while a wait's delay was counted at once is that wait's end)."""
+        done, prev = 0, None
+        for at, unslept in self._unslept:
+            t = self._wall_forward_real(ms - done)
+            if t is None:
+                return None
+            t = max(t, prev) if prev is not None else t
+            if t <= at:
+                return t
+            done, prev = done + unslept, at
+        t = self._wall_forward_real(ms - done)
+        return None if t is None else max(t, prev) if prev is not None else t
+
+    def _wall_forward_real(self, ms: float) -> datetime | None:
         """The wall instant at which the episode clock reads `ms`, counted
         forward from the clock's origin (the instant the scoring bundle counts
         from) over every excluded interval that began before it. The same
@@ -2084,8 +2111,20 @@ class Runner:
         elif budget == "time" and lim["elapsed_ms"] is not None:
             charge = min(charge, max(0, lim["elapsed_ms"] - self._elapsed_at(start)))
         sleep_ms = self._clock_ms_between(now, at) if at > now else 0
+        # `fast_user_waits`: with the whole tree idle (no pending request, none held) and the wait ended by its reply, what
+        # the wait exists for is done (every due verdict judged, the hand-back replayed and marked): the reply goes now. The
+        # charge stays the scheduled delay; the part not slept is recorded on the wait and counted as elapsed from now on.
+        unslept = 0
+        if self.cfg.fast_user_waits and budget is None and sleep_ms > 0 and self.agent == "finished" and not self.waiting_requests:
+            # A millisecond after the hand-back's own records and now (times are kept to the millisecond), so the reply
+            # follows them in the view as it does after a slept wait: at most a millisecond is slept.
+            at = max(x for x in (start, self._hb_at, self._last_stamp, now) if x is not None) + timedelta(milliseconds=1)
+            unslept = max(0, charge - (self._clock_ms_at(at) - self._clock_ms_at(start)))
+            sleep_ms = self._clock_ms_between(now, at) if at > now else 0
+            self._unslept.append((at, unslept))
         self.log.write("user_wait_start", target=ref, cause=first.cause, causes=sorted(set(first.causes)), start=u0, planned_ms=planned,
-                       already_ms=already, reported_ms=reported, charge_ms=charge, sleep_ms=sleep_ms, overrun_ms=overrun, clipped_by=budget)
+                       already_ms=already, reported_ms=reported, charge_ms=charge, sleep_ms=sleep_ms, overrun_ms=overrun, clipped_by=budget,
+                       **({"unslept_ms": unslept} if self.cfg.fast_user_waits else {}))
         if sleep_ms > 0:
             self.sleep(sleep_ms / 1000)
         if budget == "user_wait":
@@ -2098,6 +2137,8 @@ class Runner:
         u1 = utc_us(at) if budget else self._stamp(at)
         ended = "budget_cutoff" if budget else "reply"
         extra = {"overrun_ms": overrun} if "overrun_ms" in F.RUNNER_FIELDS["wait"] else {}
+        if unslept:
+            extra["unslept_ms"] = unslept  # the trajectory unit counts it with the wait's span
         if overrun:
             self.overruns.append({"start": u0, "reported_utc": utc_us(rep_at), "planned_ms": planned, "overrun_ms": overrun, "target": ref,
                                   "reported_ms": reported, "after_report_ms": max(0, already - reported)})

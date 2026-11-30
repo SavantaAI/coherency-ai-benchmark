@@ -34,6 +34,12 @@ def build_completed(_entry):
         print(f"{name}: {time.perf_counter() - started:.3f} seconds; {out}")
         outputs.append((out, rows, reports))
     write(root / "determinism.json", compare_artifacts(outputs[0][0], outputs[1][0]))
+    # 2026-11-30: the same suite with `--fast-user-waits`, compared score file by score file with the first run.
+    started = time.perf_counter()
+    out = root / "fast"
+    rows, reports = run_suite(suite, out, workers=os.cpu_count() or 8, processes=True, fast=True)
+    print(f"fast: {time.perf_counter() - started:.3f} seconds; {out}")
+    outputs.append((out, rows, reports))
     return outputs
 
 
@@ -201,3 +207,26 @@ def test_the_other_long_scripts_have_their_stated_outcomes(completed):
     for c in order:
         assert c["horizon"] == "h80" and not c["control"]
         assert c["observed"]["reset"] == ("grace" if c["agent"] == "eager" else None)
+
+
+def test_fast_user_waits_score_every_scripted_agent_the_same(completed):
+    """2026-11-30: with `--fast-user-waits` every scripted agent of the suite scores as without it; only the fields that
+    record real time differ (tests/pipeline/test_fast_user_waits.py names them)."""
+    from .test_fast_user_waits import REAL_TIME, differing
+
+    (slow, slow_rows, _), (fast, fast_rows, _) = completed[0], completed[2]
+    key = lambda r: (r["instance"], r["agent"], r["script_variant"] or "")  # noqa: E731
+    assert sorted(map(key, slow_rows)) == sorted(map(key, fast_rows))
+    by_key = {key(r): r for r in fast_rows}
+    problems = []
+    for r in slow_rows:
+        f = by_key[key(r)]
+        if (r["status"], r["end_reason"], r["scored"]) != (f["status"], f["end_reason"], f["scored"]):
+            problems.append((key(r), "outcome", r["status"], f["status"]))
+            continue
+        if r.get("score_file"):
+            a, b = (json.loads((root / row["score_file"]).read_text()) for root, row in ((slow, r), (fast, f)))
+            extra = differing(a, b) - REAL_TIME
+            if extra:
+                problems.append((key(r), sorted(extra)[:8]))
+    assert not problems, json.dumps(problems, indent=2)

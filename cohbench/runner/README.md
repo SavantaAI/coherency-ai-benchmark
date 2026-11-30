@@ -43,8 +43,31 @@ python -m cohbench.runner run --task DIR --harness pi --model claude-haiku-5-5 \
     --upstream scripted:SCRIPT | real:KEY_FILE --mode default|coached --out DIR \
     --policy scripted:RULES|classifier:CONFIG [--episode ID] [--poll-s 5] \
     [--harness-version V] [--driver-version V] [--t3-version V] [--settings JSON] [--harness-settings JSON] \
-    [--model-option ID=VALUE ...] [--provider NAME]
+    [--model-option ID=VALUE ...] [--provider NAME] [--fast-user-waits]
 ```
+
+`--fast-user-waits` (2026-11-30, off by default): a user wait with the
+whole tree idle (the agent handed back with no pending or held request; the
+wait before a reset's continuation, the tree stopped) costs no more real time
+than it needs. Once what the wait exists for is done (every due verdict
+judged, the hand-back replayed and its marks settled) the reply goes, a
+millisecond after the hand-back's own records so it follows them in the
+view; nothing else is slept. A wait ended by a budget, one with a pending
+or held request, and a reset's grace keep their real time. The record reads
+as if the full delay had passed: the wait's charge is the scheduled delay,
+the user-wait budget is charged it, and the part not slept is the wait's
+`unslept_ms`. The runner keeps each such part with the instant it was
+counted (`Runner._unslept`), and its episode clock for budgets and
+triggers adds the parts counted up to an instant: elapsed time, the time
+budget's deadline (which comes that much earlier in wall time), the
+dispatch gate and an elapsed threshold all read as in a slept run.
+Recorded timestamps stay real, so the bundle's duration is shorter by the
+total. The run manifest's `fast_user_waits` (`on`, `unslept_ms`, `waits`)
+and the launch record say whether it was on and how much scheduled wait was
+not slept. What is sent, in which order, and which events fire are the same
+as without it; a scripted run's score file differs only in
+`bundle_sha256` and `reported.end.duration_ms`
+(`tests/pipeline/test_fast_user_waits.py`).
 
 `run` writes `launch.json` into every episode directory it publishes (the
 task digest, the configuration's identity and the mode it ran with, the status

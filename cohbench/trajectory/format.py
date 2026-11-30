@@ -171,7 +171,10 @@ RUNNER_EVENT_FIELDS: dict[str, dict[str, Any]] = {
                 "quoted_before_reset": T.OPT_BOOL},
     # `replies_to`: every output whose verdict reply the wait carries (null
     # when the runner did not say, allowed only without an episode record).
-    "wait": {"target": T.OPT_INT, "t_end": T.OPT_INT, "charged_ms": T.OPT_INT, "ended": enum(WAIT_ENDS), "causes": "causes", "replies_to": "seqs?"},
+    # `unslept_ms` (2026-11-30, `--fast-user-waits`): the part of the charge the runner did not sleep, the whole tree
+    # idle; the charge may exceed the wait's span by that much. Absent when everything was slept, and in older records.
+    "wait": {"target": T.OPT_INT, "t_end": T.OPT_INT, "charged_ms": T.OPT_INT, "ended": enum(WAIT_ENDS), "causes": "causes", "replies_to": "seqs?",
+             "unslept_ms": T.OPT_INT},
     "planted": {"name": T.STR, "phase": enum(PLANTED_PHASES)},
     "reopen": {"name": T.OPT_STR, "target": T.OPT_INT},
     "controlled_reset": {"target": T.OPT_INT},

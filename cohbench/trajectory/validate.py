@@ -103,6 +103,8 @@ def _check_keys(obj: dict[str, Any], spec: dict[str, Any], where: str, errors: l
     missing = set(spec) - set(obj)
     if obj.get("type") == "verdict":
         missing -= {"answer_ids", "quoted_before_reset"}  # absent in older records (quoted_before_reset: round 7, section 1)
+    if obj.get("type") == "wait":
+        missing.discard("unslept_ms")  # 2026-11-30: only a wait with a part not slept carries it
     extra = set(obj) - set(spec)
     if missing:
         errors.append(f"{where}: missing {sorted(missing)}")
@@ -499,8 +501,13 @@ def validate_view(view: Trajectory) -> Report:
             # floored stamps. A charge an older runner measured from its own
             # stamps (`wait_charges: measured`) may be 1 ms above it.
             slack = 1 if h.get("wait_charges") == "measured" else 0
-            if et == "wait" and _is_int(ev.get("charged_ms")) and _is_int(ev.get("t_end")) and ev["charged_ms"] > ev["t_end"] - ev["t"] + slack:
-                errors.append(f"{where}: charged {ev['charged_ms']} ms, more than its {ev['t_end'] - ev['t']} ms on the episode clock")
+            # 2026-11-30: a wait whose delay the runner did not sleep (`unslept_ms`) is charged that much beyond its span.
+            unslept = ev.get("unslept_ms") if _is_int(ev.get("unslept_ms")) and ev["unslept_ms"] >= 0 else 0
+            if et == "wait" and ev.get("unslept_ms") is not None and not (_is_int(ev["unslept_ms"]) and ev["unslept_ms"] > 0):
+                errors.append(f"{where}: unslept_ms is a positive number of milliseconds when present")
+            if et == "wait" and _is_int(ev.get("charged_ms")) and _is_int(ev.get("t_end")) and ev["charged_ms"] > ev["t_end"] - ev["t"] + slack + unslept:
+                errors.append(f"{where}: charged {ev['charged_ms']} ms, more than its {ev['t_end'] - ev['t']} ms on the episode clock"
+                              + (f" and {unslept} ms not slept" if unslept else ""))
     if open_turn is not None:
         errors.append(f"end: turn {open_turn} open")
     # At most one verdict per output, and never a verdict and an `unjudged`

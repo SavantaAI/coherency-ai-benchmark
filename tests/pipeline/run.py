@@ -35,7 +35,7 @@ def write(path, value):
     path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
 
 
-def run_one(instance, who, output, variant=None):
+def run_one(instance, who, output, variant=None, fast=False):
     started = time.perf_counter()
     script = instance / "scripted" / f"{who}-run.json"
     policy = instance / "scripted" / f"{who}-policy.json"
@@ -73,7 +73,7 @@ def run_one(instance, who, output, variant=None):
     ).hexdigest()[:16]
     config = RunConfig(
         episode_id=opaque, scorer_id=opaque, harness="pi", model="claude-haiku-5-5",
-        upstream=("scripted", script), mode="default", poll_s=POLL_S, stall_s=3600.0,
+        upstream=("scripted", script), mode="default", poll_s=POLL_S, stall_s=3600.0, fast_user_waits=fast,
     )
     outcome = run_episode(
         task, config, factory, ("scripted", policy), output / "episodes",
@@ -93,11 +93,11 @@ def run_one(instance, who, output, variant=None):
     }
 
 
-def execute(job, output, reader):
+def execute(job, output, reader, fast=False):
     """One job of `run_suite`: run, score, or leave a rerun marker."""
     instance, who, variant = job
     name = f"{who}-{variant}" if variant else who
-    row = run_one(instance, who, output / "runs" / instance.name / name, variant)
+    row = run_one(instance, who, output / "runs" / instance.name / name, variant, **({"fast": True} if fast else {}))
     scores = output / ("variants" if variant else "grace" if who == "ideal-grace" else "order" if who in ORDER else "results")
     scores.mkdir(exist_ok=True)
     if row["status"] == "usable":
@@ -123,7 +123,7 @@ def execute(job, output, reader):
     return row
 
 
-def run_suite(suite, output, workers=8, processes=False):
+def run_suite(suite, output, workers=8, processes=False, fast=False):
     started = time.perf_counter()
     suite, output = Path(suite).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -146,10 +146,10 @@ def run_suite(suite, output, workers=8, processes=False):
         # Each job is independent and writes only under its own directories; a spawned process
         # starts its subprocesses faster than one process holding many runs, and has its own GIL.
         with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-            rows = list(pool.map(execute, jobs, repeat(output), repeat(reader)))
+            rows = list(pool.map(execute, jobs, repeat(output), repeat(reader), repeat(fast)))
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            rows = list(pool.map(lambda job: execute(job, output, reader), jobs))
+            rows = list(pool.map(lambda job: execute(job, output, reader, fast), jobs))
     write(output / "runs.json", rows)
     reports = {}
     for label in ("results", "grace"):

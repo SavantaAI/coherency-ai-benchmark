@@ -46,7 +46,8 @@ RUN_END = {"completed": "finished", "failed": "failed", "cancelled": "interrupte
 RUN_OPEN = ("pending", "queued", "starting", "running", "waiting")
 ITEM_STATUS = {"completed": "ok", "failed": "error", "cancelled": "cancelled", "interrupted": "cancelled", "declined": "cancelled"}
 ITEM_OPEN = ("pending", "running", "waiting", "inProgress", "in_progress", "started")
-OPTIONAL_VERDICT_FIELDS = ("answer_ids", "quoted_before_reset")  # absent in older runner records (round 7, section 1)
+# Runner event fields an older record (or, for unslept_ms, a wait slept in full) leaves out (round 7, section 1; 2026-11-30).
+OPTIONAL_VERDICT_FIELDS = ("answer_ids", "quoted_before_reset", "unslept_ms")
 SECRET_STATUS = {"saved": "saved", "declined": "declined", "cancelled": "cancelled", "dismissed": "cancelled", "pending": "open"}
 T3_ONLY = ("checkpoint",)
 # T3's own records of things the trajectory already holds, left out with a
